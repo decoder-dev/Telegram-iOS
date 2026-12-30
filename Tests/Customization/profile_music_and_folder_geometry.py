@@ -66,3 +66,15 @@ assert 1.05 / (linear(.3) * .9 + .1 + .05) >= 4.5
 assert (linear(.72) * .9 + .05) / .05 >= 4.5
 assert 1.05 / (linear(.25) * .88 + .12 + .05) >= 4.5
 print("Local profile glass and music progress worst-case contrast bounds passed.")
+
+nav = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/Sources/PeerInfoNavigationButtons.swift").read_text()
+assert "underKeysLight ? .lightTinted(UIColor(white: 1.0, alpha: 0.85)) : .tinted(UIColor(white: 0.0, alpha: 0.90))" in nav
+profile = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift").read_text()
+settings = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift").read_text()
+assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.photoView.currentPageTopLightness().underKeys)" in profile
+assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.core.photoView.currentPageTopLightness().underKeys)" in settings
+# Worst-case linear-light composite: white keys on black backing over white
+# and black keys on white backing over black. Both exceed 4.5.
+assert 1.05 / ((1.0 - 0.90) + .05) >= 4.5
+assert (0.85 + .05) / .05 >= 4.5
+print("Expanded profile/settings local nav-glass contrast bounds and actual paths passed.")

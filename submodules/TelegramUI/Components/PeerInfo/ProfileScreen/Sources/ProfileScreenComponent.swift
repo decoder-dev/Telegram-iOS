@@ -569,7 +569,7 @@ final class ProfileScreenComponent: Component {
                 return self.ownGlass
             }
             // Dark keys on lightened glass over a light photo, white ones over the rest.
-            return self.photoView.currentPageTopLightness().underKeys ? .lightTinted(UIColor(white: 1.0, alpha: 0.3)) : .tinted(UIColor(white: 0.0, alpha: 0.1))
+            return peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.photoView.currentPageTopLightness().underKeys)
         }
         /// Search's hosts above the page (K §4.2): the results over the whole page, the field where the bar row is.
         private let searchContentHost = ASDisplayNode()

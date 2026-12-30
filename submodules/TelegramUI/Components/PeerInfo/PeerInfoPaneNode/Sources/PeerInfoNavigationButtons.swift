@@ -166,6 +166,14 @@ public enum PeerInfoNavigationGlass: Equatable {
     case lightTinted(UIColor)
 }
 
+/// Only the local navigation glass over an expanded photo gets this backing.
+/// The photo's lightness sample is useful for choosing the ink, but the blurred
+/// material may become much lighter/darker than the sampled pixels. A stronger
+/// matching tint keeps the key legible either way without changing the photo.
+public func peerInfoExpandedPhotoNavigationGlass(underKeysLight: Bool) -> PeerInfoNavigationGlass {
+    return underKeysLight ? .lightTinted(UIColor(white: 1.0, alpha: 0.85)) : .tinted(UIColor(white: 0.0, alpha: 0.90))
+}
+
 /// The profile bar's theme: `base` (the regular bar's) without an edge effect, its glyphs and glass by `glass`.
 public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: NavigationBarTheme) -> NavigationBarTheme {
     let buttonColor: UIColor

@@ -511,7 +511,7 @@ final class SettingsScreenComponent: Component {
             guard self.core.isOverPhoto else {
                 return self.core.ownGlass
             }
-            return self.core.photoView.currentPageTopLightness().underKeys ? .lightTinted(UIColor(white: 1.0, alpha: 0.3)) : .tinted(UIColor(white: 0.0, alpha: 0.1))
+            return peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.core.photoView.currentPageTopLightness().underKeys)
         }
 
         static let lookSwitchDuration: Double = 0.3
