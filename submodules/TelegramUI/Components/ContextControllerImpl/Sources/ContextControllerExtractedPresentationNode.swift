@@ -1230,7 +1230,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 if morphMenuAnchor.growsUpward {
                     actionsConstrainedHeight = morphMenuAnchor.sourceFrame.maxY - contentTopInset
                 } else {
-                    actionsConstrainedHeight = layout.size.height - morphMenuAnchor.sourceFrame.minY - bottomInset - layout.intrinsicInsets.bottom
+                    let source = morphMenuAnchor.sourceFrame
+                    let safeY = contextMenuDownwardReferenceTop(sourceFrame: source, spacing: contentActionsSpacing, minY: contentTopInset)
+                    actionsConstrainedHeight = max(0.0, layout.size.height - safeY - bottomInset - layout.intrinsicInsets.bottom)
                 }
             } else {
                 if case let .reference(reference) = self.source, reference.keepInPlace {
@@ -1517,7 +1519,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     actionsFrame.origin.x = morphMenuAnchor.alignsRight ? sourceFrame.maxX - actionsFrame.width : sourceFrame.minX
                 }
                 actionsFrame.origin.x = max(actionsEdgeInset, min(layout.size.width - actionsEdgeInset - actionsFrame.width, actionsFrame.origin.x))
-                actionsFrame.origin.y = morphMenuAnchor.growsUpward ? sourceFrame.maxY - actionsFrame.height : sourceFrame.minY
+                if morphMenuAnchor.growsUpward {
+                    actionsFrame.origin.y = sourceFrame.maxY - actionsFrame.height
+                } else {
+                    // Header folders may morph from a clipped/partly scrolled tab.
+                    // Start below the anchor in the safe area rather than under the status bar.
+                    actionsFrame.origin.y = contextMenuDownwardReferenceTop(sourceFrame: sourceFrame, spacing: contentActionsSpacing, minY: contentTopInset)
+                }
             } else if case let .reference(reference) = self.source, let transitionInfo = reference.transitionInfo() ?? self.liquidMorphReferenceInfo, let customPosition = transitionInfo.customPosition {
                 actionsFrame = actionsFrame.offsetBy(dx: customPosition.x, dy: customPosition.y)
             }
@@ -1695,6 +1703,11 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             
             defaultScrollY = contentSize.height - layout.size.height
             if defaultScrollY < 0.0 {
+                defaultScrollY = 0.0
+            }
+            if let morphMenuAnchor, !morphMenuAnchor.growsUpward {
+                // A downward header menu starts at its first action; scrolling
+                // reaches the remaining actions instead of clipping the first rows.
                 defaultScrollY = 0.0
             }
             if limitsContentLift {

@@ -50,8 +50,8 @@ final class ProfileMusicIslandTests: XCTestCase {
         return input
     }
 
-    /// The island sits 27 pt under the status's centre, centred; the buttons and the card move down 40 (F §2.7).
-    func test_layout_islandPushes40() {
+    /// The island sits 27 pt under the status's centre, centred; the buttons and the card move down 60 (F §2.7).
+    func test_layout_islandReserves44PointTargetAndPushes60() {
         let without = profileHeaderLayout(self.layoutInput(island: 0.0))
         let with = profileHeaderLayout(self.layoutInput(island: 180.0))
         XCTAssertNil(without.musicIslandFrame)
@@ -59,12 +59,13 @@ final class ProfileMusicIslandTests: XCTestCase {
             return XCTFail("no island")
         }
         XCTAssertEqual(island.minY, with.statusCenterY + 27.0, accuracy: 1e-9)
-        XCTAssertEqual(island.height, 24.0)
+        XCTAssertEqual(island.height, 44.0)
+        XCTAssertLessThanOrEqual(island.maxY, with.buttonFrames[0].minY)
         XCTAssertEqual(island.width, 180.0)
         XCTAssertEqual(island.midX, 201.0, accuracy: 1e-9)
-        XCTAssertEqual(with.buttonFrames[0].minY - without.buttonFrames[0].minY, 40.0, accuracy: 1e-9)
-        XCTAssertEqual(with.cardFrame!.minY - without.cardFrame!.minY, 40.0, accuracy: 1e-9)
-        XCTAssertEqual(with.contentBottom - without.contentBottom, 40.0, accuracy: 1e-9)
+        XCTAssertEqual(with.buttonFrames[0].minY - without.buttonFrames[0].minY, 60.0, accuracy: 1e-9)
+        XCTAssertEqual(with.cardFrame!.minY - without.cardFrame!.minY, 60.0, accuracy: 1e-9)
+        XCTAssertEqual(with.contentBottom - without.contentBottom, 60.0, accuracy: 1e-9)
     }
 
     /// Never wider than the band less the cards' margins.

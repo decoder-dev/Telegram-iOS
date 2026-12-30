@@ -4,6 +4,8 @@ import CoreGraphics
 /// The music island's numbers (slice 8b, F §2.7, `Music.swift:506-549`).
 public enum ProfileMusicIslandMetrics {
     public static let height: CGFloat = 24.0
+    public static let hitHeight: CGFloat = 44.0
+    public static let hitPush: CGFloat = 60.0
     /// Its top below the status's centre.
     public static let belowStatus: CGFloat = 27.0
     /// How far it pushes the buttons and the cards down.

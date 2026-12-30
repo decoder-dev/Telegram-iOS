@@ -209,9 +209,9 @@ final class ProfileHeaderLayoutTests: XCTestCase {
         i.balancePillSize = CGSize(width: 120, height: 20)
         let l = profileHeaderLayout(i)
         let rowTop: CGFloat = plain.statusCenterY + 27.0
-        XCTAssertEqual(l.musicIslandFrame, CGRect(x: 57, y: rowTop, width: 160, height: 24))
-        XCTAssertEqual(l.balancePillFrame, CGRect(x: 225, y: rowTop, width: 120, height: 24))
-        XCTAssertEqual(l.buttonFrames.first?.minY, plain.buttonFrames.first.map { $0.minY + 40 })
+        XCTAssertEqual(l.musicIslandFrame, CGRect(x: 57, y: rowTop, width: 160, height: 44))
+        XCTAssertEqual(l.balancePillFrame, CGRect(x: 225, y: rowTop + 10, width: 120, height: 24))
+        XCTAssertEqual(l.buttonFrames.first?.minY, plain.buttonFrames.first.map { $0.minY + 60 })
     }
 
     func test_balancePill_andMusicIsland_narrowBand_islandGivesWay() {

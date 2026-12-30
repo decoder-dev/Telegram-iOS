@@ -18,6 +18,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         var isDark: Bool
         /// The progress's light.
         var fill: UIColor
+        var backing: UIColor?
     }
 
     struct Content: Equatable {
@@ -90,6 +91,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         self.disablesInteractiveTransitionGestureRecognizer = true
 
         self.isAccessibilityElement = true
+        self.accessibilityIdentifier = "PeerInfo.ProfileMusic"
         NotificationCenter.default.addObserver(self, selector: #selector(self.updateBarsLink), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
@@ -104,7 +106,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     /// The text's attributes: title semibold 12, " - artist" regular 12 at 65 % (system font, standard kerning).
     private static func text(_ content: Content, ink: UIColor) -> NSAttributedString {
         let string = NSMutableAttributedString(string: content.title, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize, weight: .semibold), .foregroundColor: ink])
-        string.append(NSAttributedString(string: " - " + content.artist, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize), .foregroundColor: ink.withAlphaComponent(UIAccessibility.isDarkerSystemColorsEnabled ? 1.0 : 0.8)]))
+        string.append(NSAttributedString(string: " - " + content.artist, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize), .foregroundColor: ink]))
         return string
     }
 
@@ -120,17 +122,18 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         self.session = session
         self.status = status
 
-        let bounds = CGRect(origin: CGPoint(), size: size)
-        transition.setFrame(view: self.container, frame: bounds)
-        self.container.update(size: size, isDark: style.isDark, transition: transition)
-        transition.setFrame(view: self.glass, frame: bounds)
+        let visualSize = CGSize(width: size.width, height: ProfileMusicIslandMetrics.height)
+        let visualFrame = CGRect(x: 0.0, y: (size.height - visualSize.height) / 2.0, width: visualSize.width, height: visualSize.height)
+        transition.setFrame(view: self.container, frame: visualFrame)
+        self.container.update(size: visualSize, isDark: style.isDark, transition: transition)
+        transition.setFrame(view: self.glass, frame: CGRect(origin: .zero, size: visualSize))
         let tintColor: GlassBackgroundView.TintColor
         if let tint = style.tint {
             tintColor = GlassBackgroundView.TintColor(kind: .custom(style: .default, color: tint))
         } else {
             tintColor = GlassBackgroundView.TintColor(kind: .untinted)
         }
-        self.glass.update(size: size, cornerRadius: size.height / 2.0, isDark: style.isDark, tintColor: tintColor, isInteractive: true, transition: transition)
+        self.glass.update(size: visualSize, cornerRadius: visualSize.height / 2.0, isDark: style.isDark, tintColor: tintColor, isInteractive: true, transition: transition)
 
         // The colours animate as properties through `transition` (the look switch); a first one applies at once.
         let colorTransition: ComponentTransition = self.fillLayer.backgroundColor == nil ? .immediate : transition
@@ -140,11 +143,12 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         // 1 pt of slack: the island is as wide as TextKit measured the text, and TextNode truncates a text not strictly
         // narrower than its room, so a title that fits could otherwise gain an ellipsis.
         self.label.update(text: ProfileMusicIslandView.text(content, ink: style.ink), color: style.ink, transition: colorTransition, maxWidth: max(1.0, labelWidth + 1.0))
+        colorTransition.setBackgroundColor(layer: self.fillClipLayer, color: style.backing ?? .clear)
         colorTransition.setBackgroundColor(layer: self.fillLayer, color: style.fill)
         for layer in self.barLayers {
             colorTransition.setBackgroundColor(layer: layer, color: style.ink)
         }
-        self.label.frame = CGRect(x: textX, y: 0.0, width: labelWidth, height: size.height)
+        self.label.frame = CGRect(x: textX, y: 0.0, width: labelWidth, height: visualSize.height)
         self.layoutBars()
         self.updateBarsLink()
         self.layoutFill(animated: true)
@@ -218,7 +222,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     /// The island fills with light left to right as the track plays; while playing, one linear animation to the end.
     private func layoutFill(animated: Bool) {
-        let size = self.bounds.size
+        let size = CGSize(width: self.bounds.width, height: ProfileMusicIslandMetrics.height)
         let fraction = self.currentFraction
         self.fillClipLayer.frame = CGRect(origin: CGPoint(), size: size)
         self.fillClipLayer.cornerRadius = size.height / 2.0
@@ -246,7 +250,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     private func layoutBars() {
         let originX = ProfileMusicIslandMetrics.inset
-        let midY = self.bounds.height / 2.0
+        let midY = ProfileMusicIslandMetrics.height / 2.0
         for (index, layer) in self.barLayers.enumerated() {
             let height = max(2.0, min(12.0, self.barHeights[index]))
             layer.frame = CGRect(x: originX + CGFloat(index) * 3.0, y: midY - height / 2.0, width: 2.0, height: height)

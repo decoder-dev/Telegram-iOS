@@ -42,3 +42,9 @@ public func contextMenuStackItemVisibleHeight(contentHeight: CGFloat, maxHeight:
     }
     return min(contentHeight, max(0.0, maxHeight - tipExtent))
 }
+
+/// A downward morph from a partially clipped header reference starts under
+/// the reference in the safe area, never above the top inset.
+public func contextMenuDownwardReferenceTop(sourceFrame: CGRect, spacing: CGFloat, minY: CGFloat) -> CGFloat {
+    return sourceFrame.minY < minY ? max(minY, sourceFrame.maxY + spacing) : sourceFrame.minY
+}

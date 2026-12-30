@@ -328,22 +328,24 @@ extension ProfilePageCore {
         island.showPlaylistLabel = strings.Profile_Music_ShowPlaylist
         island.playLabel = strings.VoiceOver_Media_PlaybackPlay
         island.pauseLabel = strings.VoiceOver_Media_PlaybackPause
+        island.accessibilityIdentifier = self.isPhotoExpanded || self.isOverPhoto ? "PeerInfo.ProfileMusic.Expanded" : "PeerInfo.ProfileMusic"
         let fill: UIColor
         var tint: UIColor?
+        var backing: UIColor?
+        var effectiveInk = ink
         if let gradient {
             let color = UIColor(gradient.color(atY: frame.midY))
             tint = color.withAlphaComponent(0.55)
-            var hue: CGFloat = 0.0
-            var saturation: CGFloat = 0.0
-            var brightness: CGFloat = 0.0
-            var alpha: CGFloat = 0.0
-            color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-            fill = UIColor(hue: hue, saturation: min(saturation * 1.15, 1.0), brightness: 1.0, alpha: 0.4)
+            // The localized opaque tint keeps white text and the progress ink
+            // readable even on bright custom headers. The rest of the header stays unchanged.
+            backing = color.mixedWith(.black, alpha: 0.65)
+            fill = UIColor.white.withAlphaComponent(0.12)
+            effectiveInk = .white
         } else {
             fill = theme.list.itemAccentColor.withAlphaComponent(theme.overallDarkAppearance ? 0.4 : 0.22)
         }
         islandTransition.setFrame(view: island, frame: frame)
-        island.update(size: frame.size, content: content, style: ProfileMusicIslandView.Style(ink: ink, tint: tint, isDark: theme.overallDarkAppearance, fill: fill), session: handler.session, status: handler.status, transition: islandTransition)
+        island.update(size: frame.size, content: content, style: ProfileMusicIslandView.Style(ink: effectiveInk, tint: tint, isDark: theme.overallDarkAppearance, fill: fill, backing: backing), session: handler.session, status: handler.status, transition: islandTransition)
     }
 
     func setGiftOrbitsVisible(_ visible: Bool) {

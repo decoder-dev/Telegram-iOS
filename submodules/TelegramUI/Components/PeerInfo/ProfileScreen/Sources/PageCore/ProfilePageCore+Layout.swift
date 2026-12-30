@@ -264,7 +264,9 @@ extension ProfilePageCore {
     func applyLookGlass(gradient: ProfileGradient?) {
         self.hasGradient = gradient != nil
         if let gradient {
-            self.ownGlass = .tinted(UIColor(gradient.top, alpha: 0.55))
+            let headerTint = UIColor(gradient.top)
+            let whiteInk = UIColor.white.readableThemeColor(on: headerTint, minimumRatio: 4.5)
+            self.ownGlass = whiteInk == .white ? .tinted(headerTint.withAlphaComponent(0.55)) : .lightTinted(headerTint.withAlphaComponent(0.72))
         } else {
             self.ownGlass = .plain
         }

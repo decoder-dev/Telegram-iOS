@@ -163,7 +163,8 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
     }
     // The music island and the Balance pill share one row 27 pt under the status's centre (the user, 2026-11-16: "Balance
     // в стекле как музыка и в один ряд с ней"): 24 pt glass capsules, the island first, `musicRowGap` apart, centred as
-    // a pair; the island gives way to the pill on a narrow band. The row pushes everything below it down 40 (F §2.7).
+    // a pair; the music island has its own real 44 pt hit row, with a centered 24 pt visual pill.
+    // A music row reserves 60 pt below the status; a balance-only row retains the original 40 pt.
     var musicIslandFrame: CGRect?
     var balancePillFrame: CGRect?
     var rowInset: CGFloat = 0.0
@@ -172,9 +173,10 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
     if hasIsland || hasBalance {
         let available = max(0.0, bandWidth - 2.0 * M.cardHorizontalInset)
         let rowY = statusCenterY + ProfileMusicIslandMetrics.belowStatus
-        let rowHeight = ProfileMusicIslandMetrics.height
-        let balanceWidth = hasBalance ? min(input.balancePillSize.width, available) : 0.0
+        let rowHeight = hasIsland ? ProfileMusicIslandMetrics.hitHeight : ProfileMusicIslandMetrics.height
         let gap = hasIsland && hasBalance ? M.musicRowGap : 0.0
+        let balanceLimit = hasIsland ? max(0.0, available - gap - ProfileMusicIslandMetrics.hitHeight) : available
+        let balanceWidth = hasBalance ? min(input.balancePillSize.width, balanceLimit) : 0.0
         let islandWidth = hasIsland ? min(input.musicIslandWidth, max(0.0, available - balanceWidth - gap)) : 0.0
         var x = cx - (islandWidth + gap + balanceWidth) / 2.0
         if hasIsland {
@@ -182,9 +184,9 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
             x += islandWidth + gap
         }
         if hasBalance {
-            balancePillFrame = CGRect(x: x, y: rowY, width: balanceWidth, height: rowHeight)
+            balancePillFrame = CGRect(x: x, y: rowY + (rowHeight - ProfileMusicIslandMetrics.height) / 2.0, width: balanceWidth, height: ProfileMusicIslandMetrics.height)
         }
-        rowInset = ProfileMusicIslandMetrics.push
+        rowInset = hasIsland ? ProfileMusicIslandMetrics.hitPush : ProfileMusicIslandMetrics.push
     }
 
     let buttonsTop = statusCenterY + M.buttonsBelowStatus + rowInset
