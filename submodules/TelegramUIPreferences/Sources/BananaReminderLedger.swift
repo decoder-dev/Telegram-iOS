@@ -6,14 +6,18 @@ public struct BananaReminderRecord: Codable, Equatable {
     public let accountPeerId: Int64
     public let bookmarkIdentity: String
     public let fireAt: Date
+    public let pending: Bool?
 
-    public init(id: UUID, accountId: Int64, accountPeerId: Int64, bookmarkIdentity: String, fireAt: Date) {
+    public init(id: UUID, accountId: Int64, accountPeerId: Int64, bookmarkIdentity: String, fireAt: Date, pending: Bool? = nil) {
         self.id = id
         self.accountId = accountId
         self.accountPeerId = accountPeerId
         self.bookmarkIdentity = bookmarkIdentity
         self.fireAt = fireAt
+        self.pending = pending
     }
+    public var operationKey: BananaReminderOperationKey { BananaReminderOperationKey(accountId: accountId, accountPeerId: accountPeerId, identity: bookmarkIdentity) }
+    public func withPending(_ value: Bool) -> BananaReminderRecord { BananaReminderRecord(id: id, accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: bookmarkIdentity, fireAt: fireAt, pending: value ? true : nil) }
     public var identifier: String { BananaReminderLedger.identifierPrefix + id.uuidString }
 }
 
@@ -56,6 +60,38 @@ public enum BananaReminderLedger {
         return remove(records) { $0.id == id }
     }
 
+    // Preserve committed reminders until the OS has accepted the replacement.
+    public static func staged(records: [BananaReminderRecord], plan: BananaReminderPlan) -> [BananaReminderRecord] {
+        return records + [plan.scheduled.withPending(true)]
+    }
+    public static func commitStaged(records: [BananaReminderRecord], id: UUID) -> BananaReminderRemoval? {
+        guard let staged = records.first(where: { $0.id == id && $0.pending == true }) else { return nil }
+        let result = remove(records) { $0.operationKey == staged.operationKey && $0.id != id }
+        let committed = result.records.map { $0.id == id ? $0.withPending(false) : $0 }
+        return BananaReminderRemoval(records: committed, removed: result.removed)
+    }
+
+    /// Reconcile only interrupted staged actions. OS membership is obtained once on
+    /// account lifecycle startup if such a journal entry actually exists.
+    public static func recover(records: [BananaReminderRecord], availableIDs: Set<String>, busyKeys: Set<BananaReminderOperationKey>) -> BananaReminderRemoval {
+        var remaining = records
+        var removed: [BananaReminderRecord] = []
+        let candidates = records.filter { $0.pending == true && !busyKeys.contains($0.operationKey) }
+        // The journal's append order is the order of explicit replacement requests.
+        for candidate in candidates.reversed() {
+            guard remaining.contains(where: { $0.id == candidate.id && $0.pending == true }) else { continue }
+            let update: BananaReminderRemoval
+            if availableIDs.contains(candidate.identifier), let committed = commitStaged(records: remaining, id: candidate.id) {
+                update = committed
+            } else {
+                update = cancelRecord(records: remaining, id: candidate.id)
+            }
+            remaining = update.records
+            removed.append(contentsOf: update.removed)
+        }
+        return BananaReminderRemoval(records: remaining, removed: removed)
+    }
+
     private static func remove(_ records: [BananaReminderRecord], _ shouldRemove: (BananaReminderRecord) -> Bool) -> BananaReminderRemoval {
         var remaining: [BananaReminderRecord] = []
         var removed: [BananaReminderRecord] = []
@@ -63,5 +99,47 @@ public enum BananaReminderLedger {
             if shouldRemove(record) { removed.append(record) } else { remaining.append(record) }
         }
         return BananaReminderRemoval(records: remaining, removed: removed)
+    }
+}
+
+/// A bounded, in-memory generation ledger for explicit asynchronous requests.
+public struct BananaReminderOperationKey: Hashable {
+    public let accountId: Int64
+    public let accountPeerId: Int64
+    public let identity: String
+    public init(accountId: Int64, accountPeerId: Int64, identity: String) {
+        self.accountId = accountId
+        self.accountPeerId = accountPeerId
+        self.identity = identity
+    }
+}
+
+public struct BananaReminderOperations {
+    private var tokens: [BananaReminderOperationKey: UUID] = [:]
+    public init() {}
+    public var busyKeys: Set<BananaReminderOperationKey> { Set(tokens.keys) }
+    public mutating func begin(_ key: BananaReminderOperationKey) -> UUID? {
+        guard tokens[key] != nil || tokens.count < BananaReminderLedger.maxReminders else { return nil }
+        let token = UUID()
+        tokens[key] = token
+        return token
+    }
+    public func isCurrent(_ key: BananaReminderOperationKey, _ token: UUID) -> Bool {
+        return tokens[key] == token
+    }
+    @discardableResult
+    public mutating func finish(_ key: BananaReminderOperationKey, _ token: UUID) -> Bool {
+        guard isCurrent(key, token) else { return false }
+        tokens.removeValue(forKey: key)
+        return true
+    }
+    public mutating func cancel(_ key: BananaReminderOperationKey) {
+        tokens.removeValue(forKey: key)
+    }
+    public mutating func cancelBookmark(accountPeerId: Int64, identity: String) {
+        tokens = tokens.filter { $0.key.accountPeerId != accountPeerId || $0.key.identity != identity }
+    }
+    public mutating func retainActive(_ ids: Set<Int64>) {
+        tokens = tokens.filter { ids.contains($0.key.accountId) }
     }
 }

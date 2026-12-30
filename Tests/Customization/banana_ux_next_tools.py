@@ -10,6 +10,9 @@ import Foundation
 let suite = "banana-ux-test-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
+precondition(BananaContextualTip.focusQueue.claimPresentation(accountId: 1, defaults: defaults))
+precondition(!BananaContextualTip.focusQueue.claimPresentation(accountId: 1, defaults: defaults))
+precondition(BananaContextualTip.focusQueue.claimPresentation(accountId: 2, defaults: defaults))
 precondition(!BananaSimpleMode.isEnabled(accountId: 1, defaults: defaults))
 defaults.set("keep", forKey: "unrelated")
 BananaSimpleMode.setEnabled(true, accountId: 1, defaults: defaults)
@@ -74,6 +77,6 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "main.swift"
     path.write_text(fixture)
     out = Path(tmp) / "run"
-    modules = ["BananaSimpleMode.swift", "BananaQuickReplies.swift", "BananaSearchParser.swift", "BananaFocusFilter.swift"]
+    modules = ["BananaSimpleMode.swift", "BananaQuickReplies.swift", "BananaSearchParser.swift", "BananaFocusFilter.swift", "BananaContextualTip.swift"]
     subprocess.run(["swiftc", *[str(src / x) for x in modules], str(path), "-o", str(out)], check=True)
     subprocess.run([str(out)], check=True)

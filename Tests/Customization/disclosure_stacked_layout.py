@@ -22,6 +22,6 @@ print("Stacked disclosure detail follows the label at standard and accessibility
     binary = pathlib.Path(tmp) / "test"
     # Linux Foundation exports CGRect/CGFloat; CoreGraphics is a separate Apple SDK module.
     production = pathlib.Path(tmp) / "production.swift"
-    production.write_text(source.read_text().replace("import CoreGraphics\n", ""))
+    production.write_text(source.read_text().replace("import CoreGraphics\n", "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"))
     subprocess.run(["swiftc", str(production), str(path), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

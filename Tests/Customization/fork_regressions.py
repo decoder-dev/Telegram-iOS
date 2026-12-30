@@ -15,7 +15,7 @@ def block(path, marker):
     return src[start:end]
 
 folders_source = "submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Folders.swift"
-folder_model = (ROOT / folders_source).read_text().split("/// The pages that exist:")[0].replace("import CoreGraphics", "")
+folder_model = (ROOT / folders_source).read_text().split("/// The pages that exist:")[0].replace("import CoreGraphics", "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif")
 dedup = block("submodules/TelegramCore/Sources/TelegramEngine/Peers/RecentPeers.swift", "private func uniqueRankedRecentBots")
 folder_storage = block("submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift", "public enum ForkLastChatListFilter")
 storage_stubs = """

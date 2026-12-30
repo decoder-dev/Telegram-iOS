@@ -36,6 +36,36 @@ var full: [BananaReminderRecord] = []
 for i in 0..<BananaReminderLedger.maxReminders { full = plan(full, 1, "id-\(i)")!.records }
 precondition(plan(full, 1, "overflow") == nil)
 precondition(plan(full, 1, "id-0")?.records.count == BananaReminderLedger.maxReminders)
+
+let stage = BananaReminderLedger.staged(records: second.records, plan: replacement)
+precondition(stage.count == 3 && stage.contains(first.scheduled))
+let failedStage = BananaReminderLedger.cancelRecord(records: stage, id: replacement.scheduled.id)
+precondition(failedStage.records == second.records)
+let successStage = BananaReminderLedger.commitStaged(records: stage, id: replacement.scheduled.id)!
+precondition(successStage.records == replacement.records)
+precondition(successStage.removed == [first.scheduled])
+let interruptedBeforeAdd = BananaReminderLedger.recover(records: stage, availableIDs: [first.scheduled.identifier], busyKeys: [])
+precondition(interruptedBeforeAdd.records == second.records)
+let interruptedAfterAdd = BananaReminderLedger.recover(records: stage, availableIDs: [first.scheduled.identifier, replacement.scheduled.identifier], busyKeys: [])
+precondition(interruptedAfterAdd.records == replacement.records)
+let stillBusy = BananaReminderLedger.recover(records: stage, availableIDs: [], busyKeys: [replacement.scheduled.operationKey])
+precondition(stillBusy.records == stage && stillBusy.removed.isEmpty)
+
+var ops = BananaReminderOperations()
+let key = BananaReminderOperationKey(accountId: 1, accountPeerId: 101, identity: "same")
+let other = BananaReminderOperationKey(accountId: 2, accountPeerId: 101, identity: "same")
+let a = ops.begin(key)!
+let b = ops.begin(key)!
+let c = ops.begin(other)!
+precondition(!ops.isCurrent(key, a) && ops.isCurrent(key, b))
+precondition(!ops.finish(key, a) && ops.isCurrent(key, b))
+ops.cancel(key)
+precondition(!ops.isCurrent(key, b) && ops.isCurrent(other, c))
+let d = ops.begin(key)!
+ops.retainActive([2])
+precondition(!ops.isCurrent(key, d) && ops.isCurrent(other, c))
+ops.cancelBookmark(accountPeerId: 101, identity: "same")
+precondition(!ops.isCurrent(other, c))
 print("Production reminder ledger permission, expiry, cap, opaque IDs, safe replacement, cancellation and account isolation passed.")
 """
 with tempfile.TemporaryDirectory() as tmp:

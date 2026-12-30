@@ -26,11 +26,13 @@ private final class FocusQueueArguments {
     let choose: () -> Void
     let openLater: () -> Void
     let openFolders: () -> Void
+    let dismissTip: () -> Void
     let open: (EnginePeer) -> Void
-    init(choose: @escaping () -> Void, openLater: @escaping () -> Void, openFolders: @escaping () -> Void, open: @escaping (EnginePeer) -> Void) {
+    init(choose: @escaping () -> Void, openLater: @escaping () -> Void, openFolders: @escaping () -> Void, dismissTip: @escaping () -> Void, open: @escaping (EnginePeer) -> Void) {
         self.choose = choose
         self.openLater = openLater
         self.openFolders = openFolders
+        self.dismissTip = dismissTip
         self.open = open
     }
 }
@@ -42,12 +44,15 @@ private enum FocusQueueEntry: ItemListNodeEntry {
     case empty(String)
     case peer(Int, EnginePeer, String, String)
     case info(String)
+    case tip(String)
+    case dismissTip(String)
 
     var section: ItemListSectionId {
         switch self {
         case .filter, .later, .folders: return 0
         case .empty, .peer: return 1
         case .info: return 2
+        case .tip, .dismissTip: return 3
         }
     }
     var stableId: String {
@@ -58,6 +63,8 @@ private enum FocusQueueEntry: ItemListNodeEntry {
         case .empty: return "empty"
         case let .peer(_, peer, _, _): return "peer." + String(peer.id.toInt64())
         case .info: return "info"
+        case .tip: return "tip"
+        case .dismissTip: return "dismissTip"
         }
     }
     private var order: Int {
@@ -67,7 +74,9 @@ private enum FocusQueueEntry: ItemListNodeEntry {
         case .folders: return -2
         case .empty: return -1
         case let .peer(index, _, _, _): return index
-        case .info: return Int.max
+        case .info: return Int.max - 2
+        case .tip: return Int.max - 1
+        case .dismissTip: return Int.max
         }
     }
     static func <(lhs: Self, rhs: Self) -> Bool { lhs.order < rhs.order }
@@ -83,7 +92,9 @@ private enum FocusQueueEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: a.openFolders)
         case let .peer(_, peer, title, reasons):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: reasons, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, action: { a.open(peer) })
-        case let .empty(text), let .info(text):
+        case let .dismissTip(title):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: a.dismissTip)
+        case let .empty(text), let .info(text), let .tip(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         }
     }
@@ -94,6 +105,7 @@ private enum FocusQueueEntry: ItemListNodeEntry {
 public func bananaFocusQueueController(context: AccountContext) -> ViewController {
     let ru = ForkPresentationLanguage.prefersRussianStrings
     let selectedFilter = ValuePromise<BananaFocusFilter>(.important, ignoreRepeated: true)
+    let showTip = ValuePromise<Bool>(BananaContextualTip.focusQueue.claimPresentation(accountId: context.account.id.int64), ignoreRepeated: true)
     var protectedPeers = Set<EnginePeer.Id>()
     var navigation: (() -> NavigationController?)?
     var presentImpl: ((ViewController) -> Void)?
@@ -115,6 +127,8 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
         navigation?()?.pushViewController(forkMessageBookmarksController(context: context, initialReading: .later))
     }, openFolders: {
         navigation?()?.pushViewController(chatListFilterPresetListController(context: context, mode: .default))
+    }, dismissTip: {
+        showTip.set(false)
     }, open: { peer in
         guard !protectedPeers.contains(peer.id), !ArchiveLockSession.shared.isLockedArchivedPeer(peer.id),
               let nav = navigation?() else { return }
@@ -133,9 +147,9 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
     let snapshot = Signal<([EngineChatList.Item], Set<EnginePeer.Id>, Bool), NoError>.single(([], [], true))
     |> then(readySnapshot)
 
-    let signal = combineLatest(context.sharedContext.presentationData, selectedFilter.get(), snapshot)
+    let signal = combineLatest(context.sharedContext.presentationData, selectedFilter.get(), snapshot, showTip.get())
     |> deliverOnMainQueue
-    |> map { data, selection, checked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { data, selection, checked, tipVisible -> (ItemListControllerState, (ItemListNodeState, Any)) in
         protectedPeers = checked.1
         var entries: [FocusQueueEntry] = [
             .filter(ru ? "Показывать" : "Show", selection.label),
@@ -168,6 +182,10 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
             entries.append(.empty(ru ? "Нет подходящих недавних чатов." : "No matching recent chats."))
         }
         entries.append(.info(ru ? "При открытии проверяются до 100 недавних чатов; показываются до 50 совпадений. Защищённые и секретные чаты не показываются." : "Checks up to 100 recent chats when opened and shows up to 50 matches. Protected and secret chats are not shown."))
+        if tipVisible {
+            entries.append(.tip(ru ? "Совет: нажмите и удерживайте сообщение, чтобы отметить его «Ответить позже»." : "Tip: Touch and hold a message to mark it Reply Later."))
+            entries.append(.dismissTip(ru ? "Понятно" : "Got It"))
+        }
         let presentation = ItemListPresentationData(data)
         let state = ItemListControllerState(presentationData: presentation, title: .text(ru ? "Фокус" : "Focus Queue"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
         return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks), arguments))
