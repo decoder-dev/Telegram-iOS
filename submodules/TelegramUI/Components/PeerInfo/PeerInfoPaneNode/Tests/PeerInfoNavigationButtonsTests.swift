@@ -132,6 +132,31 @@ final class PeerInfoNavigationThemeTests: XCTestCase {
         XCTAssertEqual(theme.edgeEffectColor, UIColor.clear)
     }
 
+    func test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys() {
+        // Both base appearances, including a light theme under a bright photo.
+        for dark in [false, true] {
+            let base = self.base(dark: dark)
+            let legacy = peerInfoLegacyNavigationGlass(isAvatarExpanded: true, navigationContentsCanBeExpanded: false, headerButtonBackgroundColor: UIColor(white: 0.0, alpha: 0.5))
+            XCTAssertEqual(legacy, peerInfoExpandedPhotoNavigationGlass(underKeysLight: false))
+            let theme = peerInfoNavigationBarTheme(glass: legacy, base: base)
+            XCTAssertEqual(theme.buttonColor, .white)
+            XCTAssertEqual(theme.glassBackingColor, UIColor(white: 0.24, alpha: 0.92))
+            XCTAssertEqual(theme.overallDarkAppearance, dark)
+            let collapsed = peerInfoLegacyNavigationGlass(isAvatarExpanded: false, navigationContentsCanBeExpanded: true, headerButtonBackgroundColor: .orange)
+            let editing = peerInfoLegacyNavigationGlass(isAvatarExpanded: true, navigationContentsCanBeExpanded: true, headerButtonBackgroundColor: .orange)
+            let cover = peerInfoLegacyNavigationGlass(isAvatarExpanded: false, navigationContentsCanBeExpanded: false, headerButtonBackgroundColor: .orange)
+            XCTAssertEqual(collapsed, .plain)
+            XCTAssertEqual(editing, .plain)
+            XCTAssertEqual(cover, .tinted(.orange))
+            XCTAssertNil(peerInfoNavigationBarTheme(glass: collapsed, base: base).glassBackingColor)
+            XCTAssertNil(peerInfoNavigationBarTheme(glass: cover, base: base).glassBackingColor)
+            // Adaptive v2 has the same backing but can select dark ink.
+            let light = peerInfoNavigationBarTheme(glass: peerInfoExpandedPhotoNavigationGlass(underKeysLight: true), base: base)
+            XCTAssertEqual(light.buttonColor, .black)
+            XCTAssertEqual(light.glassBackingColor, UIColor(white: 0.92, alpha: 0.86))
+        }
+    }
+
     func test_theme_keepsTheBasesAppearance() {
         let base = self.base(dark: true)
         for glass in [PeerInfoNavigationGlass.plain, .tinted(.orange)] {

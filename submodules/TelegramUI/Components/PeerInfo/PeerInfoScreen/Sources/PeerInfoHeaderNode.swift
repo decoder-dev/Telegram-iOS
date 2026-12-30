@@ -1313,8 +1313,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.titleExpandedVerifiedIconSize = expandedIconSize
         }
         
+        // Keep the expansion renderer's original tint/hue. The actual bar
+        // needs a real local backing over the legacy expanded photo as well.
         self.expansionGlassTint = navigationContentsCanBeExpanded ? nil : headerButtonBackgroundColor
-        self.updateNavigationGlass?(navigationContentsCanBeExpanded ? .plain : .tinted(headerButtonBackgroundColor), navigationTransition)
+        self.updateNavigationGlass?(peerInfoLegacyNavigationGlass(isAvatarExpanded: self.isAvatarExpanded, navigationContentsCanBeExpanded: navigationContentsCanBeExpanded, headerButtonBackgroundColor: headerButtonBackgroundColor), navigationTransition)
         
         self.titleNode.updateTintColor(color: navigationContentsPrimaryColor, transition: navigationTransition)
         let subtitleTint = hasCoverColor && !state.isEditing

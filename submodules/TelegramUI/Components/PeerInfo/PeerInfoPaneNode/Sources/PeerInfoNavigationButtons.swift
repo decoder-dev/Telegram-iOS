@@ -177,6 +177,19 @@ public func peerInfoExpandedPhotoNavigationGlass(underKeysLight: Bool) -> PeerIn
     return .expandedPhoto(underKeysLight: underKeysLight)
 }
 
+/// Today's profile always draws white navigation keys over its expanded photo.
+/// Use the same actual backing as Profile v2, with no new photo sampling.
+/// Keep the existing plain/cover-color behavior when collapsed or editing.
+public func peerInfoLegacyNavigationGlass(isAvatarExpanded: Bool, navigationContentsCanBeExpanded: Bool, headerButtonBackgroundColor: UIColor) -> PeerInfoNavigationGlass {
+    if navigationContentsCanBeExpanded {
+        return .plain
+    }
+    if isAvatarExpanded {
+        return peerInfoExpandedPhotoNavigationGlass(underKeysLight: false)
+    }
+    return .tinted(headerButtonBackgroundColor)
+}
+
 /// The profile bar's theme: `base` (the regular bar's) without an edge effect, its glyphs and glass by `glass`.
 public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: NavigationBarTheme) -> NavigationBarTheme {
     let buttonColor: UIColor

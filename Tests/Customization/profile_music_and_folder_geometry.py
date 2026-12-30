@@ -85,6 +85,21 @@ profile = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sourc
 settings = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift").read_text()
 assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.photoView.currentPageTopLightness().underKeys)" in profile
 assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.core.photoView.currentPageTopLightness().underKeys)" in settings
+# Static light/dark profile screenshots deliberately force the actual legacy
+# route. A V2-only fix can pass the host math but leave those pixels unchanged.
+capture = (ROOT / "build-system/codemagic-sim-qa.sh").read_text()
+assert 'elif [[ "$target" == chat:user:1001:profile && ( "$appearance" == light || "$appearance" == dark ) ]]; then' in capture
+assert 'args+=(--ui-test-profile-legacy)' in capture
+router = (ROOT / "submodules/TelegramUI/Sources/SharedAccountContext.swift").read_text()
+assert 'if CommandLine.arguments.contains("--ui-test-profile-legacy") {\n            debugFlag = false' in router
+legacy = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift").read_text()
+assert "self.updateNavigationGlass?(peerInfoLegacyNavigationGlass(isAvatarExpanded: self.isAvatarExpanded, navigationContentsCanBeExpanded: navigationContentsCanBeExpanded, headerButtonBackgroundColor: headerButtonBackgroundColor), navigationTransition)" in legacy
+assert "if navigationContentsCanBeExpanded {\n        return .plain" in nav
+assert "if isAvatarExpanded {\n        return peerInfoExpandedPhotoNavigationGlass(underKeysLight: false)" in nav
+assert "return .tinted(headerButtonBackgroundColor)" in nav
+legacy_screen = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift").read_text()
+assert "self?.applyNavigationGlass(glass, transition: transition)" in legacy_screen
+assert "peerInfoNavigationBarTheme(glass: glass, base: base.theme)" in legacy_screen
 # Unlike UIGlassEffect.tintColor, the inner view actually composites a local
 # source over the glass. Check both sRGB and more conservative linear-light
 # source-over extremes, independently of any underlying photo or material.
