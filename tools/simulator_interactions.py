@@ -188,9 +188,11 @@ class Simulator:
                 raise RuntimeError(f"{marker.name} did not confirm {expected}")
             time.sleep(1)
 
-    def seed(self, *, news=False, free_news=False, archive_gestures=False, media=False):
+    def seed(self, *, news=False, free_news=False, archive_gestures=False, media=False, signature_motion=False):
         marker = self.marker("ui-test-login.done")
         arguments = ["--ui-test-fixture"]
+        if signature_motion:
+            arguments.append("--ui-test-signature-motion")
         if media:
             arguments.append("--ui-test-media")
             fixtures = Path(__file__).resolve().parents[1] / "Tests" / "SimulatorInteractions"
@@ -1981,6 +1983,369 @@ def individual_chat_lock(sim):
 
 
 
+
+def signature_target(sim, identifier):
+    node=sim.wait(identifier, has_id(identifier))
+    x,y,w,h=frame(node)
+    if min(w,h)<44:
+        raise AssertionError(f"{identifier} physical target below 44pt: {(x,y,w,h)}")
+    return node
+
+
+def signature_swipe(sim, x, y1, y2):
+    sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y1)),
+              "--end-x", str(round(x)), "--end-y", str(round(y2)), "--duration", "0.55")
+
+
+def signature_adaptive_navigation(sim):
+    """Real chat gestures: browsing compacts title, bottom restores without moving editor."""
+    sim.launch_screen("chat:user:1001",sim.appearance)
+    title=signature_target(sim,"chat.title")
+    editor=frame(sim.wait("composer input",INPUT))
+    _,_,w,h=ux_next_viewport(sim)
+    original=frame(title)
+    anchor=frame(sim.wait("actual last fixture message",fixture_message))
+    sim.snapshot(f"{sim.appearance}-signature-nav-expanded")
+    signature_swipe(sim,w/2,h*.28,h*.68)
+    compact=sim.wait("compact browsing title width",lambda n: TITLE(n) and 44<=frame(n)[2]<=original[2]-4)
+    if min(frame(compact)[2:])<44 or any(abs(a-b)>1 for a,b in zip(frame(sim.wait("stable input",INPUT)),editor)):
+        raise AssertionError("Browsing chrome changed composer geometry or physical title target")
+    sim.snapshot(f"{sim.appearance}-signature-nav-compact")
+    signature_swipe(sim,w/2,h*.68,h*.28)
+    sim.wait("restored title width at bottom",lambda n: TITLE(n) and abs(frame(n)[2]-original[2])<=1)
+    if any(abs(a-b)>1 for a,b in zip(frame(sim.wait("restored input",INPUT)),editor)):
+        raise AssertionError("Restoring navigation shifted composer")
+    restored_anchor=frame(sim.wait("same fixture message after bottom return",fixture_message))
+    if abs(restored_anchor[1]-anchor[1])>32:
+        raise AssertionError(f"Bottom history anchor moved: {anchor}->{restored_anchor}")
+    sim.snapshot(f"{sim.appearance}-signature-nav-restored")
+    sim.tap("composer remains tappable",INPUT)
+    sim.launch_screen("chat:user:1002",sim.appearance)
+    signature_target(sim,"chat.title")
+    signature_target(sim,"chat.pinned")
+    original=frame(sim.wait("input next to native attachment control",INPUT))
+    if min(frame(sim.wait("actual attachment",ATTACHMENT))[2:])<44:
+        raise AssertionError("Attachment touch target below 44pt")
+    sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned")
+    sim.tap("tap preserved pinned message jump",has_id("chat.pinned"))
+    sim.wait("exact original pinned message",lambda n: has_text("Пришли, пожалуйста, новые макеты")(n) and (n.get("AXUniqueId") or "").startswith("message."))
+    if any(abs(a-b)>1 for a,b in zip(frame(sim.wait("input after pinned jump",INPUT)),original)):
+        raise AssertionError("Pinned message jump changed composer bounds")
+    sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned-jump")
+
+
+def signature_profile_transitions(sim):
+    """Real image card→gallery and actual chat-to-V2-profile→photo→gallery round trip."""
+    sim.launch_screen("chat:user:1001",sim.appearance,"--ui-test-profile-v2")
+    card=lambda n: has_text("Signature photo card")(n) and (n.get("AXUniqueId") or "").startswith("message.")
+    _,_,w,h=ux_next_viewport(sim)
+    try:
+        node=sim.wait("locally cached photo card",card,timeout=6)
+    except AssertionError:
+        signature_swipe(sim,w/2,h*.31,h*.66)
+        node=sim.wait("actual photo card after history scroll",card)
+    x,y,w,h=frame(node)
+    sim.tap_at(x+w/2,y+h*.3)
+    sim.wait("actual shared-media gallery",has_id("gallery.back"))
+    sim.snapshot(f"{sim.appearance}-signature-chat-photo")
+    sim.tap("close chat photo",has_id("gallery.back"))
+    sim.wait("same chat after photo",TITLE)
+    sim.tap("profile from real chat title",TITLE)
+    sim.wait("profile call action",has_label("Call",prefix=True))
+    sim.wait("actual compact profile track",has_id("PeerInfo.ProfileMusic"))
+    sim.snapshot(f"{sim.appearance}-signature-profile-open")
+    sim.tap("expand actual profile avatar",has_id("profile.avatar"))
+    sim.wait("expanded profile photo",has_id("profile.photo.expanded"))
+    sim.snapshot(f"{sim.appearance}-signature-profile-expanded")
+    sim.tap("open physical center of expanded profile photo",has_id("profile.photo.expanded"))
+    sim.wait("full screen avatar gallery",has_id("gallery.back"))
+    sim.snapshot(f"{sim.appearance}-signature-profile-photo")
+    sim.tap("close profile photo gallery",has_id("gallery.back"))
+    sim.wait("same profile after dismiss",has_label("Call",prefix=True))
+    go_back(sim)
+    sim.wait("same chat restored",lambda n: TITLE(n) and has_text("Мария Козлова")(n))
+    sim.wait("composer after native profile return",ATTACHMENT)
+    sim.snapshot(f"{sim.appearance}-signature-profile-return")
+
+
+def signature_scroll_to(sim, description, predicate, *, x_fraction=.70):
+    """Find a genuinely visible list element; never tap an offscreen AX row."""
+    _,_,w,h=ux_next_viewport(sim)
+    for attempt in range(18):
+        visible=[n for n in descendants(sim.screen()) if predicate(n)
+                 and frame(n)[2]>0 and frame(n)[3]>0 and frame(n)[1]>=92
+                 and frame(n)[1]+frame(n)[3]<=h-34]
+        if visible:
+            return visible[0]
+        # Start down, then search back up if the element is above the current list position.
+        y1,y2=(h*.78,h*.32) if attempt<9 else (h*.32,h*.78)
+        signature_swipe(sim,w*x_fraction,y1,y2)
+        time.sleep(.5)
+    raise AssertionError(description+" did not become fully visible")
+
+
+def signature_tap_scroll(sim, description, predicate, *, x_fraction=.70):
+    x,y,w,h=frame(signature_scroll_to(sim,description,predicate,x_fraction=x_fraction))
+    sim.tap_at(x+w/2,y+h/2)
+
+
+def signature_slider_value(sim,label):
+    selector=lambda n: has_label(label)(n) and bool(n.get("AXValue"))
+    return str(signature_scroll_to(sim,label,selector)["AXValue"])
+
+
+def signature_change_slider(sim,label):
+    selector=lambda n: has_label(label)(n) and bool(n.get("AXValue"))
+    node=signature_scroll_to(sim,label,selector)
+    original=node["AXValue"]
+    # Deliberate distinct choices; confirm actual AX change, never replay a tap.
+    x,y,w,h=frame(node)
+    for fraction in (.27,.64):
+        sim.tap_at(x+w*fraction,y+h/2)
+        time.sleep(.6)
+        after=sim.wait("actual slider",selector)["AXValue"]
+        if after!=original:
+            return str(after)
+    raise AssertionError("Actual slider did not change: "+label)
+
+
+def signature_studio_roundtrip(sim):
+    appearance=sim.appearance
+    initial="Classic" if appearance=="light" else "Classic Black"
+    font="Text Size";corners="Message Corners";merge="Adjust Adjacent Corners";system="System"
+    def selected(label):
+        return signature_scroll_to(sim,"selected "+label,lambda n: has_id("theme.selected")(n) and has_label(label)(n))
+    def studio():
+        signature_tap_scroll(sim,"open Banana Studio",has_label("Banana Studio",prefix=True))
+        signature_scroll_to(sim,"actual studio theme options",lambda n: has_id("studio.theme.3")(n) or has_id("studio.theme.3.selected")(n))
+    def preview(i,label,checkpoint):
+        signature_tap_scroll(sim,"preview "+label,lambda n: has_id(f"studio.theme.{i}")(n) or has_id(f"studio.theme.{i}.selected")(n))
+        sim.wait("selected draft",has_id(f"studio.theme.{i}.selected"))
+        sim.snapshot(f"{appearance}-signature-studio-{checkpoint}-choice")
+        signature_tap_scroll(sim,"view actual preview",has_label("View preview"))
+        sim.wait("actual themed preview",has_text("Preview · "+label))
+        sim.snapshot(f"{appearance}-signature-studio-{checkpoint}")
+    def settings():
+        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None)
+        auto=ux_next_toggle(sim,system)
+        size=signature_slider_value(sim,font)
+        radius=signature_slider_value(sim,corners)
+        signature_scroll_to(sim,merge,lambda n: has_label(merge)(n) and n.get("AXValue") is not None)
+        return auto,size,radius,ux_next_toggle(sim,merge,hit="control")
+    def change(before,stage):
+        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None)
+        ux_next_toggle(sim,system,False,hit="control")
+        size=signature_change_slider(sim,font)
+        radius=signature_change_slider(sim,corners)
+        signature_scroll_to(sim,merge,lambda n: has_label(merge)(n) and n.get("AXValue") is not None)
+        ux_next_toggle(sim,merge,not before[3],hit="control")
+        sim.snapshot(f"{appearance}-signature-studio-merge-{stage}")
+        signature_tap_scroll(sim,"return to changed preview",has_label("View preview"))
+        sim.wait("preview after size, corners and merge change",has_text("Preview ·"))
+        sim.snapshot(f"{appearance}-signature-studio-controls-{stage}-preview")
+        return False,size,radius,not before[3]
+    def relaunch():
+        marker=sim.marker("ui-test-screen.started")
+        sim.launch("--ui-test-keep-data","--ui-test-language","en","--ui-test-screen","customization")
+        sim.wait_for_marker(marker,"customization",70)
+    selected(initial);studio()
+    before=settings()
+    preview(3,"BananaGram Cream","cream")
+    preview(4,"BananaGram Graphite","graphite")
+    change(before,"reset")
+    signature_tap_scroll(sim,"reset only preview",has_label("Reset preview changes"))
+    signature_scroll_to(sim,"reset draft",has_id("studio.theme.2.selected"))
+    if settings()!=before:raise AssertionError("Reset lost one initial draft preference")
+    signature_tap_scroll(sim,"draft changed before cancel",has_id("studio.theme.3"))
+    change(before,"cancel")
+    sim.tap("cancel preview",has_label("Cancel"))
+    selected(initial);relaunch();selected(initial);studio()
+    if settings()!=before:raise AssertionError("Cancelled Studio changed persisted settings")
+    target="BananaGram Graphite" if appearance=="dark" else "BananaGram Cream"
+    i=4 if appearance=="dark" else 3
+    signature_tap_scroll(sim,"choose applied theme",has_id(f"studio.theme.{i}"))
+    sim.wait("draft selected",has_id(f"studio.theme.{i}.selected"))
+    after=change(before,"apply")
+    sim.tap("apply draft",has_label("Apply"))
+    selected(target);relaunch();selected(target)
+    sim.snapshot(f"{appearance}-signature-studio-applied")
+    studio()
+    if settings()!=after:
+        raise AssertionError("Applied font/corner/merge choices did not survive cold launch")
+
+
+def signature_lock_shelf_chat(sim):
+    chat=sim.wait("draft peer in chat list",MARIA)
+    x,y,w,h=frame(chat)
+    sim.hold_at(x+w/2,y+h/2,duration=1.35)
+    sim.tap("lock metadata-bearing chat",has_label("Lock Chat"))
+    sim.wait("actual setup password screen",has_label("Set Chat Password"))
+    def enter(action):
+        field=lambda n: n.get("type") in ("TextField","SecureTextField") and has_text("Password")(n)
+        sim.tap("secure fixture field",field)
+        sim.input("type","2584")
+        def masked(n):
+            if not field(n): return False
+            return bool(re.fullmatch(r"[•●*]{4}|4 characters?",str(n.get("AXValue") or "")))
+        sim.wait("actual complete masked fixture password",masked)
+        sim.tap("confirm lock",has_label(action))
+    enter("Continue")
+    sim.wait("actual password confirmation",has_label("Confirm Password"))
+    enter("Done")
+    sim.wait("redacted locked peer",lambda n: MARIA(n) and not has_text("signature shelf draft")(n))
+
+
+def signature_shelf_routes(sim):
+    appearance=sim.appearance
+    important=has_id("banana.shelf.important")
+    drafts=has_id("banana.shelf.drafts")
+    later=has_id("banana.shelf.replyLater")
+    sim.wait("chat list",MARIA)
+    signature_target(sim,"banana.shelf.important")
+    sim.snapshot(f"{appearance}-signature-shelf-important")
+    sim.tap("open Important from shelf",important)
+    sim.wait("actual Important Focus filter",lambda n: has_label("Show")(n) and has_text("Important")(n))
+    go_back(sim)
+    sim.wait("chat list restored",MARIA)
+    open_chat(sim)
+    x,y,w,h=frame(sim.wait("draft attachment",ATTACHMENT))
+    sim.tap_at(x+w+30,y+h/2)
+    marker="signature shelf draft"
+    sim.type_append(INPUT,marker)
+    ux_next_require_exact_draft(sim,marker)
+    go_back(sim)
+    signature_target(sim,"banana.shelf.drafts")
+    sim.snapshot(f"{appearance}-signature-shelf-drafts")
+    sim.tap("open actual Drafts Focus route",drafts)
+    sim.wait("correct Drafts filter",lambda n: has_label("Show")(n) and has_text("Drafts")(n))
+    sim.tap("open exact draft peer",MARIA)
+    ux_next_require_exact_draft(sim,marker)
+    sim.launch_screen("extras:messagesMore",appearance)
+    ux_next_toggle(sim,"Message Bookmarks with Tags",True)
+    sim.launch_screen("chats",appearance)
+    open_chat(sim)
+    snippet="Как идёт работа над новым дизайном"
+    ux_next_open_message_menu(sim,snippet)
+    option=sim.wait("Reply Later or Mark Done",lambda n: has_label("Reply Later")(n) or has_label("Mark Done")(n))
+    if has_label("Mark Done")(option):
+        ux_next_menu_action(sim,"Mark Done")
+        ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Reply Later")
+    go_back(sim)
+    signature_target(sim,"banana.shelf.replyLater")
+    sim.snapshot(f"{appearance}-signature-shelf-reply-later")
+    sim.tap("open actual Later bookmarks route",later)
+    sim.wait("actual Later status",lambda n: has_label("Status")(n) and has_text("Later")(n))
+    sim.wait("exact marked bookmark",lambda n: has_label("Мария Козлова",prefix=True)(n) and has_text(snippet)(n))
+    go_back(sim)
+    sim.wait("chat list after bookmarks",MARIA)
+    sim.tap("search hides shelf",SEARCH_OPEN)
+    sim.wait("search active",SEARCH_FIELD)
+    sim.wait("no shelf in search",lambda n: important(n) or drafts(n) or later(n),absent=True,required=SEARCH_FIELD)
+    sim.snapshot(f"{appearance}-signature-shelf-search-hidden")
+    sim.tap("close actual search",lambda n: has_id("search.cancel")(n) or has_label("Cancel")(n))
+    sim.wait("draft shelf restored",drafts)
+    signature_lock_shelf_chat(sim)
+    # If another eligible fixture owns a chip, opening it must exclude the locked
+    # exact peer; if all qualifying records were in Maria, the chip must disappear.
+    for identifier,predicate in (("Drafts",drafts),("Later",later)):
+        nodes=list(descendants(sim.screen()))
+        if not any(predicate(n) and frame(n)[2]>0 and frame(n)[3]>0 for n in nodes):
+            sim.wait("protected-only "+identifier+" chip absent",predicate,absent=True,required=MARIA)
+        else:
+            sim.tap("check other eligible "+identifier+" route",predicate)
+            required=has_label("Show" if identifier=="Drafts" else "Status")
+            sim.wait("filtered route",lambda n: required(n) and has_text(identifier)(n))
+            sim.wait("locked peer excluded from route",MARIA,absent=True,required=required)
+            go_back(sim);sim.wait("chat list restored",MARIA)
+    sim.snapshot(f"{appearance}-signature-shelf-protected")
+
+
+def signature_system_toggle(sim,label):
+    predicate=lambda n: has_label(label)(n) and str(n.get("AXValue")).lower() in ("0","1","on","off","true","false")
+    n=signature_scroll_to(sim,label,predicate)
+    value=str(n["AXValue"]).lower()
+    if value in ("1","on","true"):
+        return
+    x,y,w,h=frame(n)
+    # iOS Settings may expose standalone UISwitch or whole row. One tap only.
+    if min(w,h)<44:
+        raise AssertionError("System accessibility switch too small")
+    sim.tap_at(x+w/2 if w<100 else x+w-46.5,y+h/2)
+    sim.wait("OS enabled "+label,lambda n: predicate(n) and str(n["AXValue"]).lower() in ("1","on","true"))
+
+
+def signature_enable_reduced_traits(sim):
+    """Use Apple's Settings UI, not an injected trait or guessed defaults key."""
+    if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
+        raise AssertionError("Reduced accessibility traits may be changed only on the disposable QA device")
+    sim.stop()
+    sim.simctl("launch","com.apple.Preferences")
+    signature_tap_scroll(sim,"system Accessibility",has_label("Accessibility"),x_fraction=.25)
+    signature_tap_scroll(sim,"system Motion",has_label("Motion"))
+    signature_system_toggle(sim,"Reduce Motion")
+    sim.snapshot("native-settings-reduce-motion")
+    sim.tap("return to Accessibility",lambda n: has_label("Accessibility")(n) or has_label("Back",prefix=True)(n))
+    signature_tap_scroll(sim,"system Display & Text Size",has_label("Display & Text Size"))
+    signature_system_toggle(sim,"Reduce Transparency")
+    sim.snapshot("native-settings-reduce-transparency")
+    sim.simctl("terminate","com.apple.Preferences",check=False)
+
+
+def signature_layout(sim):
+    """Real secondary-device traits + actual localized Studio entry/preview."""
+    appearance=sim.appearance
+    signature_enable_reduced_traits(sim)
+    sim.simctl("ui","content_size","accessibility-extra-extra-extra-large")
+    sim.simctl("ui","increase_contrast","enabled")
+    try:
+        marker=sim.marker("ui-test-screen.started")
+        trait_marker=sim.marker("ui-test-traits.json")
+        sim.launch("--ui-test-keep-data","--ui-test-theme","day" if appearance=="light" else "night",
+                   "--ui-test-language","ru","--ui-test-screen","customization")
+        sim.wait_for_marker(marker,"customization",70)
+        traits=json.loads(trait_marker.read_text(encoding="utf-8"))
+        if traits.get("screen")!="customization" or not traits.get("largestText") or not traits.get("highContrast") or traits.get("reduceMotion") is not True or traits.get("reduceTransparency") is not True:
+            raise AssertionError("Signature layout did not apply actual system XL/contrast/Reduce Motion/Reduce Transparency")
+        kind=os.environ.get("BANANA_QA_SIGNATURE_LAYOUT")
+        if kind=="narrow" and not (0<traits["width"]<=390 and traits.get("tablet") is False):
+            raise AssertionError("Not actual narrow phone layout")
+        if kind=="tablet" and traits.get("tablet") is not True:
+            raise AssertionError("Not actual tablet layout")
+        (sim.output/"layout-traits.json").write_text(json.dumps(traits),encoding="utf-8")
+        signature_tap_scroll(sim,"localized Banana Studio",has_label("Banana Studio",prefix=True))
+        i=3 if appearance=="light" else 4
+        signature_tap_scroll(sim,"actual localized preview choice",has_id(f"studio.theme.{i}"))
+        sim.wait("draft selected",has_id(f"studio.theme.{i}.selected"))
+        signature_tap_scroll(sim,"return to localized preview",has_label("К предпросмотру"))
+        sim.wait("localized preview title",has_text("Предпросмотр"))
+        sim.snapshot(f"{appearance}-signature-layout-preview")
+        # Capture real private conversation, pinned bar and composer under the
+        # exact same verified native accessiblity traits, not only Studio.
+        marker=sim.marker("ui-test-screen.started")
+        trait_marker=sim.marker("ui-test-traits.json")
+        sim.launch("--ui-test-keep-data","--ui-test-theme","day" if appearance=="light" else "night",
+                   "--ui-test-language","ru","--ui-test-screen","chat:user:1002")
+        sim.wait_for_marker(marker,"chat:user:1002",70)
+        chat_traits=json.loads(trait_marker.read_text(encoding="utf-8"))
+        if chat_traits.get("screen")!="chat:user:1002" or not all(chat_traits.get(k) is True for k in ("largestText","highContrast","reduceMotion","reduceTransparency")):
+            raise AssertionError("Actual dialogue fallback traits were lost between routes")
+        (sim.output/"dialogue-traits.json").write_text(json.dumps(chat_traits),encoding="utf-8")
+        sim.wait("actual dialogue title under fallback",TITLE)
+        sim.wait("actual dialogue pinned jump",has_id("chat.pinned"))
+        sim.wait("actual composer",INPUT)
+        sim.snapshot(f"{appearance}-signature-layout-dialogue")
+    finally:
+        try:sim.simctl("ui","content_size","large")
+        finally:sim.simctl("ui","increase_contrast","disabled")
+
+SIGNATURE_TESTS=(
+    (signature_adaptive_navigation,None),
+    (signature_profile_transitions,None),
+    (signature_studio_roundtrip,"customization"),
+    (signature_shelf_routes,"chats"),
+)
+
 SIGNED_IN_TESTS = (
     # Exercise the software keyboard before AXe injects any hardware typing.
     (keyboard_sticker_switch, "chat:user:1001:keyboard"),
@@ -2144,7 +2509,7 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     if test is phone_entry:
         # launch() starts a fresh signed-out fixture. Never seed chat history here.
         return run_test(sim, test, appearance, screen)
-    if test is individual_chat_lock:
+    if test in (individual_chat_lock,signature_shelf_routes):
         sim.reset_test_keychain(appearance)
         sim.seed()
     elif test in (profile_music_playback, round_video_playback):
@@ -2154,7 +2519,7 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     elif test is news_hidden_without_premium:
         sim.seed(free_news=True)
     else:
-        sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures))
+        sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures), signature_motion=True) if test in (signature_adaptive_navigation, signature_profile_transitions) else sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures))
     return run_test(sim, test, appearance, screen)
 
 
@@ -2166,6 +2531,8 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--appearance", choices=("both", "light", "dark", "brand"), default="both")
     parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
+    parser.add_argument("--signature-layout", action="store_true", help="Run localized Studio actual-device layout check")
+    parser.add_argument("--signature", action="store_true", help="Run only the separate Signature release matrix")
     parser.add_argument("--skip-round-video", action="store_true", help="Run release QA without the separate round playback diagnostic")
     args = parser.parse_args()
     appearances = {
@@ -2173,11 +2540,11 @@ def main():
         "brand": ("cream", "graphite", "halloween"),
     }.get(args.appearance, (args.appearance,))
     disposable = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BANANA_QA_CREATED_UDID") == args.udid
-    signed_in_tests = SIGNED_IN_TESTS
+    signed_in_tests = ((signature_layout,None),) if args.signature_layout else SIGNATURE_TESTS if args.signature else SIGNED_IN_TESTS
     if args.skip_round_video:
         print("Round video playback excluded from release QA. Run --scenarios round_video_playback separately.", flush=True)
         signed_in_tests = tuple(case for case in signed_in_tests if case[0] is not round_video_playback)
-    run_phone_entry = "light" in appearances
+    run_phone_entry = not (args.signature or args.signature_layout) and "light" in appearances
     if args.scenarios:
         valid_names = {test.__name__ for test, _ in signed_in_tests}
         if run_phone_entry:
@@ -2244,13 +2611,15 @@ def main():
                         sim.seed(free_news=True)
                     elif test in (tab_bar_scroll, archive_gestures):
                         sim.seed(archive_gestures=True)
-                    elif test is individual_chat_lock:
+                    elif test in (individual_chat_lock,signature_shelf_routes):
                         # This workflow boots a disposable simulator. The offline fixture keeps the same
                         # account ID across themes, so reset its simulator keychain before first-time setup.
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation, bookmark_facets_and_jump, simple_settings_roundtrip, reply_later_preserves_draft, banana_search_explicit_filter, quick_reply_draft_only, focus_queue_filters):
+                    elif test in (signature_adaptive_navigation,signature_profile_transitions):
+                        sim.seed(signature_motion=True)
+                    elif test in (signature_studio_roundtrip, composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation, bookmark_facets_and_jump, simple_settings_roundtrip, reply_later_preserves_draft, banana_search_explicit_filter, quick_reply_draft_only, focus_queue_filters):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))

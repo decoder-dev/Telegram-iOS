@@ -32,12 +32,12 @@ def finite(x):
     return type(x) in (float, int) and math.isfinite(x) and x >= 0
 
 
-def evaluate(baseline, candidate, expected_candidate):
+def evaluate(baseline, candidate, expected_candidate, expected_baseline=BASE_SHA):
     errors, flags, comparisons = [], [], []
     def fail(reason): errors.append(reason)
-    if baseline.get("commit") != BASE_SHA:
+    if (baseline.get("commit") != expected_baseline or len(expected_baseline)!=40 or any(c not in "0123456789abcdef" for c in expected_baseline)):
         fail("wrong baseline commit")
-    if (candidate.get("commit") != expected_candidate or expected_candidate == BASE_SHA
+    if (candidate.get("commit") != expected_candidate or expected_candidate == expected_baseline
         or len(expected_candidate) != 40 or any(c not in "0123456789abcdef" for c in expected_candidate)):
         fail("wrong candidate commit")
     indexed = []
@@ -109,11 +109,12 @@ if __name__ == "__main__":
     ap.add_argument("baseline", type=Path)
     ap.add_argument("candidate", type=Path)
     ap.add_argument("--commit", required=True)
+    ap.add_argument("--baseline-commit", default=BASE_SHA, help="Explicit full comparison baseline SHA")
     args=ap.parse_args()
     try:
         left=json.loads(args.baseline.read_text()); right=json.loads(args.candidate.read_text())
         if not isinstance(left,dict) or not isinstance(right,dict): raise ValueError("expected JSON objects")
-        result=evaluate(left,right,args.commit)
+        result=evaluate(left,right,args.commit,args.baseline_commit)
     except (OSError,ValueError) as e:
         result={"status":"NOT_VERIFIED","issues":[str(e)]}
     print(json.dumps(result,indent=2,allow_nan=False))

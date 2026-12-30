@@ -30,6 +30,11 @@ class EvidenceTests(unittest.TestCase):
         r=self.check(specimen(BASE_SHA),specimen(CANDIDATE))
         self.assertEqual(r["status"],"COMPARABLE_NO_FLAG")
         self.assertFalse(r["physical_only_battery_claim"])
+    def test_explicit_signature_baseline(self):
+        baseline="a36002eea45e7cd40bf597867d6403a83da244a0"
+        self.assertEqual(evaluate(specimen(baseline),specimen(CANDIDATE),CANDIDATE,baseline)["status"],"COMPARABLE_NO_FLAG")
+        self.assertEqual(evaluate(specimen(BASE_SHA),specimen(CANDIDATE),CANDIDATE,baseline)["status"],"NOT_VERIFIED")
+        self.assertEqual(evaluate(specimen(baseline),specimen(baseline),baseline,baseline)["status"],"NOT_VERIFIED")
     def test_regression_and_zero_to_positive_activity_flagged(self):
         b=specimen(BASE_SHA); c=specimen(CANDIDATE)
         b["device_runs"][1]["metrics"]["background.cpu_60s"]["samples"]=[0.]*5

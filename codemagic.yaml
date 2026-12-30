@@ -105,3 +105,15 @@ workflows:
       vars:
         CM_CLONE_DEPTH: "1"
         BANANA_QA_PHASE: dark
+
+
+  # Signature interactions get their own shard, preserving the entire existing
+  # 91-case matrix and 177 static captures under the 120-minute plan cap.
+  bananagram-sim-qa-signature:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Signature Interactions
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: signature
