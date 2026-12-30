@@ -15,6 +15,19 @@ import Foundation
 enum PresentationBuiltinThemeReference: Equatable { case bananaGramCream, bananaGramGraphite }
 enum PresentationFontSize: Equatable { case regular, large, small }
 enum Reference: Equatable { case builtin(PresentationBuiltinThemeReference) }
+enum Preset { case blue }
+enum PeerColor { case preset(Preset) }
+struct ChatPreviewMessageItem {
+    let outgoing: Bool
+    let reply: (String, String)?
+    let text: String
+    let nameColor: PeerColor
+    let backgroundEmojiId: Int64?
+}
+struct PresentationStrings {
+    let Appearance_PreviewIncomingText = "Incoming"
+    let Appearance_PreviewOutgoingText = "Outgoing"
+}
 struct Bubble: Equatable { var mainRadius: Int32 = 16; var auxiliaryRadius: Int32 = 8; var mergeBubbleCorners = true; var bubbleMode = false }
 struct PresentationThemeSettings: Equatable {
     var theme = Reference.builtin(.bananaGramGraphite)
@@ -31,6 +44,12 @@ func selectingTheme(_ theme: Reference, in current: PresentationThemeSettings) -
 }
 ''' + production + '''
 private func test() {
+    for russian in [false, true] {
+        let samples = bananaStudioPreviewMessages(strings: PresentationStrings(), russian: russian)
+        assert(samples.count == 3)
+        assert(samples.map { $0.outgoing } == [false, true, true])
+        assert(samples.last!.text == (russian ? "Отлично, договорились!" : "Sounds good!"))
+    }
     let initial = BananaStudioDraft(theme: nil, systemFont: false, fontSize: .regular, radius: 16, merge: true, iconName: "Blue")
     var current = PresentationThemeSettings()
     // Concurrent preference changes must survive applying untouched draft values.
@@ -57,7 +76,15 @@ studio = source[source.index("private func bananaStudioController"):]
 assert studio.count("updatePresentationThemeSettingsInteractively") == 1
 assert studio.index("let apply: () -> Void") < studio.index("updatePresentationThemeSettingsInteractively")
 assert "ThemeSettingsChatPreviewItem" in production or "ThemeSettingsChatPreviewItem" in source[end:]
-assert "let reset: () -> Void = { update { $0 = initial } }" in studio
+assert "let reset: () -> Void = { update { $0 = initial }; scrollToPreview?() }" in studio
+assert "animated: !data.reduceMotion && !UIAccessibility.isReduceMotionEnabled" in studio
+renderer = (root / "submodules/SettingsUI/Sources/Themes/ThemeSettingsChatPreviewItem.swift").read_text()
+assert "item.messageItems.reversed().enumerated()" in renderer
+assert "stableId: UInt32(sampleId)" in renderer and "id: sampleId)" in renderer
+assert "messageItem.outgoing ? otherPeerId : peerId" in renderer and "timestamp: 66000" in renderer
+assert "author: messageItem.outgoing ? TelegramUser(id: otherPeerId" in renderer
+assert "isStandalone: false" in renderer and "neighbors: ListViewItemNeighbors(previous:" in renderer
+assert "previous?.chatBubbleCorners == item.chatBubbleCorners" in renderer
 assert "selectIcon(icon)" in studio and "selection.iconName != initial.iconName" in studio
 assert "themeSpecificChatWallpapers[coloredThemeIndex" in studio and "themeSpecificAccentColors" in studio
 assert "accessibilityIdentifier: \"studio.theme." in source[end:]

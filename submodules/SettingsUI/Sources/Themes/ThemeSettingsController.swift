@@ -1729,6 +1729,14 @@ private func bananaStudioApplyingDraft(initial: BananaStudioDraft, selection: Ba
     return current
 }
 
+private func bananaStudioPreviewMessages(strings: PresentationStrings, russian: Bool) -> [ChatPreviewMessageItem] {
+    return [
+        ChatPreviewMessageItem(outgoing: false, reply: nil, text: strings.Appearance_PreviewIncomingText, nameColor: .preset(.blue), backgroundEmojiId: nil),
+        ChatPreviewMessageItem(outgoing: true, reply: nil, text: strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil),
+        ChatPreviewMessageItem(outgoing: true, reply: nil, text: russian ? "Отлично, договорились!" : "Sounds good!", nameColor: .preset(.blue), backgroundEmojiId: nil)
+    ]
+}
+
 private struct BananaStudioEntry: ItemListNodeEntry {
     enum Kind {
         case preview
@@ -1739,6 +1747,7 @@ private struct BananaStudioEntry: ItemListNodeEntry {
         case merge
         case icons
         case reset
+        case viewPreview
         case note
         case header(String)
     }
@@ -1754,6 +1763,7 @@ private struct BananaStudioEntry: ItemListNodeEntry {
     let context: AccountContext
     let update: ((inout BananaStudioDraft) -> Void) -> Void
     let reset: () -> Void
+    let viewPreview: () -> Void
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.stableId < rhs.stableId }
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -1764,10 +1774,7 @@ private struct BananaStudioEntry: ItemListNodeEntry {
         let russian = ForkPresentationLanguage.prefersRussianStrings
         switch kind {
         case .preview:
-            return ThemeSettingsChatPreviewItem(context: context, systemStyle: .glass, theme: previewTheme, componentTheme: previewTheme, strings: strings, sectionId: section, fontSize: draft.systemFont ? PresentationFontSize(systemFontSize: UIFont.preferredFont(forTextStyle: .body).pointSize) : draft.fontSize, chatBubbleCorners: corners, wallpaper: wallpaper, dateTimeFormat: data.dateTimeFormat, nameDisplayOrder: data.nameDisplayOrder, messageItems: [
-                ChatPreviewMessageItem(outgoing: false, reply: nil, text: strings.Appearance_PreviewIncomingText, nameColor: .preset(.blue), backgroundEmojiId: nil),
-                ChatPreviewMessageItem(outgoing: true, reply: nil, text: strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil)
-            ])
+            return ThemeSettingsChatPreviewItem(context: context, systemStyle: .glass, theme: previewTheme, componentTheme: previewTheme, strings: strings, sectionId: section, fontSize: draft.systemFont ? PresentationFontSize(systemFontSize: UIFont.preferredFont(forTextStyle: .body).pointSize) : draft.fontSize, chatBubbleCorners: corners, wallpaper: wallpaper, dateTimeFormat: data.dateTimeFormat, nameDisplayOrder: data.nameDisplayOrder, messageItems: bananaStudioPreviewMessages(strings: strings, russian: russian))
         case let .theme(reference, title):
             return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, icon: reference.flatMap { defaultSwatchImages[$0] }, title: title, style: .right, checked: draft.theme == reference, accessibilityIdentifier: "studio.theme.\(stableId)" + (draft.theme == reference ? ".selected" : ""), zeroSeparatorInsets: false, sectionId: section, action: { update { $0.theme = reference } })
         case .automatic:
@@ -1780,6 +1787,8 @@ private struct BananaStudioEntry: ItemListNodeEntry {
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_BubbleCorners_AdjustAdjacent, value: draft.merge, sectionId: section, style: .blocks, updated: { value in update { $0.merge = value } })
         case .icons:
             return ThemeSettingsAppIconItem(theme: data.theme, strings: strings, listFontSize: data.listsFontSize.baseDisplaySize, systemStyle: .glass, sectionId: section, icons: icons, isPremium: true, currentIconName: draft.iconName, updated: { icon in update { $0.iconName = icon.name } }, tag: nil)
+        case .viewPreview:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: russian ? "К предпросмотру" : "View preview", kind: .generic, alignment: .natural, sectionId: section, style: .blocks, action: viewPreview)
         case .reset:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: russian ? "Отменить изменения предпросмотра" : "Reset preview changes", kind: .generic, alignment: .natural, sectionId: section, style: .blocks, action: reset)
         case .note:
@@ -1796,12 +1805,13 @@ private func bananaStudioController(context: AccountContext, settings: Presentat
     let changes = ValuePromise(initial, ignoreRepeated: true)
     var committing = false
     var close: (() -> Void)?
+    var scrollToPreview: (() -> Void)?
     let update: ((inout BananaStudioDraft) -> Void) -> Void = { f in
         guard !committing else { return }
         f(&draft)
         changes.set(draft)
     }
-    let reset: () -> Void = { update { $0 = initial } }
+    let reset: () -> Void = { update { $0 = initial }; scrollToPreview?() }
     // Render each built-in candidate only once. Saved accent and wallpaper overrides are retained.
     var previews: [PresentationBuiltinThemeReference: (PresentationTheme, TelegramWallpaper)] = [:]
     let options: [PresentationBuiltinThemeReference] = [.bananaGramCream, .bananaGramGraphite, .dayClassic, .day, .night, .nightAccent, .neutral, .neutralNight, .bananaGramSnow, .bananaGramHalloween]
@@ -1838,7 +1848,7 @@ private func bananaStudioController(context: AccountContext, settings: Presentat
         bubbleSettings.mergeBubbleCorners = draft.merge
         let corners = higChatBubbleCorners(from: bubbleSettings)
         func row(_ id: Int32, _ section: Int32, _ kind: BananaStudioEntry.Kind) -> BananaStudioEntry {
-            BananaStudioEntry(stableId: id, section: section, kind: kind, draft: draft, data: data, previewTheme: selected?.0 ?? data.theme, wallpaper: selected?.1 ?? data.chatWallpaper, corners: corners, icons: icons, context: context, update: update, reset: reset)
+            BananaStudioEntry(stableId: id, section: section, kind: kind, draft: draft, data: data, previewTheme: selected?.0 ?? data.theme, wallpaper: selected?.1 ?? data.chatWallpaper, corners: corners, icons: icons, context: context, update: update, reset: reset, viewPreview: { scrollToPreview?() })
         }
         var rows: [BananaStudioEntry] = []
         let titles = russian
@@ -1862,6 +1872,7 @@ private func bananaStudioController(context: AccountContext, settings: Presentat
             rows.append(row(25, 4, .header(data.strings.Appearance_AppIcon)))
             rows.append(row(26, 4, .icons))
         }
+        rows.append(row(28, 4, .viewPreview))
         rows.append(row(29, 5, .header(russian ? "Другие темы" : "Other themes")))
         for index in 2..<options.count {
             rows.append(row(Int32(30 + index), 5, .theme(options[index], titles[index])))
@@ -1873,6 +1884,11 @@ private func bananaStudioController(context: AccountContext, settings: Presentat
     let controller = ItemListController(context: context, state: signal)
     close = { [weak controller] in
         _ = controller?.navigationController?.popViewController(animated: true)
+    }
+    scrollToPreview = { [weak controller] in
+        guard let node = controller?.displayNode as? ItemListControllerNode else { return }
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        node.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: ListViewScrollToItem(index: 0, position: .top(0.0), animated: !data.reduceMotion && !UIAccessibility.isReduceMotionEnabled, curve: .Default(duration: nil), directionHint: .Up), updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
     }
     return controller
 }
