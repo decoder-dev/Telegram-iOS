@@ -9,6 +9,9 @@ for test in \
   Tests/Customization/bookmark_facets.py \
   Tests/Customization/disclosure_stacked_layout.py \
   Tests/IndependentRelease/bookmark_route_regression.py \
+  Tests/IndependentRelease/folder_startup_regression.py \
+  Tests/IndependentRelease/inline_bots_regression.py \
+  Tests/Customization/fork_regressions.py \
   Tests/Upstream13/siri_objc_names.py \
   Tests/Upstream13/passcode.py \
   Tests/ClientAdditions/quality.py \
