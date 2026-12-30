@@ -29,14 +29,25 @@ final class LiquidThemeTests: XCTestCase {
             let a = luminance(composite), b = luminance(surface)
             return (max(a, b) + 0.05) / (min(a, b) + 0.05)
         }
+        func overWhite(_ color: UIColor) -> UIColor {
+            let c = color.components
+            func channel(_ value: CGFloat) -> CGFloat {
+                let linear = value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+                let composed = c.a * linear + 1.0 - c.a
+                return composed <= 0.0031308 ? 12.92 * composed : 1.055 * pow(composed, 1.0 / 2.4) - 0.055
+            }
+            return UIColor(red: channel(c.r), green: channel(c.g), blue: channel(c.b), alpha: 1.0)
+        }
         let accent = UIColor(rgb: 0x8357a8)
         let tinted = customizeDefaultDarkTintedPresentationTheme(theme: makeDefaultDarkTintedPresentationTheme(preview: false), editing: true, title: nil, accentColor: accent, backgroundColors: [], bubbleColors: [0x8357a8], animateBubbleColors: false)
         let night = customizeDefaultDarkPresentationTheme(theme: makeDefaultDarkPresentationTheme(preview: false), editing: true, title: nil, accentColor: accent, backgroundColors: [], bubbleColors: [0x8357a8], animateBubbleColors: false)
         XCTAssertEqual(tinted.chat.message.incoming.bubble.withoutWallpaper.fill.first?.rgb, 0x2c2c2e)
-        for theme in [tinted, night, makeDefaultDarkTintedPresentationTheme(preview: false), makeDefaultDarkPresentationTheme(preview: false)] {
+        let baseNight = makeDefaultDarkPresentationTheme(preview: false)
+        XCTAssertEqual(baseNight.chat.message.incoming.bubble.withWallpaper.fill.first?.components.a ?? 0, 0.9, accuracy: 0.001)
+        for theme in [tinted, night, makeDefaultDarkTintedPresentationTheme(preview: false), baseNight] {
             let incoming = theme.chat.message.incoming
-            for surface in incoming.bubble.withWallpaper.fill + incoming.bubble.withoutWallpaper.fill {
-                XCTAssertEqual(surface.cgColor.alpha, 1)
+            for fill in incoming.bubble.withWallpaper.fill + incoming.bubble.withoutWallpaper.fill {
+                let surface = overWhite(fill)
                 for color in [incoming.primaryTextColor, incoming.secondaryTextColor, incoming.linkTextColor, incoming.accentTextColor, incoming.fileTitleColor, incoming.fileDescriptionColor, incoming.fileDurationColor, incoming.pendingActivityColor] {
                     XCTAssertGreaterThanOrEqual(ratio(color, on: surface), 4.49)
                 }
