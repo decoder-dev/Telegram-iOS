@@ -12,8 +12,8 @@ from signature_evidence import descendants
 LAYOUTS=(("mobile","light","en",""),("narrow","dark","ru","layouts/narrow/"),("tablet","light","en","layouts/tablet/"))
 STATES=("insufficient","sufficient","unknown")
 COPY={
-    "en":dict(title="Gift preview",unsent="Not sent yet",price="Price",balance="Balance",insuff="Get more Stars",unknown="Check Stars balance",unavailable="Balance unavailable",confirm="Confirm sending?",recipient="Recipient:",gift="Star gift",approve=("Confirm send",),cancel=("Cancel",),ok=("OK",)),
-    "ru":dict(title="Предпросмотр подарка",unsent="Ещё не отправлен",price="Стоимость",balance="Баланс",insuff="Пополнить баланс звёзд",unknown="Проверить баланс",unavailable="Баланс неизвестен",confirm="Подтвердить отправку?",recipient="Получатель:",gift="Подарок за звёзды",approve=("Подтвердить отправку",),cancel=("Отмена","Cancel"),ok=("OK","ОК","Хорошо")),
+    "en":dict(title="Gift preview",unsent="Not sent yet",price="Price",balance="Balance",insuff="Get more Stars",unknown="Check Stars balance",unavailable="Balance unavailable",confirm="Confirm sending?",recipient="Recipient:",gift="Star gift",currency="50 Stars",approve=("Confirm send",),cancel=("Cancel",),ok=("OK",)),
+    "ru":dict(title="Предпросмотр подарка",unsent="Ещё не отправлен",price="Стоимость",balance="Баланс",insuff="Пополнить баланс звёзд",unknown="Проверить баланс",unavailable="Баланс неизвестен",confirm="Подтвердить отправку?",recipient="Получатель:",gift="Подарок за звёзды",currency="50 звёзд",approve=("Подтвердить отправку",),cancel=("Отмена","Cancel"),ok=("OK","ОК","Хорошо")),
 }
 
 
@@ -112,7 +112,7 @@ def verify(path,commit,digest,build_id,static_path,static_digest,static_id):
                 stem=prefix+"interactions/"+appearance+"-gift-"+state
                 traits=obj(stem+"-traits.json")
                 proof=obj(stem+"-fixture.json")
-                expected=dict(peerId=777001,recipient=1001,price=50,balance={"insufficient":41,"sufficient":80,"unknown":None}[state],noNetworkCheckout=True,route="gift-preview-"+state)
+                expected=dict(accountId=777001,recipientId=1001,price=50,balance={"insufficient":41,"sufficient":80,"unknown":None}[state],noNetworkCheckout=True,screen="gift-preview-"+state)
                 if not isinstance(proof,dict) or any(k not in proof or proof[k]!=v for k,v in expected.items()) or proof.get("noNetworkCheckout") is not True:
                     raise ValueError("Missing exact app-written disposable gift fixture safety proof")
                 if traits.get("screen")!="gift-preview-"+state or traits.get("tablet") is not (layout=="tablet") or traits.get("largestText") is not (layout!="mobile") or traits.get("highContrast") is not (layout!="mobile"):
@@ -148,7 +148,7 @@ def verify(path,commit,digest,build_id,static_path,static_digest,static_id):
                         raise ValueError("Keyboard Done did not simply preserve unsent draft")
                     for phase in ("cancel","fixture-confirm"):
                         alert=capture("-"+phase+"-alert")
-                        if not labels(alert,c["approve"]) or not labels(alert,c["cancel"]) or not any(all(v in text(n) for v in (c["confirm"],c["recipient"],c["price"],c["gift"],"Мария","50")) for n in alert):
+                        if not labels(alert,c["approve"]) or not labels(alert,c["cancel"]) or not any(all(v in text(n) for v in (c["confirm"],c["recipient"],c["price"],c["gift"],"Мария",c["currency"])) for n in alert):
                             raise ValueError("Missing separate price confirmation/cancel controls")
                         verify_review(capture("-"+phase+"-returned"),c,state,viewport)
                 else:

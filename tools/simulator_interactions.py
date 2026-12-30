@@ -2402,10 +2402,10 @@ def signature_layout(sim):
 GIFT_ROUTE_PREFIX="gift-preview-"
 GIFT_TEXT={
     "en": {"title":"Gift preview","unsent":"Not sent yet","insuff":"Get more Stars",
-           "unknown":"Check Stars balance","confirm":"Confirm sending?","recipient":"Recipient:","gift":"Star gift","cancel":("Cancel",),
+           "unknown":"Check Stars balance","confirm":"Confirm sending?","recipient":"Recipient:","gift":"Star gift","currency":"50 Stars","cancel":("Cancel",),
            "approve":("Confirm send",),"ok":("OK",),"balance":"Balance","price":"Price","unavailable":"Balance unavailable","editor":"Enter Message (Optional)"},
     "ru": {"title":"Предпросмотр подарка","unsent":"Ещё не отправлен","insuff":"Пополнить баланс звёзд",
-           "unknown":"Проверить баланс","confirm":"Подтвердить отправку?","recipient":"Получатель:","gift":"Подарок за звёзды","cancel":("Отмена","Cancel"),
+           "unknown":"Проверить баланс","confirm":"Подтвердить отправку?","recipient":"Получатель:","gift":"Подарок за звёзды","currency":"50 звёзд","cancel":("Отмена","Cancel"),
            "approve":("Подтвердить отправку",),"ok":("OK","ОК","Хорошо"),
            "balance":"Баланс","price":"Стоимость","unavailable":"Баланс неизвестен","editor":"Введите сообщение"},
 }
@@ -2438,7 +2438,7 @@ def gift_context(sim,state):
     if not fixture_marker.is_file():
         raise AssertionError("Missing guarded offline gift identity/safety marker")
     proof=json.loads(fixture_marker.read_text(encoding="utf-8"))
-    if not isinstance(proof,dict) or any(proof.get(k)!=v for k,v in dict(peerId=777001,recipient=1001,price=50,balance={"insufficient":41,"sufficient":80,"unknown":None}[state],noNetworkCheckout=True,route=route).items()) or "balance" not in proof or proof.get("noNetworkCheckout") is not True:
+    if not isinstance(proof,dict) or any(proof.get(k)!=v for k,v in dict(accountId=777001,recipientId=1001,price=50,balance={"insufficient":41,"sufficient":80,"unknown":None}[state],noNetworkCheckout=True,screen=route).items()) or "balance" not in proof or proof.get("noNetworkCheckout") is not True:
         raise AssertionError("Unexpected gift fixture identity, quote or network safety guard")
     (sim.output/(stem+"-fixture.json")).write_text(json.dumps(proof),encoding="utf-8")
     # Fixture is enforced by actual app route/guard. No network or StoreKit action
@@ -2577,7 +2577,7 @@ def gift_sufficient(sim):
     for phase,choice in (("cancel","cancel"),("fixture-confirm","approve")):
         gift_full_preview(sim,copy,"sufficient")
         sim.tap("review exact gift price",has_id("gift.checkout.action"))
-        sim.wait("explicit separate price confirmation",lambda n: all(has_text(v)(n) for v in (copy["confirm"],copy["recipient"],copy["price"],copy["gift"],"Мария","50")))
+        sim.wait("explicit separate price confirmation",lambda n: all(has_text(v)(n) for v in (copy["confirm"],copy["recipient"],copy["price"],copy["gift"],"Мария",copy["currency"])))
         sim.wait("confirmation action",gift_option(copy,"approve"))
         sim.wait("cancel action",gift_option(copy,"cancel"))
         sim.snapshot(stem+"-"+phase+"-alert")
