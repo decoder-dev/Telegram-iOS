@@ -189,6 +189,14 @@ public func bananaBookmarkMarkForLater(_ items: [ForkMessageBookmark], bookmark:
 }
 
 public enum ForkMessageBookmarks {
+    /// Explicit, account-scoped writes only. The visible shelf observes this
+    /// instead of polling UserDefaults or reading every bookmark on a timer.
+    public static let didChangeNotification = Notification.Name("BananaGram.messageBookmarks.didChange")
+
+    private static func notifyChange(accountPeerId: EnginePeer.Id) {
+        NotificationCenter.default.post(name: didChangeNotification, object: NSNumber(value: accountPeerId.toInt64()))
+    }
+
     private static let store = BananaAccountListStore<ForkMessageBookmark>(keyPrefix: "ForkExtras.messageBookmarks")
 
     /// Newest bookmark first.
@@ -208,6 +216,7 @@ public enum ForkMessageBookmarks {
             items.removeAll(where: { $0.identity == bookmark.identity })
             items.insert(bookmark, at: 0)
         }
+        self.notifyChange(accountPeerId: accountPeerId)
     }
 
     /// One write against this account's existing bookmark list.
@@ -215,6 +224,7 @@ public enum ForkMessageBookmarks {
         self.store.update(accountPeerId: accountPeerId) { items in
             items = bananaBookmarkMarkForLater(items, bookmark: bookmark)
         }
+        self.notifyChange(accountPeerId: accountPeerId)
     }
 
     // Update in place so a stale menu cannot recreate a deleted bookmark or overwrite edits.
@@ -226,6 +236,7 @@ public enum ForkMessageBookmarks {
         if state != .later {
             BananaBookmarkReminders.cancelBookmark(accountPeerId: accountPeerId.toInt64(), identity: identity)
         }
+        self.notifyChange(accountPeerId: accountPeerId)
     }
 
     public static func remove(accountPeerId: EnginePeer.Id, identity: String) {
@@ -233,6 +244,7 @@ public enum ForkMessageBookmarks {
             items.removeAll(where: { $0.identity == identity })
         }
         BananaBookmarkReminders.cancelBookmark(accountPeerId: accountPeerId.toInt64(), identity: identity)
+        self.notifyChange(accountPeerId: accountPeerId)
     }
 
     /// Splits "a, b；c" style input into trimmed, unique, non-empty tags.

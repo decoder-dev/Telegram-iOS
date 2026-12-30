@@ -228,12 +228,32 @@ extension ChatListV2Screen {
             )
         }
 
+        let shelfEligible = self.canShowSmartShelf
+        self.smartShelf.setPresentationEligible(shelfEligible)
+        let hasSmartShelf = shelfEligible && !self.smartShelf.destinations.isEmpty
+        if hasSmartShelf {
+            panels.append(HeaderPanelContainerComponent.Panel(
+                key: "bananaSmartShelf",
+                orderIndex: 3,
+                component: AnyComponent(ChatListV2SmartShelfComponent(
+                    destinations: self.smartShelf.destinations,
+                    theme: presentationData.theme,
+                    russian: ForkPresentationLanguage.prefersRussianStrings,
+                    baseFontSize: presentationData.listsFontSize.baseDisplaySize,
+                    action: { [weak self] destination in
+                        self?.openSmartShelfDestination(destination)
+                    }
+                ))
+            ))
+        }
+
         guard let folders = self.shared.folders, folders.tabEntries.count > 1 else {
             if panels.isEmpty {
                 return nil
             }
             return AnyComponent(HeaderPanelContainerComponent(
                 theme: presentationData.theme,
+                style: hasSmartShelf && panels.count == 1 ? .list : .floating,
                 tabs: nil,
                 panels: panels
             ))

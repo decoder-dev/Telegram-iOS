@@ -31,6 +31,8 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     public let previewing: Bool
     public let isSideList: Bool
     private let controlsHistoryPreload: Bool
+    let smartShelf: ChatListV2SmartShelfState
+    private let makeSmartShelfDestination: ((BananaSmartShelfDestination) -> ViewController)?
 
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
     public var sideListMoreAction: ((UIView, ContextGesture?) -> Void)?
@@ -179,12 +181,14 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     var preloadStoryResourceDisposables: [EngineMedia.Id: Disposable] = [:]
     let hasPendingStoriesPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
 
-    public init(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) {
+    public init(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool, makeSmartShelfDestination: ((BananaSmartShelfDestination) -> ViewController)? = nil) {
         self.controlsHistoryPreload = controlsHistoryPreload
         self.context = context
         self.location = location
         self.previewing = previewing
         self.isSideList = isSideList
+        self.smartShelf = ChatListV2SmartShelfState(context: context)
+        self.makeSmartShelfDestination = makeSmartShelfDestination
 
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let shared = ChatListV2ScreenShared(
@@ -215,6 +219,12 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             chatListNotices: chatListNotices
         )
         super.init(context: context, component: ChatListV2ScreenComponent(context: context, location: location, shared: shared), navigationBarAppearance: .none)
+
+        self.smartShelf.onChange = { [weak self] in
+            // Header geometry already follows its panel inset. No polling,
+            // scroll reset or layout animation for a metadata-only update.
+            self?.headerContentUpdated(transition: .immediate)
+        }
 
         // The Chats tab icon's long-press menu (CLC:370, `tabBarItemContextAction`).
         self.tabBarItemContextActionType = .always
@@ -393,12 +403,16 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         self.updateSideListTopicIcons()
         self.didAppearOnce = true
         self.componentView?.setIsShown(true)
+        if case .chatList(.root) = self.location, !self.previewing, !self.isSideList, self.makeSmartShelfDestination != nil {
+            self.smartShelf.start(page: self.shared.rootPageData, eligible: self.canShowSmartShelf)
+        }
         self.setupHistoryPreloadIfNeeded()
         self.runAppearancePrompts()
     }
 
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.smartShelf.stop()
         // A pending delete is sent the moment the user opens a chat, switches tab or pops the screen (CLC:2728-2736).
         self.dismissAllUndoControllers()
         self.lifecycle.featuredFiltersDisposable.set(nil)
@@ -525,6 +539,22 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             return state
         }
         self.headerContentUpdated(transition: .animated(duration: 0.2, curve: .easeInOut))
+    }
+
+    /// The shelf is an All Chats convenience, never a new folder or a search result.
+    var canShowSmartShelf: Bool {
+        guard case .chatList(.root) = self.location, self.shared.selectedFolder == .all,
+              !self.previewing, !self.isSideList, !self.isSearchActive, !self.isActivatingSearch,
+              !self.isUnreadOnly, !self.isReorderingFolders, self.inlineData == nil, self.pendingInlineData == nil,
+              !self.shared.currentPageData.interactionHost.currentState.editing,
+              self.makeSmartShelfDestination != nil else { return false }
+        return true
+    }
+
+    func openSmartShelfDestination(_ destination: BananaSmartShelfDestination) {
+        guard self.canShowSmartShelf, self.smartShelf.destinations.contains(destination),
+              let controller = self.makeSmartShelfDestination?(destination) else { return }
+        self.push(controller)
     }
 
     /// The header's content changed (the model's title or buttons): the root view lays the header out again.

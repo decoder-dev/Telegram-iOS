@@ -109,9 +109,9 @@ private enum FocusQueueEntry: ItemListNodeEntry {
 
 /// Openable, bounded snapshot of recent chat-list metadata. No message body is read for
 /// ranking. The lock preference stays observed only for this controller's lifetime.
-public func bananaFocusQueueController(context: AccountContext) -> ViewController {
+public func bananaFocusQueueController(context: AccountContext, initialFilter: BananaFocusFilter = .important) -> ViewController {
     let ru = ForkPresentationLanguage.prefersRussianStrings
-    let selectedFilter = ValuePromise<BananaFocusFilter>(.important, ignoreRepeated: true)
+    let selectedFilter = ValuePromise<BananaFocusFilter>(initialFilter, ignoreRepeated: true)
     let tipAccountId = context.account.id.int64
     let showTip = ValuePromise<Bool>(BananaContextualTip.focusQueue.shouldPresent(accountId: tipAccountId), ignoreRepeated: true)
     let refresh = ValuePromise<Int>(0, ignoreRepeated: true)
@@ -187,7 +187,7 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
         var count = 0
         for item in checked.0 {
             guard count < BananaFocusFilter.maxVisibleChats, let peer = item.renderedPeer.peer,
-                  !peer.isDeleted, seen.insert(peer.id).inserted else { continue }
+                  bananaFocusPeerIsEligible(peer), seen.insert(peer.id).inserted else { continue }
             let metadata = BananaFocusMetadata(
                 unread: item.readCounters?.isUnread ?? false,
                 mentions: item.hasUnseenMentions,

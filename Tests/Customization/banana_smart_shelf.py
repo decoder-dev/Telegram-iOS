@@ -1,0 +1,127 @@
+"""Real pure smart-shelf projection, layout, and account bookmark facade.
+
+No Apple UI mocking. The source checks only prove route and lifecycle wiring;
+the actual touch targets and destination behavior belong to native simulator QA.
+"""
+from pathlib import Path
+import subprocess
+import tempfile
+import os
+
+ROOT=Path(__file__).resolve().parents[2]
+prefs=ROOT/"submodules/TelegramUIPreferences/Sources"
+focus=(prefs/"BananaFocusFilter.swift").read_text()
+shelf=(prefs/"BananaSmartShelf.swift").read_text()
+raw=(prefs/"ForkLocalChatData.swift").read_text()
+bookmarks=raw[raw.index("public struct ForkMessageBookmark:"):raw.index("/// Preferred slot after Gallery")]
+peer_policy=(prefs/"BananaFocusPeerPolicy.swift").read_text()
+extension=peer_policy[peer_policy.index("public extension ForkMessageBookmarks"):]
+store=(ROOT/"submodules/TelegramCore/Sources/Arena/BananaAccountListStore.swift").read_text().replace("import Postbox","").replace("UserDefaults.standard","isolated")
+harness=r"""
+import Foundation
+public struct PeerId: Hashable {
+    public let id: Int64
+    public init(_ id:Int64) { self.id=id }
+    public func toInt64()->Int64 { id }
+    public var namespace:Int { id < 0 ? 1 : 0 }
+}
+public enum EnginePeer { public typealias Id=PeerId }
+public enum Namespaces { public enum Peer { public static let SecretChat=1 } }
+let domain="BananaShelfTest-"+UUID().uuidString
+let isolated=UserDefaults(suiteName:domain)!
+enum BananaBookmarkReminders {
+    static func cancelBookmark(accountPeerId:Int64,identity:String) {}
+}
+"""
+cases=r"""
+func chat(_ id:Int64, unread:Bool=false, mentions:Bool=false, draft:Bool=false, muted:Bool=false, protected:Bool=false)->BananaSmartShelfChat {
+    BananaSmartShelfChat(peerId:id,metadata:BananaFocusMetadata(unread:unread,mentions:mentions,draft:draft,muted:muted,protected:protected))
+}
+let empty=BananaSmartShelfInput(accountId:1,chats:[],laterPeerIds:[])
+precondition(empty.destinations(accountId:1,protectedPeerIds:[],eligibleLaterPeerIds:[]) == [])
+let items=[chat(10,unread:true,muted:true),chat(11,draft:true),chat(12,mentions:true),
+           chat(13,draft:true,protected:true),chat(14,unread:true)]
+let snapshot=BananaSmartShelfInput(accountId:1,chats:items,laterPeerIds:[20,21,22])
+precondition(snapshot.destinations(accountId:1,protectedPeerIds:nil,eligibleLaterPeerIds:[20]) == [], "Unknown protection must fail closed")
+precondition(snapshot.destinations(accountId:2,protectedPeerIds:[],eligibleLaterPeerIds:[20]) == [], "Never cross account records")
+precondition(snapshot.destinations(accountId:1,protectedPeerIds:[],eligibleLaterPeerIds:[20]) == [.replyLater,.drafts,.important])
+precondition(snapshot.destinations(accountId:1,protectedPeerIds:[11,20,12,14],eligibleLaterPeerIds:[20]) == [],
+             "Protected, deleted/unverified bookmark and muted unread cannot reveal a destination")
+precondition(snapshot.destinations(accountId:1,protectedPeerIds:[11,20],eligibleLaterPeerIds:[20]) == [.important])
+precondition(BananaSmartShelfInput(accountId:1,chats:[chat(7,draft:true,muted:true)],laterPeerIds:[]).destinations(accountId:1,protectedPeerIds:[],eligibleLaterPeerIds:[]) == [.drafts,.important])
+let over=BananaSmartShelfInput(accountId:1,chats:Array(repeating:chat(1),count:100)+[chat(2,draft:true)],laterPeerIds:Array(repeating:3,count:100)+[4])
+precondition(over.chats.count==100 && over.laterPeerIds.count==100)
+precondition(over.destinations(accountId:1,protectedPeerIds:[],eligibleLaterPeerIds:[4]) == [])
+precondition(BananaSmartShelfLayout.fitsInline(width:370,titleWidths:[90,50,60]))
+precondition(!BananaSmartShelfLayout.fitsInline(width:280,titleWidths:[90,50,60]))
+precondition(!BananaSmartShelfLayout.fitsInline(width:370,titleWidths:[220,160,160]),"XL must reflow without shrinking text")
+precondition(!BananaSmartShelfLayout.fitsInline(width:120,titleWidths:[1,1,1]))
+precondition(!BananaSmartShelfLayout.fitsInline(width:.nan,titleWidths:[80]))
+
+final class Events: @unchecked Sendable {
+    private let lock=NSLock()
+    private var ids:[Int64]=[]
+    func add(_ id:Int64) { lock.lock();ids.append(id);lock.unlock() }
+    func read()->[Int64] { lock.lock();defer{lock.unlock()};return ids }
+}
+func testBookmarkStore() {
+    defer { isolated.removePersistentDomain(forName:domain) }
+    let a=PeerId(100),b=PeerId(200)
+    let events=Events()
+    let observer=NotificationCenter.default.addObserver(forName:ForkMessageBookmarks.didChangeNotification,object:nil,queue:nil) {
+        if let account=$0.object as? NSNumber { events.add(account.int64Value) }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    func bookmark(_ peer:Int64,_ id:Int32)->ForkMessageBookmark {
+        ForkMessageBookmark(peerId:peer,threadId:nil,messageNamespace:0,messageId:id,chatTitle:"Private",snippet:"Never exposed",tags:[],messageDate:0,createdAt:0)
+    }
+    let first=bookmark(10,1), second=bookmark(10,2), secret=bookmark(-20,3), other=bookmark(30,4)
+    ForkMessageBookmarks.markForLater(accountPeerId:a,first)
+    ForkMessageBookmarks.markForLater(accountPeerId:a,second)
+    ForkMessageBookmarks.markForLater(accountPeerId:a,secret)
+    ForkMessageBookmarks.markForLater(accountPeerId:b,other)
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:a)==[PeerId(10)])
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:b)==[PeerId(30)])
+    ForkMessageBookmarks.setReadingState(accountPeerId:a,identity:first.identity,state:.done)
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:a)==[PeerId(10)])
+    ForkMessageBookmarks.remove(accountPeerId:a,identity:second.identity)
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:a).isEmpty)
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:b)==[PeerId(30)])
+    precondition(events.read()==[100,100,100,200,100,100])
+    for i in 1...105 { ForkMessageBookmarks.markForLater(accountPeerId:a,bookmark(Int64(i)+1000,Int32(i))) }
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:a).count==100)
+    precondition(ForkMessageBookmarks.recentLaterPeerIds(accountPeerId:b)==[PeerId(30)])
+}
+testBookmarkStore()
+print("Production shelf zero/protected/secret/unknown/account isolation, exact Focus predicates, bounded layout and real bookmark change notifications passed.")
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    main=Path(tmp)/"main.swift"
+    main.write_text(harness+"\n"+focus+"\n"+shelf+"\n"+store+"\n"+bookmarks+"\n"+extension+"\n"+cases)
+    out=Path(tmp)/"shelf"
+    subprocess.run(["swiftc","-warnings-as-errors",str(main),"-o",str(out)],check=True)
+    subprocess.run([str(out)],check=True,env=dict(os.environ,HOME=tmp,XDG_CONFIG_HOME=tmp))
+
+base=ROOT/"submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources"
+source=(base/"ChatListV2SmartShelf.swift").read_text()
+assert "context.engine.messages.chatList(" not in source
+assert "source.items.prefix(BananaFocusFilter.maxSourceChats)" in source
+assert "applicationIsActive" in source and "appLockContext.isPasscodeLocked" in source
+assert "self.protectionDisposable.set(nil)" in source and "self.bookmarksSettingDisposable.set(nil)" in source
+assert "account.int64Value == self.context.account.peerId.toInt64()" in source
+assert "self.generation == generation" in source and "protectedChatPeerIds(engine:" in source
+assert "UIButton(type: .system)" in source and "max(44.0," in source
+assert 'button.accessibilityIdentifier = "banana.shelf." + destination.rawValue' in source
+assert "BananaSmartShelfLayout.fitsInline" in source
+assert "Timer(" not in source and "asyncAfter" not in source
+page=(base/"ChatListV2PageData.swift").read_text()
+assert "smartShelfSource = update.list" in page and "!update.list.hasLater" in page and "!request.unreadOnly" in page
+screen=(base/"ChatListV2Screen.swift").read_text()
+for guard in ("self.shared.selectedFolder == .all","!self.isSearchActive","!self.isUnreadOnly","!self.isSideList","!self.isReorderingFolders","currentState.editing"):
+    assert guard in screen
+routes=(ROOT/"submodules/TelegramUI/Sources/SharedAccountContext.swift").read_text()
+for actual in ("forkMessageBookmarksController(context: context, initialReading: .later)",
+               "bananaFocusQueueController(context: context, initialFilter: .drafts)",
+               "bananaFocusQueueController(context: context, initialFilter: .important)"):
+    assert actual in routes
+print("Actual source integration uses loaded root data, visible account-scoped protection, real native destinations; iOS runtime requires Simulator QA.")

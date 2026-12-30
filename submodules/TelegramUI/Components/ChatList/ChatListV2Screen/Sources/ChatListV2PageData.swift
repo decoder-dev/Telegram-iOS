@@ -32,6 +32,9 @@ struct ChatListV2PageUpdate {
     let isAnimated: Bool
     /// The colour above the first row (`chatListV2ShowsPinnedTopFill`); nil: none.
     let topFillColor: UIColor?
+    /// The existing All Chats window, only when ready and at its recent edge.
+    /// A reference to the same already loaded view, not another query or history copy.
+    let smartShelfSource: EngineChatList?
 }
 
 /// The top rows as the pinned colour above the first row reads them (CLN:3620-3650).
@@ -178,6 +181,8 @@ final class ChatListV2PageData {
     private let sideInsets = ValuePromise<ChatListV2RowSideInsets>(ChatListV2RowSideInsets(left: 0.0, right: 0.0), ignoreRepeated: true)
 
     var onUpdate: ((ChatListV2PageUpdate) -> Void)?
+    /// Separate from the page view's onUpdate; subscribed only by the visible shelf.
+    var onSmartShelfSourceUpdated: ((EngineChatList) -> Void)?
     /// Chats that came into the list since the previous update (none for the first).
     var onAddedChats: ((Set<EnginePeer.Id>) -> Void)?
     private(set) var current: ChatListV2PageUpdate?
@@ -430,7 +435,13 @@ final class ChatListV2PageData {
                 topFillColor = state.presentationData.theme.chatList.pinnedItemBackgroundColor
             }
 
-            return (ChatListV2PageUpdate(items: items, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor), request)
+            let smartShelfSource: EngineChatList?
+            if case .chatList(.root) = location, viewFilter == nil, !isSideList, !request.unreadOnly, !update.list.hasLater, !update.list.isLoading {
+                smartShelfSource = update.list
+            } else {
+                smartShelfSource = nil
+            }
+            return (ChatListV2PageUpdate(items: items, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor, smartShelfSource: smartShelfSource), request)
         }
         |> deliverOnMainQueue).startStrict(next: { [weak self] updateAndRequest in
             guard let self, let (update, request) = updateAndRequest else {
@@ -478,6 +489,9 @@ final class ChatListV2PageData {
             }
             self.dataReady.set(true)
             self.onUpdate?(update)
+            if let source = update.smartShelfSource, previous?.smartShelfSource !== source {
+                self.onSmartShelfSourceUpdated?(source)
+            }
         })
     }
 

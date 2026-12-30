@@ -3234,7 +3234,16 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
         // The process's decision, never the passed context's configuration: a temporary context's is the default.
         if self.chatListV2Enabled == true {
-            return ChatListV2Screen(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
+            return ChatListV2Screen(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList, makeSmartShelfDestination: { destination in
+                switch destination {
+                case .replyLater:
+                    return forkMessageBookmarksController(context: context, initialReading: .later)
+                case .drafts:
+                    return bananaFocusQueueController(context: context, initialFilter: .drafts)
+                case .important:
+                    return bananaFocusQueueController(context: context, initialFilter: .important)
+                }
+            })
         }
         return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList)
     }
