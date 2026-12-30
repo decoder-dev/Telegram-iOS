@@ -264,7 +264,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inlineSearchResultsReady: Bool = false
     private var inlineSearchResultsScrollingState: (domain: ChatSearchDomain, query: String, state: ChatInlineSearchResultsListComponent.ScrollingState)?
     
-    var isScrollingLockedAtTop: Bool = false
+    var isScrollingLockedAtTop: Bool = false {
+        didSet {
+            if self.isScrollingLockedAtTop != oldValue {
+                // Embedded panes can pin without changing their list geometry.
+                self.updateHistoryScrollLock()
+            }
+        }
+    }
     /// The lock as applied to the history over time, with the chat's own hold (`ScrollChainLockState`).
     private var historyLockState = ScrollChainLockState()
 
@@ -3125,17 +3132,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         })
         
-        if self.isScrollingLockedAtTop {
-            switch self.historyNode.visibleContentOffset() {
-            case let .known(value) where value <= CGFloat.ulpOfOne:
-                break
-            case .none:
-                break
-            default:
-                self.historyNode.scrollToEndOfHistory()
-            }
-        }
-        self.historyNode.scrollEnabled = !(self.isScrollingLockedAtTop || self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
+        // The profile and embedded history share a scroll chain. Never disable
+        // its trailer merely because the profile header is still expanded.
+        self.updateHistoryScrollLock()
         
         let navigateButtonsSize = self.navigateButtons.updateLayout(transition: transition)
         var navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
@@ -4260,6 +4259,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let updateInputTextState = self.chatPresentationInterfaceState.interfaceState.effectiveInputState != chatPresentationInterfaceState.interfaceState.effectiveInputState
             self.chatPresentationInterfaceState = chatPresentationInterfaceState
             if historyScrollHoldUpdated {
+                self.updateHistoryScrollLock()
                 self.controller?.historyScrollIsHeldUpdated?()
             }
             self.updateNavigationBarPassthroughTouches()

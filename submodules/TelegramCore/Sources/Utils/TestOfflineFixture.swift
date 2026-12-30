@@ -395,6 +395,39 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         media: []
     )
     let _ = transaction.addMessages([forwardedLink], location: .Random)
+    // Dedicated profile-scroll fixture, never part of the baseline screenshots.
+    // Real Saved Messages history for this contact uses the account's cloud
+    // message namespace with the contact's full peer ID as its thread ID.
+    if CommandLine.arguments.contains("--ui-test-profile-saved-scroll") {
+        var savedHistory: [StoreMessage] = []
+        for index in 1 ... 36 {
+            let timestamp = now - 600 + Int32(index * 10)
+            savedHistory.append(StoreMessage(
+                id: MessageId(peerId: me.id, namespace: Namespaces.Message.Cloud, id: nextGlobalId + Int32(index)),
+                customStableId: nil,
+                globallyUniqueId: nil,
+                groupingKey: nil,
+                threadId: maria.id.toInt64(),
+                timestamp: timestamp,
+                flags: [],
+                tags: [],
+                globalTags: [],
+                localTags: [],
+                forwardInfo: StoreMessageForwardInfo(authorId: maria.id, sourceId: nil, sourceMessageId: nil, date: timestamp - 60, authorSignature: nil, psaType: nil, flags: []),
+                authorId: me.id,
+                text: "Saved scroll item \(index)",
+                attributes: [],
+                media: []
+            ))
+        }
+        let _ = transaction.addMessages(savedHistory, location: .Random)
+        // With the existing signature-motion photo fixture, the other tab
+        // resolves offline as well, so QA can switch to Media and return.
+        if signatureMotionPhoto != nil {
+            transaction.removeHole(peerId: maria.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.photoOrVideo), range: 1 ... Int32.max)
+            transaction.removeHole(peerId: maria.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.photo), range: 1 ... Int32.max)
+        }
+    }
     let savedIndexBoundary = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
     if let completeIndex = StoredPeerThreadCombinedState(PeerThreadCombinedState(validIndexBoundary: savedIndexBoundary)) {
         transaction.setPeerThreadCombinedState(peerId: me.id, state: completeIndex)
