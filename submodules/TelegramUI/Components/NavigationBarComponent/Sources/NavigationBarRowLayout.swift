@@ -195,7 +195,13 @@ func navigationBarGlassTintColor(_ tint: NavigationBarComponent.Button.Tint, the
     switch tint {
     case .generic:
         if let glassTintColor = theme.glassTintColor {
-            return .init(kind: .custom(style: theme.glassStyle == .clear ? .clear : .default, color: glassTintColor))
+            let backingColor = theme.glassBackingColor.map { color -> UIColor in
+                if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    return color.withAlphaComponent(1.0)
+                }
+                return color
+            }
+            return .init(kind: .custom(style: theme.glassStyle == .clear ? .clear : .default, color: glassTintColor), innerColor: backingColor, innerInset: backingColor == nil ? 3.0 : 1.5)
         }
         return .init(kind: theme.glassStyle == .clear ? .clear : .panel)
     case .accent:

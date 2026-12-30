@@ -35,8 +35,11 @@ public final class NavigationBarTheme {
     /// The glass of capsules whose buttons ask for no tint of their own, when it is not the panel glass: the profile's
     /// buttons over a cover colour or its expanded avatar. Nil: the panel glass (or clear, by `glassStyle`).
     public let glassTintColor: UIColor?
+    /// An actual local surface behind generic bar content, independent of how
+    /// UIKit chooses to render a glass tint. Used only over expanded photos.
+    public let glassBackingColor: UIColor?
     
-    public init(overallDarkAppearance: Bool, buttonColor: UIColor, disabledButtonColor: UIColor, primaryTextColor: UIColor, badgeBackgroundColor: UIColor, badgeTextColor: UIColor, edgeEffectColor: UIColor? = nil, accentButtonColor: UIColor, accentDisabledButtonColor: UIColor, accentForegroundColor: UIColor, glassStyle: NavigationBar.GlassStyle = .default, glassTintColor: UIColor? = nil, classicBackgroundColor: UIColor? = nil, classicSeparatorColor: UIColor = .clear) {
+    public init(overallDarkAppearance: Bool, buttonColor: UIColor, disabledButtonColor: UIColor, primaryTextColor: UIColor, badgeBackgroundColor: UIColor, badgeTextColor: UIColor, edgeEffectColor: UIColor? = nil, accentButtonColor: UIColor, accentDisabledButtonColor: UIColor, accentForegroundColor: UIColor, glassStyle: NavigationBar.GlassStyle = .default, glassTintColor: UIColor? = nil, classicBackgroundColor: UIColor? = nil, classicSeparatorColor: UIColor = .clear, glassBackingColor: UIColor? = nil) {
         self.overallDarkAppearance = overallDarkAppearance
         self.buttonColor = buttonColor
         self.disabledButtonColor = disabledButtonColor
@@ -51,6 +54,7 @@ public final class NavigationBarTheme {
         self.accentForegroundColor = accentForegroundColor
         self.glassStyle = glassStyle
         self.glassTintColor = glassTintColor
+        self.glassBackingColor = glassBackingColor
     }
 }
 

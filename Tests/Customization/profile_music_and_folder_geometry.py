@@ -69,13 +69,31 @@ assert 1.05 / (linear(.25) * .88 + .12 + .05) >= 4.5
 print("Local profile glass and music progress worst-case contrast bounds passed.")
 
 nav = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/Sources/PeerInfoNavigationButtons.swift").read_text()
-assert "underKeysLight ? .lightTinted(UIColor(white: 1.0, alpha: 0.85)) : .tinted(UIColor(white: 0.0, alpha: 0.90))" in nav
+assert "return .expandedPhoto(underKeysLight: underKeysLight)" in nav
+assert "buttonColor = underKeysLight ? .black : .white" in nav
+assert "glassBackingColor = underKeysLight ? UIColor(white: 0.92, alpha: 0.86) : UIColor(white: 0.24, alpha: 0.92)" in nav
+row = (ROOT / "submodules/TelegramUI/Components/NavigationBarComponent/Sources/NavigationBarRowLayout.swift").read_text()
+glass = (ROOT / "submodules/TelegramUI/Components/GlassBackgroundComponent/Sources/GlassBackgroundComponent.swift").read_text()
+assert "innerColor: backingColor, innerInset: backingColor == nil ? 3.0 : 1.5" in row
+assert "UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled" in row
+assert "return color.withAlphaComponent(1.0)" in row
+assert "self.contentView.insertSubview(innerBackgroundView, at: 0)" in glass
+assert "innerBackgroundView.isUserInteractionEnabled = false" in glass
+assert "innerBackgroundView.backgroundColor = innerColor" in glass
+assert "transition.setAlpha(view: innerBackgroundView, alpha: isVisible ? 1.0 : 0.0)" in glass
 profile = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift").read_text()
 settings = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsScreenComponent.swift").read_text()
 assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.photoView.currentPageTopLightness().underKeys)" in profile
 assert "peerInfoExpandedPhotoNavigationGlass(underKeysLight: self.core.photoView.currentPageTopLightness().underKeys)" in settings
-# Worst-case linear-light composite: white keys on black backing over white
-# and black keys on white backing over black. Both exceed 4.5.
-assert 1.05 / ((1.0 - 0.90) + .05) >= 4.5
-assert (0.85 + .05) / .05 >= 4.5
-print("Expanded profile/settings local nav-glass contrast bounds and actual paths passed.")
+# Unlike UIGlassEffect.tintColor, the inner view actually composites a local
+# source over the glass. Check both sRGB and more conservative linear-light
+# source-over extremes, independently of any underlying photo or material.
+for worst in [i / 255.0 for i in range(256)]:
+    assert 1.05 / (linear(.24 * .92 + worst * .08) + .05) >= 4.5
+    assert (linear(.92 * .86 + worst * .14) + .05) / .05 >= 4.5
+    assert 1.05 / (linear(.24) * .92 + linear(worst) * .08 + .05) >= 4.5
+    assert (linear(.92) * .86 + linear(worst) * .14 + .05) / .05 >= 4.5
+fade = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreen.swift").read_text()
+assert "let backingColor = fraction < 0.5 ? fromBackingColor : toTheme.glassBackingColor" in fade
+assert "hasBacking ? (fraction < 0.5 ? fromButtonColor : toTheme.buttonColor)" in fade
+print("Expanded profile/settings actual local nav backing, contrast bounds and accessibility paths passed.")

@@ -164,6 +164,9 @@ public enum PeerInfoNavigationGlass: Equatable {
     case tinted(UIColor)
     /// Over a light photo: dark glyphs on glass lightened by the colour (Profile v2's open photo, 2026-11-17).
     case lightTinted(UIColor)
+    /// Expanded photo controls require a real contrast-safe local surface;
+    /// native glass tint alone is not a source-over compositing guarantee.
+    case expandedPhoto(underKeysLight: Bool)
 }
 
 /// Only the local navigation glass over an expanded photo gets this backing.
@@ -171,29 +174,39 @@ public enum PeerInfoNavigationGlass: Equatable {
 /// material may become much lighter/darker than the sampled pixels. A stronger
 /// matching tint keeps the key legible either way without changing the photo.
 public func peerInfoExpandedPhotoNavigationGlass(underKeysLight: Bool) -> PeerInfoNavigationGlass {
-    return underKeysLight ? .lightTinted(UIColor(white: 1.0, alpha: 0.85)) : .tinted(UIColor(white: 0.0, alpha: 0.90))
+    return .expandedPhoto(underKeysLight: underKeysLight)
 }
 
 /// The profile bar's theme: `base` (the regular bar's) without an edge effect, its glyphs and glass by `glass`.
 public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: NavigationBarTheme) -> NavigationBarTheme {
     let buttonColor: UIColor
     let glassTintColor: UIColor?
+    let glassBackingColor: UIColor?
     switch glass {
     case .plain:
         buttonColor = base.buttonColor
         glassTintColor = nil
+        glassBackingColor = nil
     case let .tinted(color):
         buttonColor = .white
         glassTintColor = color
+        glassBackingColor = nil
     case let .lightTinted(color):
         buttonColor = .black
         glassTintColor = color
+        glassBackingColor = nil
+    case let .expandedPhoto(underKeysLight):
+        buttonColor = underKeysLight ? .black : .white
+        glassTintColor = underKeysLight ? UIColor(white: 1.0, alpha: 0.85) : UIColor(white: 0.0, alpha: 0.90)
+        // Direct inner backing: even the brightest/darkest possible blur
+        // cannot wash out the text. Preserve the native glass rim.
+        glassBackingColor = underKeysLight ? UIColor(white: 0.92, alpha: 0.86) : UIColor(white: 0.24, alpha: 0.92)
     }
-    return peerInfoNavigationBarTheme(glassTintColor: glassTintColor, buttonColor: buttonColor, base: base)
+    return peerInfoNavigationBarTheme(glassTintColor: glassTintColor, buttonColor: buttonColor, base: base, glassBackingColor: glassBackingColor)
 }
 
-public func peerInfoNavigationBarTheme(glassTintColor: UIColor?, buttonColor: UIColor, base: NavigationBarTheme) -> NavigationBarTheme {
-    return NavigationBarTheme(overallDarkAppearance: base.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: base.disabledButtonColor, primaryTextColor: base.primaryTextColor, badgeBackgroundColor: base.badgeBackgroundColor, badgeTextColor: base.badgeTextColor, edgeEffectColor: .clear, accentButtonColor: base.accentButtonColor, accentDisabledButtonColor: base.accentDisabledButtonColor, accentForegroundColor: base.accentForegroundColor, glassStyle: base.glassStyle, glassTintColor: glassTintColor, classicBackgroundColor: base.classicBackgroundColor.map { _ in UIColor.clear })
+public func peerInfoNavigationBarTheme(glassTintColor: UIColor?, buttonColor: UIColor, base: NavigationBarTheme, glassBackingColor: UIColor? = nil) -> NavigationBarTheme {
+    return NavigationBarTheme(overallDarkAppearance: base.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: base.disabledButtonColor, primaryTextColor: base.primaryTextColor, badgeBackgroundColor: base.badgeBackgroundColor, badgeTextColor: base.badgeTextColor, edgeEffectColor: .clear, accentButtonColor: base.accentButtonColor, accentDisabledButtonColor: base.accentDisabledButtonColor, accentForegroundColor: base.accentForegroundColor, glassStyle: base.glassStyle, glassTintColor: glassTintColor, classicBackgroundColor: base.classicBackgroundColor.map { _ in UIColor.clear }, glassBackingColor: glassBackingColor)
 }
 
 /// How many of `keys` the row holds: on iPhone Duo the side column takes the icons.

@@ -891,6 +891,10 @@ public class GlassBackgroundView: UIView {
                 innerBackgroundView = current
             } else {
                 innerBackgroundView = UIView()
+                // A local material backing is decorative; never intercept
+                // button gestures or become an extra accessibility element.
+                innerBackgroundView.isUserInteractionEnabled = false
+                innerBackgroundView.accessibilityElementsHidden = true
                 innerBackgroundTransition = innerBackgroundTransition.withAnimation(.none)
                 self.innerBackgroundView = innerBackgroundView
                 self.contentView.insertSubview(innerBackgroundView, at: 0)
@@ -904,9 +908,13 @@ public class GlassBackgroundView: UIView {
             innerBackgroundTransition.setFrame(view: innerBackgroundView, frame: innerBackgroundFrame)
             innerBackgroundTransition.setCornerRadius(layer: innerBackgroundView.layer, cornerRadius: innerBackgroundRadius)
             
-            if animateIn {
+            // The native glass may temporarily be hidden during a bar loan.
+            // Its local backing must not remain behind as a second capsule.
+            if animateIn && isVisible {
                 transition.animateAlpha(view: innerBackgroundView, from: 0.0, to: 1.0)
                 transition.animateScale(view: innerBackgroundView, from: 0.001, to: 1.0)
+            } else {
+                transition.setAlpha(view: innerBackgroundView, alpha: isVisible ? 1.0 : 0.0)
             }
         } else if let innerBackgroundView = self.innerBackgroundView {
             self.innerBackgroundView = nil

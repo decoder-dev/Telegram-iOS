@@ -134,6 +134,19 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(navigationBarGlassTintColor(.generic, theme: self.makeTintedTheme(.orange, glassStyle: .clear)), GlassBackgroundView.TintColor(kind: .custom(style: .clear, color: .orange)))
     }
 
+    func test_photoContrastBackingOnlyGenericControls() {
+        let darkBacking = UIColor(white: 0.24, alpha: 0.92)
+        let tint = UIColor(white: 0.0, alpha: 0.90)
+        let theme = NavigationBarTheme(overallDarkAppearance: false, buttonColor: .white, disabledButtonColor: .gray, primaryTextColor: .black, badgeBackgroundColor: .red, badgeTextColor: .white, accentButtonColor: .blue, accentDisabledButtonColor: .gray, accentForegroundColor: .white, glassTintColor: tint, glassBackingColor: darkBacking)
+        let generic = navigationBarGlassTintColor(.generic, theme: theme)
+        XCTAssertEqual(generic.kind, .custom(style: .default, color: tint))
+        let opaque = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled
+        XCTAssertEqual(generic.innerColor, opaque ? darkBacking.withAlphaComponent(1.0) : darkBacking)
+        XCTAssertEqual(generic.innerInset, 1.5)
+        XCTAssertNil(navigationBarGlassTintColor(.accent, theme: theme).innerColor)
+        XCTAssertNil(navigationBarGlassTintColor(.generic, theme: self.makeTheme()).innerColor)
+    }
+
     // The profile's header steps its glass colour while its buttons stay: the kept capsule takes the new glass, and a
     // colour change alone is not an item change (no in-place animation, no pulse).
     func test_glassTintChange_retintsTheKeptCapsule_withoutAnInPlaceChange() {

@@ -1428,10 +1428,12 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 final class ProfileBarGlassShown {
     var tintColor: UIColor?
     var buttonColor: UIColor
+    var backingColor: UIColor?
 
-    init(tintColor: UIColor?, buttonColor: UIColor) {
+    init(tintColor: UIColor?, buttonColor: UIColor, backingColor: UIColor?) {
         self.tintColor = tintColor
         self.buttonColor = buttonColor
+        self.backingColor = backingColor
     }
 }
 
@@ -1454,9 +1456,10 @@ final class ProfileBarGlassFade {
         let isDark = base.theme.overallDarkAppearance
         let fromTintColor = shownFrom.flatMap { $0.tintColor } ?? (shownFrom == nil ? fromTheme.glassTintColor : nil)
         let fromButtonColor = shownFrom?.buttonColor ?? fromTheme.buttonColor
+        let fromBackingColor = shownFrom == nil ? fromTheme.glassBackingColor : shownFrom?.backingColor
         let fromTint = fromTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
         let toTint = toTheme.glassTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
-        let shown = ProfileBarGlassShown(tintColor: fromTintColor, buttonColor: fromButtonColor)
+        let shown = ProfileBarGlassShown(tintColor: fromTintColor, buttonColor: fromButtonColor, backingColor: fromBackingColor)
         self.shown = shown
         self.fade = ProfileGlassFade(duration: duration, step: { [weak navigationBar] fraction in
             guard let navigationBar else {
@@ -1466,10 +1469,15 @@ final class ProfileBarGlassFade {
             if let tint = profileBlendedGlassTint(from: fromTint, to: toTint, fraction: fraction, isDark: isDark), case let .custom(_, color) = tint.kind {
                 tintColor = color
             }
-            let color = profileBlendedColor(fromButtonColor, toTheme.buttonColor, fraction: fraction)
+            // Where a photo backing is involved, change its ink and backing
+            // together. The material tint still follows the existing fade.
+            let hasBacking = fromBackingColor != nil || toTheme.glassBackingColor != nil
+            let color = hasBacking ? (fraction < 0.5 ? fromButtonColor : toTheme.buttonColor) : profileBlendedColor(fromButtonColor, toTheme.buttonColor, fraction: fraction)
+            let backingColor = fraction < 0.5 ? fromBackingColor : toTheme.glassBackingColor
             shown.tintColor = tintColor
             shown.buttonColor = color
-            let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: tintColor, buttonColor: color, base: base.theme), strings: base.strings)
+            shown.backingColor = backingColor
+            let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: tintColor, buttonColor: color, base: base.theme, glassBackingColor: backingColor), strings: base.strings)
             navigationBar.updatePresentationData(data, transition: .immediate)
             if readaptsGlass {
                 navigationBar.readaptGlassToBackdrop()
