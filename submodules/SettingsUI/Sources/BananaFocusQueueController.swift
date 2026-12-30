@@ -93,7 +93,7 @@ private enum FocusQueueEntry: ItemListNodeEntry {
 /// ranking. The lock preference stays observed only for this controller's lifetime.
 public func bananaFocusQueueController(context: AccountContext) -> ViewController {
     let ru = ForkPresentationLanguage.prefersRussianStrings
-    let filter = ValuePromise<BananaFocusFilter>(.important, ignoreRepeated: true)
+    let selectedFilter = ValuePromise<BananaFocusFilter>(.important, ignoreRepeated: true)
     var protectedPeers = Set<EnginePeer.Id>()
     var navigation: (() -> NavigationController?)?
     var presentImpl: ((ViewController) -> Void)?
@@ -104,7 +104,7 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
         let items: [ActionSheetItem] = BananaFocusFilter.allCases.map { choice in
             ActionSheetButtonItem(title: choice.label, action: { [weak sheet] in
                 sheet?.dismissAnimated()
-                filter.set(choice)
+                selectedFilter.set(choice)
             })
         }
         sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
@@ -121,16 +121,19 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: nav, context: context, chatLocation: .peer(peer), keepStack: .always))
     })
 
-    let snapshot = context.engine.messages.chatList(group: .root, count: BananaFocusFilter.maxSourceChats)
+    let readySnapshot = context.engine.messages.chatList(group: .root, count: BananaFocusFilter.maxSourceChats)
+    |> filter { !$0.isLoading }
     |> take(1)
-    |> mapToSignal { list -> Signal<([EngineChatList.Item], Set<EnginePeer.Id>), NoError> in
+    |> mapToSignal { list -> Signal<([EngineChatList.Item], Set<EnginePeer.Id>, Bool), NoError> in
         let items = Array(list.items.prefix(BananaFocusFilter.maxSourceChats))
         let candidates = Set(items.map { $0.renderedPeer.peerId })
         return protectedChatPeerIds(engine: context.engine, candidates: candidates)
-        |> map { (items, $0) }
+        |> map { (items, $0, false) }
     }
+    let snapshot = Signal<([EngineChatList.Item], Set<EnginePeer.Id>, Bool), NoError>.single(([], [], true))
+    |> then(readySnapshot)
 
-    let signal = combineLatest(context.sharedContext.presentationData, filter.get(), snapshot)
+    let signal = combineLatest(context.sharedContext.presentationData, selectedFilter.get(), snapshot)
     |> deliverOnMainQueue
     |> map { data, selection, checked -> (ItemListControllerState, (ItemListNodeState, Any)) in
         protectedPeers = checked.1
@@ -159,7 +162,9 @@ public func bananaFocusQueueController(context: AccountContext) -> ViewControlle
             entries.append(.peer(count, peer, peer.displayTitle(strings: data.strings, displayOrder: data.nameDisplayOrder), reasons.joined(separator: " · ")))
             count += 1
         }
-        if count == 0 {
+        if checked.2 {
+            entries.append(.empty(ru ? "Ожидаем локальный список чатов. Если он недоступен, откройте обычный список чатов." : "Waiting for the local chat list. If unavailable, open the regular Chats list."))
+        } else if count == 0 {
             entries.append(.empty(ru ? "Нет подходящих недавних чатов." : "No matching recent chats."))
         }
         entries.append(.info(ru ? "При открытии проверяются до 100 недавних чатов; показываются до 50 совпадений. Защищённые и секретные чаты не показываются." : "Checks up to 100 recent chats when opened and shows up to 50 matches. Protected and secret chats are not shown."))

@@ -3677,6 +3677,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if BananaBookmarkReminders.isReminderIdentifier(response.notification.request.identifier) {
+            // The normal app/lock-screen launch path remains in charge. No private account or chat is opened automatically.
+            completionHandler()
+            return
+        }
         if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 let _ = (self.sharedContextPromise.get()
@@ -3884,6 +3889,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     @available(iOS 10.0, *)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if BananaBookmarkReminders.isReminderIdentifier(notification.request.identifier) {
+            if #available(iOS 14.0, *) {
+                completionHandler([.banner, .list])
+            } else {
+                completionHandler([.alert])
+            }
+            return
+        }
         if notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
             completionHandler([])
             return

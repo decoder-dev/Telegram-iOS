@@ -223,12 +223,16 @@ public enum ForkMessageBookmarks {
             guard let index = items.firstIndex(where: { $0.identity == identity }) else { return }
             items[index].readingState = state
         }
+        if state != .later {
+            BananaBookmarkReminders.cancelBookmark(accountPeerId: accountPeerId.toInt64(), identity: identity)
+        }
     }
 
     public static func remove(accountPeerId: EnginePeer.Id, identity: String) {
         self.store.update(accountPeerId: accountPeerId) { items in
             items.removeAll(where: { $0.identity == identity })
         }
+        BananaBookmarkReminders.cancelBookmark(accountPeerId: accountPeerId.toInt64(), identity: identity)
     }
 
     /// Splits "a, b；c" style input into trimmed, unique, non-empty tags.

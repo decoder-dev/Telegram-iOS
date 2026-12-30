@@ -55,7 +55,9 @@ public enum BananaQuickReplyStore {
     /// Appending never replaces an existing draft or its formatting. Its UI caller is
     /// responsible for checking that the active draft has not changed while its menu was open.
     public static func insertionSuffix(draft: String, template: String) -> String? {
-        guard let template = normalized(template) else { return nil }
-        return draft.isEmpty || draft.last?.isWhitespace == true ? template : "\n" + template
+        guard let template = normalized(template), draft.utf16.count <= 4096, draft.utf8.count <= 16_384 else { return nil }
+        let suffix = draft.isEmpty || draft.last?.isWhitespace == true ? template : "\n" + template
+        guard draft.utf16.count + suffix.utf16.count <= 4096, draft.utf8.count + suffix.utf8.count <= 16_384 else { return nil }
+        return suffix
     }
 }

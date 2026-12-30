@@ -1223,14 +1223,31 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                 let ru = ForkPresentationLanguage.prefersRussianStrings
                 let originalLocation = chatPresentationInterfaceState.chatLocation.normalized
-                func insert(_ reply: BananaQuickReply) {
+                func activeQuickReplyChat() -> ChatControllerImpl? {
                     guard let activeChat = controllerInteraction.navigationController()?.viewControllers.last as? ChatControllerImpl,
                           activeChat.context.account.id == context.account.id,
                           activeChat.chatLocation.normalized == originalLocation,
-                          activeChat.presentationInterfaceState.interfaceState.editMessage == nil else { return }
+                          activeChat.interfaceInteraction === interfaceInteraction,
+                          activeChat.presentationInterfaceState.interfaceState.editMessage == nil,
+                          !activeChat.presentationInterfaceState.copyProtectionEnabled,
+                          canSendMessagesToChat(activeChat.presentationInterfaceState) else { return nil }
+                    return activeChat
+                }
+                func insert(text: String, save: Bool, existingId: UUID? = nil) {
+                    guard let activeChat = activeQuickReplyChat() else { return }
+                    if let existingId, !BananaQuickReplyStore.templates(accountId: accountId).contains(where: { $0.id == existingId && $0.text == text }) { return }
+                    let currentDraft = activeChat.presentationInterfaceState.interfaceState.composeInputState
+                    guard currentDraft.content == initialDraft.content,
+                          let suffix = BananaQuickReplyStore.insertionSuffix(draft: currentDraft.inputText.string, template: text) else {
+                        let latest = context.sharedContext.currentPresentationData.with { $0 }
+                        let changed = currentDraft.content != initialDraft.content
+                        let warning = changed ? (ru ? "Черновик изменился. Откройте быстрые ответы снова." : "The draft changed. Open Quick Reply again.") : (ru ? "Быстрый ответ не помещается в черновик." : "The quick reply does not fit in this draft.")
+                        controllerInteraction.presentController(textAlertController(context: context, title: nil, text: warning, actions: [TextAlertAction(type: .defaultAction, title: latest.strings.Common_OK, action: {})]), nil)
+                        return
+                    }
                     interfaceInteraction.updateTextInputStateAndMode { current, mode in
-                        guard current.content == initialDraft.content,
-                              let suffix = BananaQuickReplyStore.insertionSuffix(draft: current.inputText.string, template: reply.text) else { return (current, mode) }
+                        guard current.content == currentDraft.content else { return (current, mode) }
+                        if save, BananaQuickReplyStore.add(text: text, accountId: accountId) == nil { return (current, mode) }
                         let range = NSRange(location: current.inputText.length, length: 0)
                         return (current.replacingFlatRange(range, with: suffix), mode)
                     }
@@ -1244,16 +1261,14 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 for template in templates {
                     items.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), action: { [weak sheet] in
                         sheet?.dismissAnimated()
-                        insert(template)
+                        insert(text: template.text, save: false, existingId: template.id)
                     }))
                 }
                 if templates.count < BananaQuickReplyStore.maxCount {
                     items.append(ActionSheetButtonItem(title: ru ? "Новый быстрый ответ" : "New Quick Reply", color: .accent, action: { [weak sheet] in
                         sheet?.dismissAnimated()
                         let prompt = promptController(context: context, text: ru ? "Сохранить и вставить быстрый ответ" : "Save and Insert Quick Reply", subtitle: ru ? "Текст останется в этом аккаунте; отправки не будет." : "The text is stored in this account. Nothing is sent.", value: nil, placeholder: ru ? "Текст быстрого ответа" : "Quick reply text", characterLimit: BananaQuickReplyStore.maxCharacters, apply: { value in
-                            if let value, let reply = BananaQuickReplyStore.add(text: value, accountId: accountId) {
-                                insert(reply)
-                            }
+                            if let value { insert(text: value, save: true) }
                         })
                         controllerInteraction.presentController(prompt, nil)
                     }))
@@ -1265,7 +1280,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         var removeItems: [ActionSheetItem] = [ActionSheetTextItem(title: ru ? "Выберите ответ для удаления." : "Choose a reply to remove.")]
                         for template in templates {
                             removeItems.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), color: .destructive, action: { [weak manage] in
-                                BananaQuickReplyStore.remove(id: template.id, accountId: accountId)
+                                if activeQuickReplyChat() != nil { BananaQuickReplyStore.remove(id: template.id, accountId: accountId) }
                                 manage?.dismissAnimated()
                             }))
                         }
