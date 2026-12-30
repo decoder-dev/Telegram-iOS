@@ -30,6 +30,12 @@ precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: 30, savedRate: 1
 precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: .nan, savedRate: 1.75, explicitSeek: false) == nil)
 precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: 30, savedRate: 0, explicitSeek: false) == nil)
 precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: nil, savedRate: 1.75, explicitSeek: false) == nil)
+precondition(BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: 100, timestamp: 94, rate: 1.75))
+precondition(!BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: 100, timestamp: 95, rate: 1.75))
+precondition(!BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: 100, timestamp: 101, rate: 1.75))
+precondition(!BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: 100, timestamp: .nan, rate: 1.75))
+precondition(!BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: nil, timestamp: 50, rate: 1.75))
+precondition(!BananaVoiceResumePolicy.isValidStoredCheckpoint(duration: 100, timestamp: 50, rate: 0))
 print("Production bounded voice resume and exact playback rate policy passed.")
 """
 with tempfile.TemporaryDirectory() as tmp:
@@ -64,3 +70,15 @@ assert 'playerType: type, minimumDuration: minimumStoreDuration' in media
 common = media.split('private func persistResumeCheckpoint(', 1)[1].split('private let voiceMediaPlayerStateValue', 1)[0]
 assert 'if case .voice = playerType' in common and 'self.canPersistVoiceCheckpoint(messageItem)' in common
 print("Resume rate restored on the production construction path, voice checkpoint privacy gate shared by periodic and pause routes.")
+
+resource = (ROOT / "submodules/MediaResources/Sources/MediaPlaybackStoredState.swift").read_text()
+read = resource.split("public func mediaPlaybackStoredState(", 1)[1].split("public func updateMediaPlaybackStoredStateInteractively", 1)[0]
+assert read.count("engine.data.get(") == 1 and "message._asMessage()" in read
+assert "voiceCheckpointOnly: Bool = false" in read and "isValidStoredCheckpoint(duration: voiceFile?.duration" in read
+assert "voiceCheckpointOnly: voiceCheckpointOnly" in media and "bananaVoiceCheckpointFile(messageItem.message)" in media
+gate = resource.split("public func bananaVoiceCheckpointFile(", 1)[1].split("public func mediaPlaybackStoredState", 1)[0]
+for required in ("Namespaces.Message.Cloud", "Namespaces.Peer.SecretChat", "minAutoremoveOrClearTimeout", "containsSecretMedia", ".CopyProtected", "group.flags.contains(.copyProtectionEnabled)", "channel.flags.contains(.copyProtectionEnabled)"):
+    assert required in gate
+assert "allowCopyProtectedMedia" not in gate and "message.isCopyProtected()" not in gate
+assert "isVoice ? firstFile : nil" in gate and "flags.contains(.instantRoundVideo)" in gate
+print("Same loaded-message eligibility rejects protected/expiring legacy voice checkpoints, one existing engine read; no music path change.")

@@ -127,9 +127,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
         }
     }
     private func canPersistVoiceCheckpoint(_ messageItem: MessageMediaPlaylistItem) -> Bool {
-        guard messageItem.message.id.namespace == Namespaces.Message.Cloud,
-              messageItem.message.id.peerId.namespace != Namespaces.Peer.SecretChat,
-              !messageItem.message.isCopyProtected(), messageItem.message.minAutoremoveOrClearTimeout == nil,
+        guard bananaVoiceCheckpointFile(messageItem.message) != nil,
               let type = messageItem.playbackData?.type else { return false }
         switch type {
         case .voice, .instantVideo: return true
@@ -619,7 +617,9 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                 let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.musicPlaybackSettings]?.get(MusicPlaybackSettings.self) ?? MusicPlaybackSettings.defaultSettings
                 
                 if let location = playlist.location as? PeerMessagesPlaylistLocation, let messageId = location.messageId {
-                    return mediaPlaybackStoredState(engine: context.engine, messageId: messageId)
+                    let voiceCheckpointOnly: Bool
+                    if case .voice = type { voiceCheckpointOnly = true } else { voiceCheckpointOnly = false }
+                    return mediaPlaybackStoredState(engine: context.engine, messageId: messageId, voiceCheckpointOnly: voiceCheckpointOnly)
                     |> map { storedState in
                         return (context, playlist, settings, storedState)
                     }

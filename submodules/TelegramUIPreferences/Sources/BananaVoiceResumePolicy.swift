@@ -19,6 +19,15 @@ public enum BananaVoiceResumePolicy {
         return rate
     }
 
+    /// A previously stored voice checkpoint is accepted only if it still falls
+    /// inside the actual loaded media duration. Unknown/corrupt duration fails closed.
+    public static func isValidStoredCheckpoint(duration: Double?, timestamp: Double, rate: Double) -> Bool {
+        guard let duration, duration.isFinite, duration > 10,
+              timestamp.isFinite, timestamp > 5, timestamp < duration - 5,
+              rate.isFinite, rate >= 0.5, rate <= 16.0 else { return false }
+        return true
+    }
+
     public static func decision(duration: Double, timestamp: Double, rate: Double, minimumDuration: Double) -> BananaVoiceResumeDecision {
         guard duration.isFinite, timestamp.isFinite, rate.isFinite, minimumDuration.isFinite,
               minimumDuration > 0, duration >= minimumDuration, timestamp >= 0,

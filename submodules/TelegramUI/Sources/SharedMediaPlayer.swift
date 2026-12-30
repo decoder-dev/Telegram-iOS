@@ -311,15 +311,10 @@ final class SharedMediaPlayer {
                                         // No query or extra playback observer; use its already loaded metadata.
                                         if let item = state.item as? MessageMediaPlaylistItem,
                                            strongSelf.stateValue?.item?.id.isEqual(to: item.id) == true,
-                                           item.message.id.namespace == Namespaces.Message.Cloud,
-                                           item.message.id.peerId.namespace != Namespaces.Peer.SecretChat,
-                                           !item.message.isCopyProtected(), item.message.minAutoremoveOrClearTimeout == nil {
+                                           let file = bananaVoiceCheckpointFile(item.message) {
                                             switch completedType {
                                             case .voice, .instantVideo:
-                                                if item.message.media.contains(where: { media in
-                                                    guard let file = media as? TelegramMediaFile, let duration = file.duration else { return false }
-                                                    return Double(duration) >= BananaVoiceResumePolicy.pausedVoiceMinimumDuration
-                                                }) {
+                                                if let duration = file.duration, duration.isFinite, duration >= BananaVoiceResumePolicy.pausedVoiceMinimumDuration {
                                                     let _ = updateMediaPlaybackStoredStateInteractively(engine: strongSelf.engine, messageId: item.message.id, state: nil).startStandalone()
                                                 }
                                             default: break
