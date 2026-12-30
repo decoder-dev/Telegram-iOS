@@ -63,6 +63,44 @@ final class LiquidThemeTests: XCTestCase {
         }
     }
 
+    func testTintedDarkSemanticInkContrastAcrossCustomAccents() {
+        func ratio(_ foreground: UIColor, _ background: UIColor) -> CGFloat {
+            let f = foreground.components
+            let b = background.components
+            func linear(_ value: CGFloat) -> CGFloat {
+                let c = max(0.0, min(1.0, value))
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
+                return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            }
+            let fl = luminance(f.r * f.a + b.r * (1.0 - f.a), f.g * f.a + b.g * (1.0 - f.a), f.b * f.a + b.b * (1.0 - f.a))
+            let bl = luminance(b.r, b.g, b.b)
+            return (max(fl, bl) + 0.05) / (min(fl, bl) + 0.05)
+        }
+        let accents: [UInt32] = [0x000000, 0x111111, 0x2ea6ff, 0x8457a8, 0xffffff, 0x00ff00, 0xff0000, 0xffff00, 0x0000ff, 0x583920]
+        let original = makeDefaultDarkTintedPresentationTheme(preview: false)
+        let themes = [original] + accents.map { accent in
+            customizeDefaultDarkTintedPresentationTheme(theme: original, editing: false, title: nil, accentColor: UIColor(rgb: accent), backgroundColors: [], bubbleColors: [], animateBubbleColors: false)
+        }
+        for theme in themes {
+            let list = theme.list
+            for surface in [list.blocksBackgroundColor, list.itemBlocksBackgroundColor, list.itemModalBlocksBackgroundColor] {
+                for ink in [list.sectionHeaderTextColor, list.freeTextColor, list.itemSecondaryTextColor, list.itemAccentColor, list.itemPlaceholderTextColor] {
+                    XCTAssertGreaterThanOrEqual(ratio(ink, surface), 4.5)
+                }
+                XCTAssertGreaterThanOrEqual(ratio(list.controlSecondaryColor, surface), 3.0)
+            }
+            let nav = theme.rootController.navigationBar
+            let bar = nav.opaqueBackgroundColor.mixedWith(.white, alpha: 0.1)
+            XCTAssertGreaterThanOrEqual(ratio(nav.buttonColor, bar), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(nav.secondaryTextColor, bar), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(theme.rootController.tabBar.selectedTextColor, bar), 4.5)
+            let badge = theme.chatList
+            XCTAssertGreaterThanOrEqual(ratio(badge.unreadBadgeActiveTextColor, badge.unreadBadgeActiveBackgroundColor), 4.5)
+        }
+    }
+
     func testExplicitWallpaperIsPreservedWithDefaultColors() throws {
         let wallpaper = TelegramWallpaper.color(0x17384B)
         let theme = try self.theme(.dayClassic, wallpaper: wallpaper)

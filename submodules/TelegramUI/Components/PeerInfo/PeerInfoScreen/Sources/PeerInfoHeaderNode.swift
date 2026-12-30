@@ -157,6 +157,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     let editingContentNode: PeerInfoHeaderEditingContentNode
     let avatarOverlayNode: PeerInfoEditingAvatarOverlayNode
     let titleNodeContainer: ASDisplayNode
+    private let expandedTitleScrimNode: ASDisplayNode
+    private let expandedTitleScrimGradient = CAGradientLayer()
+    private var expandedTitleScrimHighContrast: Bool?
+    private var expandedTitleScrimHeight: CGFloat?
     let titleNodeRawContainer: ASDisplayNode
     let titleNode: MultiScaleTextNode
     var standardTitle: ComponentView<Empty>?
@@ -328,6 +332,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.avatarListNode = PeerInfoAvatarListNode(context: context, readyWhenGalleryLoads: avatarInitiallyExpanded, isSettings: isSettings)
         
         self.titleNodeContainer = ASDisplayNode()
+        self.expandedTitleScrimNode = ASDisplayNode()
+        self.expandedTitleScrimNode.isLayerBacked = true
+        self.expandedTitleScrimNode.isUserInteractionEnabled = false
+        self.expandedTitleScrimNode.alpha = 0.0
         self.titleNodeRawContainer = ASDisplayNode()
         self.titleNode = MultiScaleTextNode(stateKeys: [TitleNodeStateRegular, TitleNodeStateExpanded])
         self.titleNode.displaysAsynchronously = false
@@ -419,6 +427,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.regularContentNode.addSubnode(self.avatarClippingNode)
         self.avatarClippingNode.addSubnode(self.avatarListNode)
         
+        self.regularContentNode.addSubnode(self.expandedTitleScrimNode)
+        self.expandedTitleScrimNode.layer.addSublayer(self.expandedTitleScrimGradient)
+        self.expandedTitleScrimGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
+        self.expandedTitleScrimGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
         self.regularContentNode.addSubnode(self.avatarListNode.listContainerNode.controlsClippingOffsetNode)
         self.regularContentNode.addSubnode(self.titleNodeContainer)
         self.regularContentNode.addSubnode(self.subtitleNodeContainer)
@@ -2319,10 +2331,55 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             let rawUsernameFrame = usernameFrame
             self.usernameNodeRawContainer.frame = rawUsernameFrame
             if self.isAvatarExpanded {
+                // The photo is user-controlled and can be pure white. Keep the actual title
+                // and subtitle band readable, including larger text, without analysing frames.
+                let titleCenterY = rawTitleFrame.midY + titleOffset + apparentTitleLockOffset
+                let titleMinY = titleCenterY - rawTitleFrame.height * titleScale / 2.0
+                let titleMaxY = titleCenterY + rawTitleFrame.height * titleScale / 2.0
+                let subtitleMinY = rawSubtitleFrame.minY + titleOffset
+                let subtitleMaxY = rawSubtitleFrame.maxY + titleOffset
+                let usernameMinY = rawUsernameFrame.minY + titleOffset
+                let usernameMaxY = rawUsernameFrame.maxY + titleOffset
+                var textMinY = titleMinY
+                var textMaxY = titleMaxY
+                if rawSubtitleFrame.height > 0.0 {
+                    textMinY = min(textMinY, subtitleMinY)
+                    textMaxY = max(textMaxY, subtitleMaxY)
+                }
+                if rawUsernameFrame.height > 0.0 {
+                    textMinY = min(textMinY, usernameMinY)
+                    textMaxY = max(textMaxY, usernameMaxY)
+                }
+                let fade: CGFloat = 26.0
+                let scrimHeight = max(1.0, textMaxY - textMinY) + 2.0 * fade + 8.0
+                let scrimFrame = CGRect(x: 0.0, y: textMinY - fade - 4.0, width: width, height: scrimHeight)
+                let highContrast = UIAccessibility.isDarkerSystemColorsEnabled || UIAccessibility.isReduceTransparencyEnabled
+                if self.expandedTitleScrimHighContrast != highContrast || self.expandedTitleScrimHeight != scrimHeight {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    if self.expandedTitleScrimHighContrast != highContrast {
+                        self.expandedTitleScrimHighContrast = highContrast
+                        let opacity: CGFloat = highContrast ? 0.84 : 0.68
+                        let solid = UIColor(white: 0.0, alpha: opacity).cgColor
+                        let clear = UIColor(white: 0.0, alpha: 0.0).cgColor
+                        self.expandedTitleScrimGradient.colors = [clear, solid, solid, clear]
+                    }
+                    if self.expandedTitleScrimHeight != scrimHeight {
+                        self.expandedTitleScrimHeight = scrimHeight
+                        let edge = NSNumber(value: Double(fade / scrimHeight))
+                        let tail = NSNumber(value: Double(1.0 - fade / scrimHeight))
+                        self.expandedTitleScrimGradient.locations = [0, edge, tail, 1]
+                    }
+                    CATransaction.commit()
+                }
+                transition.updateFrame(node: self.expandedTitleScrimNode, frame: scrimFrame)
+                transition.updateFrame(layer: self.expandedTitleScrimGradient, frame: CGRect(origin: .zero, size: scrimFrame.size))
+                transition.updateAlpha(node: self.expandedTitleScrimNode, alpha: 1.0)
                 transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
                 transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
             } else if isMediaOnly {
+                transition.updateAlpha(node: self.expandedTitleScrimNode, alpha: 0.0)
                 let titleHeight = titleSize.height * titleScale
                 let subtitleHeight = subtitleSize.height * subtitleScale
                 let spacing: CGFloat = subtitleHeight > 0.0 ? 1.0 : 0.0
@@ -2341,6 +2398,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 self.subtitleNode.view.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(subtitleAccessibilityFrame, in: self.view)
                 self.subtitleNodeRawContainer.frame = subtitleAccessibilityFrame
             } else {
+                transition.updateAlpha(node: self.expandedTitleScrimNode, alpha: 0.0)
                 transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 
                 var subtitleCenter = rawSubtitleFrame.center
