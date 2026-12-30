@@ -9,9 +9,8 @@ path = ROOT / "submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift
 source = path.read_text()
 i = source.index("public enum ForkLastChatListFilter")
 storage = source[i:source.index("\n}", i) + 2]
-# Use the real production code and actual UserDefaults semantics, but redirect just
-# its preferences backend to a unique disposable suite, never a user's preferences.
-storage = storage.replace("UserDefaults.standard", "isolated")
+# Use the real production code and actual UserDefaults semantics with explicitly
+# injected unique disposable suite, never a user's preferences.
 cases = """
 import Foundation
 public enum EnginePeer {
@@ -30,27 +29,27 @@ func exercise() {
     let b = EnginePeer.Id(value: 1002)
     let c = EnginePeer.Id(value: 1003)
     let d = EnginePeer.Id(value: 1004)
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a) == nil,
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: isolated) == nil,
                  "Absent key is not an explicit All Chats preference")
-    ForkLastChatListFilter.setStoredId(0, accountPeerId: a)
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a) == 0,
+    ForkLastChatListFilter.setStoredId(0, accountPeerId: a, defaults: isolated)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: isolated) == 0,
                  "Explicit All Chats must be written even from absent key")
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b) == nil,
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: isolated) == nil,
                  "Different account must not receive A's folder preference")
-    ForkLastChatListFilter.setStoredId(12, accountPeerId: b)
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b) == 12)
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a) == 0)
+    ForkLastChatListFilter.setStoredId(12, accountPeerId: b, defaults: isolated)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: isolated) == 12)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: isolated) == 0)
     isolated.set(0, forKey: "ForkExtras.lastChatListFilterId")
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c) == 0,
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: isolated) == 0,
                  "A legacy explicitly-saved All must migrate as a real value")
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: d) == nil,
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: d, defaults: isolated) == nil,
                  "Legacy value is consumed once, not shared across accounts")
     isolated.set(9, forKey: "ForkExtras.lastChatListFilterId")
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b) == 12,
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: isolated) == 12,
                  "Existing scoped key must never be overwritten by legacy value")
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: d) == 9)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: d, defaults: isolated) == 9)
     precondition(isolated.object(forKey: "ForkExtras.lastChatListFilterId") == nil)
-    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c) == 0)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: isolated) == 0)
 }
 exercise()
 print("Absent vs explicit 0, account-scoped round-trip and one-shot migration passed")
