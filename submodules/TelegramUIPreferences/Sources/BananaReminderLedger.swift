@@ -77,14 +77,16 @@ public enum BananaReminderLedger {
         var remaining = records
         var removed: [BananaReminderRecord] = []
         let candidates = records.filter { $0.pending == true && !busyKeys.contains($0.operationKey) }
-        // The journal's append order is the order of explicit replacement requests.
+        // Only the newest explicitly requested replacement per key may be committed.
+        // An older staged UUID was superseded even if the OS still contains it.
+        var handled = Set<BananaReminderOperationKey>()
         for candidate in candidates.reversed() {
-            guard remaining.contains(where: { $0.id == candidate.id && $0.pending == true }) else { continue }
+            guard handled.insert(candidate.operationKey).inserted else { continue }
             let update: BananaReminderRemoval
             if availableIDs.contains(candidate.identifier), let committed = commitStaged(records: remaining, id: candidate.id) {
                 update = committed
             } else {
-                update = cancelRecord(records: remaining, id: candidate.id)
+                update = remove(remaining) { $0.operationKey == candidate.operationKey && $0.pending == true }
             }
             remaining = update.records
             removed.append(contentsOf: update.removed)
@@ -141,5 +143,25 @@ public struct BananaReminderOperations {
     }
     public mutating func retainActive(_ ids: Set<Int64>) {
         tokens = tokens.filter { ids.contains($0.key.accountId) }
+    }
+}
+
+/// Persist opaque cancellation tombstones atomically with records. A crash between
+/// committing/removing a ledger record and calling the OS cannot orphan its request.
+public struct BananaReminderStorage: Codable {
+    public let records: [BananaReminderRecord]
+    public let cancellationIds: Set<String>
+    public init(records: [BananaReminderRecord] = [], cancellationIds: Set<String> = []) {
+        self.records = records
+        self.cancellationIds = cancellationIds
+    }
+
+    public func replacing(records: [BananaReminderRecord], removing: [BananaReminderRecord] = []) -> BananaReminderStorage {
+        return BananaReminderStorage(records: records, cancellationIds: cancellationIds.union(removing.map { $0.identifier }))
+    }
+
+    public func confirmingAbsent(requested: Set<String>, available: Set<String>, adding: Set<String>) -> BananaReminderStorage {
+        let confirmed = requested.subtracting(available).subtracting(adding)
+        return BananaReminderStorage(records: records, cancellationIds: cancellationIds.subtracting(confirmed))
     }
 }
