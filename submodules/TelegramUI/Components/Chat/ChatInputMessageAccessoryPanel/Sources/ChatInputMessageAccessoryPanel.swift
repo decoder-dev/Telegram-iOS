@@ -557,7 +557,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             // would sample the composer itself during a reply transition.
             let panel = environment.theme.chat.inputPanel
             let increasedContrast = UIAccessibility.isDarkerSystemColorsEnabled
-            let previewColor = panel.panelControlAccentColor.withAlphaComponent(increasedContrast ? 0.12 : 0.065)
+            let isDirectConversation = component.chatPeerId?.namespace == Namespaces.Peer.CloudUser && component.chatPeerId != component.context.account.peerId
+            let previewColor = panel.panelControlAccentColor.withAlphaComponent(increasedContrast ? 0.12 : (isDirectConversation ? 0.04 : 0.065))
             self.previewFill.backgroundColor = previewColor
             let previewFrame = CGRect(origin: .zero, size: size).insetBy(dx: 4.0, dy: 3.0)
             transition.setFrame(view: self.previewFill, frame: previewFrame)

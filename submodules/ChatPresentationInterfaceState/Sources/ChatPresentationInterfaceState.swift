@@ -505,6 +505,12 @@ public final class ChatPresentationInterfaceState: Equatable {
         case compact
     }
     
+    /// Actual one-to-one chat, not Saved Messages, replies, groups or preview modes.
+    public var usesDirectConversationChrome: Bool {
+        guard case .standard(.default) = self.mode, case let .peer(peerId) = self.chatLocation else { return false }
+        return peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.accountPeerId && !self.isNotAccessible
+    }
+
     public let interfaceState: ChatInterfaceState
     public let chatLocation: ChatLocation
     public let renderedPeer: RenderedPeer?

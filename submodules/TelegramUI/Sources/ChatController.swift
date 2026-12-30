@@ -7795,6 +7795,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         func tint(_ theme: PresentationTheme) -> UIColor? {
             if opaqueFallback { return theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(1.0) }
             if self.presentationInterfaceState.preferredGlassType == .compact { return theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(0.96) }
+            if self.presentationInterfaceState.usesDirectConversationChrome && self.presentationInterfaceState.preferredGlassType != .clear { return theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(0.88) }
             return nil
         }
         

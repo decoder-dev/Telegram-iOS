@@ -44,6 +44,7 @@ public final class HeaderPanelContainerComponent: Component {
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
     public let style: Style
+    public let quietConversationAccessory: Bool
     private let hasPlayer: Bool
     public let tabs: AnyComponent<Empty>?
     public let panels: [Panel]
@@ -52,11 +53,13 @@ public final class HeaderPanelContainerComponent: Component {
         theme: PresentationTheme,
         preferClearGlass: Bool = false,
         style: Style = .floating,
+        quietConversationAccessory: Bool = false,
         tabs: AnyComponent<Empty>?,
         panels: [Panel]
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
+        self.quietConversationAccessory = quietConversationAccessory
         // The player uses the same glass with or without folder tabs. Keep
         // the chat inset when sharing a surface with a pinned message.
         let hasPlayer = panels.contains { $0.key == AnyHashable("media") }
@@ -73,7 +76,7 @@ public final class HeaderPanelContainerComponent: Component {
         if lhs.preferClearGlass != rhs.preferClearGlass {
             return false
         }
-        if lhs.style != rhs.style {
+        if lhs.style != rhs.style || lhs.quietConversationAccessory != rhs.quietConversationAccessory {
             return false
         }
         if lhs.tabs != rhs.tabs {
@@ -290,7 +293,7 @@ public final class HeaderPanelContainerComponent: Component {
             if component.style == .list {
                 cornerRadius = 0.0
             } else if component.style == .chat {
-                cornerRadius = min(panelCount == 1 ? 22.0 : 18.0, backgroundFrame.height * 0.5)
+                cornerRadius = min(component.quietConversationAccessory ? 16.0 : (panelCount == 1 ? 22.0 : 18.0), backgroundFrame.height * 0.5)
             } else if panelCount == 1 && (component.hasPlayer || backgroundFrame.height <= 50.0) {
                 cornerRadius = min(backgroundFrame.width, backgroundFrame.height) * 0.5
             } else {
@@ -300,9 +303,12 @@ public final class HeaderPanelContainerComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
             let tint: GlassBackgroundView.TintColor.Kind
             let hasPlayer = component.hasPlayer
-            let needsSolidBackground = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
+            let needsSolidBackground = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || (component.quietConversationAccessory && ProcessInfo.processInfo.isLowPowerModeEnabled)
             if needsSolidBackground || (component.style == .list && !hasPlayer) {
                 tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
+            } else if component.quietConversationAccessory {
+                // Content accessory, not another animated navigation control.
+                tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(0.92))
             } else {
                 tint = component.preferClearGlass ? .clear : .panel
             }

@@ -32,3 +32,28 @@ public struct BananaChatChromePolicy {
         return requested && !compact && contrastVerified && !accessibilityFallback && !lowPower
     }
 }
+
+/// Layout metrics for existing attachment/AI controls, measured once in the normal
+/// composer pass. Width and hit rectangles agree; no overlapping invisible slop.
+public enum BananaConversationComposerGeometry {
+    public static func target(direct: Bool) -> Double {
+        return direct ? 44.0 : 40.0
+    }
+
+    public static func lane(direct: Bool) -> Double {
+        return direct ? 48.0 : 46.0
+    }
+
+    public static func panelHeight(current: Double, verticalInsets: Double, maximum: Double, direct: Bool, showsAI: Bool) -> Double {
+        guard direct else { return current }
+        let single = max(current, target(direct: true) + verticalInsets)
+        if showsAI {
+            return max(single, min(maximum, target(direct: true) * 2 + verticalInsets))
+        }
+        return single
+    }
+
+    public static func slotHeight(pillHeight: Double, target: Double, showsAI: Bool) -> Double {
+        return min(target, max(0.0, pillHeight / (showsAI ? 2.0 : 1.0)))
+    }
+}

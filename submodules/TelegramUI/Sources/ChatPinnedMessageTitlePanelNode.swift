@@ -136,6 +136,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.animationRenderer = animationRenderer
         
         self.tapButton = HighlightTrackingButtonNode()
+        self.tapButton.accessibilityIdentifier = "chat.pinned"
         self.tapButton.isAccessibilityElement = true
         
         self.buttonsContainer = ButtonsContainerNode()

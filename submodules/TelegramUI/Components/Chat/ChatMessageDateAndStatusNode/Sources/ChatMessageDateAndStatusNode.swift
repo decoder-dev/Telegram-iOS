@@ -271,6 +271,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
         var animationRenderer: MultiAnimationRenderer
         /// Drops the sent/read checks of a delivered message (Extras "hide checks on stickers").
         var hideSentStatus: Bool
+        var readableConversationTimestamp: Bool
         
         public init(
             context: AccountContext,
@@ -298,7 +299,8 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             canViewReactionList: Bool,
             animationCache: AnimationCache,
             animationRenderer: MultiAnimationRenderer,
-            hideSentStatus: Bool = false
+            hideSentStatus: Bool = false,
+            readableConversationTimestamp: Bool = false
         ) {
             self.context = context
             self.presentationData = presentationData
@@ -326,6 +328,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             self.animationCache = animationCache
             self.animationRenderer = animationRenderer
             self.hideSentStatus = hideSentStatus
+            self.readableConversationTimestamp = readableConversationTimestamp
         }
     }
     
@@ -632,7 +635,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                 updatedDateText = compactNumericCountString(impressionCount, decimalSeparator: arguments.presentationData.dateTimeFormat.decimalSeparator) + " " + updatedDateText
             }
             
-            let dateFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 11.0 / 17.0))
+            let dateFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * (arguments.readableConversationTimestamp ? 12.0 : 11.0) / 17.0))
             var (date, dateApply) = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: updatedDateText, font: dateFont, textColor: dateColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: arguments.constrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             let checkOffset = floor(arguments.presentationData.fontSize.baseDisplaySize * 6.0 / 17.0)

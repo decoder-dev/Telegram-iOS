@@ -2017,6 +2017,15 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
+        // Ordinary file cards are content, not navigation. In a direct conversation
+        // keep even bubbleless document download controls flat and legible. Audio
+        // and user-selected media behavior remain unchanged.
+        let flatDirectDocument: Bool
+        if case let .peer(peerId) = arguments.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != context.account.peerId, !isAudio {
+            flatDirectDocument = true
+        } else {
+            flatDirectDocument = false
+        }
         var backgroundNodeColor: UIColor
         let foregroundNodeColor: UIColor
         var statusGlassTint: UIColor?
@@ -2025,7 +2034,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             foregroundNodeColor = .white
         } else {
             backgroundNodeColor = arguments.customTintColor ?? messageTheme.mediaActiveControlColor
-            if incoming && messageTheme.mediaActiveControlColor.rgb != 0xffffff {
+            if flatDirectDocument && incoming && arguments.bubbleStyle.isBubbleless && arguments.customTintColor == nil {
+                foregroundNodeColor = UIColor.white.readableThemeColor(on: backgroundNodeColor, minimumRatio: 3.0)
+            } else if incoming && messageTheme.mediaActiveControlColor.rgb != 0xffffff {
                 foregroundNodeColor = .white
             } else if arguments.bubbleStyle.isBubbleless {
                 // Without bubbles a cut-out glyph would show no bubble through it: it takes the page's colour.
@@ -2033,7 +2044,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             } else {
                 foregroundNodeColor = .clear
             }
-            if incoming && arguments.bubbleStyle.isBubbleless && arguments.customTintColor == nil {
+            if !flatDirectDocument && incoming && arguments.bubbleStyle.isBubbleless && arguments.customTintColor == nil {
                 statusGlassTint = backgroundNodeColor
                 backgroundNodeColor = .clear
             }

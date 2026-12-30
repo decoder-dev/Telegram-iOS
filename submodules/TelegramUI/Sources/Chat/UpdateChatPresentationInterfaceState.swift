@@ -567,6 +567,7 @@ func updateChatPresentationInterfaceStateImpl(
             theme: selfController.presentationData.theme,
             preferClearGlass: selfController.presentationInterfaceState.preferredGlassType == .clear,
             compactGlass: selfController.presentationInterfaceState.preferredGlassType == .compact,
+            conversationGlass: selfController.presentationInterfaceState.usesDirectConversationChrome,
             wallpaper: selfController.presentationInterfaceState.chatWallpaper,
             strings: selfController.presentationData.strings,
             dateTimeFormat: selfController.presentationData.dateTimeFormat,

@@ -2213,6 +2213,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 component: AnyComponent(HeaderPanelContainerComponent(
                     theme: self.chatPresentationInterfaceState.theme,
                     style: .chat,
+                    quietConversationAccessory: self.chatPresentationInterfaceState.usesDirectConversationChrome && headerPanels.count == 1 && titleAccessoryPanelNode is ChatPinnedMessageTitlePanelNode,
                     tabs: nil,
                     panels: headerPanels
                 )),

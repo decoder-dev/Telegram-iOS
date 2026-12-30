@@ -220,6 +220,19 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         let previousGlyphCount = self.textNode.textNode.cachedLayout?.attributedString?.length ?? 0
         
         return { [weak self] item, layoutConstants, _, _, _, _ in
+            // Give ordinary direct conversation text a little more space and a legible
+            // secondary timestamp, without altering media cards or user-selected bubbleless mode.
+            let directText: Bool
+            if case let .peer(peerId) = item.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != item.context.account.peerId, !item.presentationData.isPreview, item.message.media.isEmpty, item.bubbleStyle == .bubble {
+                directText = true
+            } else {
+                directText = false
+            }
+            var layoutConstants = layoutConstants
+            if directText {
+                layoutConstants.text.bubbleInsets.top += 1.0
+                layoutConstants.text.bubbleInsets.bottom += 1.0
+            }
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: false, headerSpacing: 0.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none)
             
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize, position in
@@ -768,7 +781,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         hasAutoremove: item.message.isSelfExpiring,
                         canViewReactionList: canViewMessageReactionList(message: EngineMessage(item.topMessage)),
                         animationCache: item.controllerInteraction.presentationContext.animationCache,
-                        animationRenderer: item.controllerInteraction.presentationContext.animationRenderer
+                        animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
+                        readableConversationTimestamp: directText
                     ))
                 }
                 

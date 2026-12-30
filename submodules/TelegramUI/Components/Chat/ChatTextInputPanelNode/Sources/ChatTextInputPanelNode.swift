@@ -948,6 +948,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.attachmentButton = HighlightTrackingButton()
         self.attachmentButton.accessibilityLabel = presentationInterfaceState.strings.VoiceOver_AttachMedia
+        self.attachmentButton.accessibilityIdentifier = "chat.attachment"
         self.attachmentButton.accessibilityTraits = [.button]
         self.attachmentButton.isAccessibilityElement = true
         
@@ -1881,6 +1882,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return insets
     }
     
+    private var attachmentTargetSize: CGFloat {
+        return CGFloat(BananaConversationComposerGeometry.target(direct: self.presentationInterfaceState?.usesDirectConversationChrome == true))
+    }
+
+    private var attachmentLaneWidth: CGFloat {
+        return CGFloat(BananaConversationComposerGeometry.lane(direct: self.presentationInterfaceState?.usesDirectConversationChrome == true))
+    }
+
     private func textFieldInsets(metrics: LayoutMetrics, bottomInset: CGFloat) -> UIEdgeInsets {
         var insets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
         if self.isAgentLayout {
@@ -1889,7 +1898,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let customLeftAction = self.customLeftAction, case let .toggleExpanded(isVisible, _, _) = customLeftAction, !isVisible {
         } else if let customLeftAction = self.customLeftAction, case .empty = customLeftAction {
         } else {
-            insets.left += 40.0 + 6.0
+            insets.left += self.attachmentLaneWidth
         }
         if let customSecondaryLeftAction = self.customSecondaryLeftAction {
             if case let .settings(isVisible, _) = customSecondaryLeftAction, !isVisible {
@@ -1903,14 +1912,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private func panelHeight(textFieldHeight: CGFloat, metrics: LayoutMetrics, bottomInset: CGFloat) -> CGFloat {
         let textFieldInsets = self.textFieldInsets(metrics: metrics, bottomInset: bottomInset)
         let result = textFieldHeight + textFieldInsets.top + textFieldInsets.bottom + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom
-        return result
+        return max(result, self.attachmentTargetSize + textFieldInsets.top + textFieldInsets.bottom)
     }
     
     override public func minimalHeight(interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
         let textFieldMinHeight = calclulateTextFieldMinHeight(interfaceState, metrics: metrics)
         // Must match panelHeight(textFieldHeight:) for the empty field — same vertical insets.
         let minimalHeight: CGFloat = textFieldMinHeight + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom
-        return minimalHeight
+        return max(minimalHeight, CGFloat(BananaConversationComposerGeometry.target(direct: interfaceState.usesDirectConversationChrome)))
     }
 
     private func animateBotButtonInFromMenu(transition: ContainedViewLayoutTransition) {
@@ -2170,7 +2179,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let defaultGlassTintColor = GlassBackgroundView.TintColor.chatControl(
             preferClear: interfaceState.preferredGlassType == .clear,
             opaqueColor: interfaceState.theme.rootController.navigationBar.opaqueBackgroundColor,
-            compact: interfaceState.preferredGlassType == .compact
+            compact: interfaceState.preferredGlassType == .compact,
+            conversation: interfaceState.usesDirectConversationChrome
         )
         let defaultGlassTintWithInnerColor = GlassBackgroundView.TintColor(kind: defaultGlassTintColor.kind, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         
@@ -2958,8 +2968,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let presentationInterfaceState = self.presentationInterfaceState {
             textFieldMinHeight = calclulateTextFieldMinHeight(presentationInterfaceState, metrics: metrics)
         }
-        let minimalHeight: CGFloat = self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom + textFieldMinHeight
-        let minimalInputHeight: CGFloat = self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom + textFieldMinHeight
+        let minimalHeight: CGFloat = max(self.attachmentTargetSize, self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom + textFieldMinHeight)
+        let minimalInputHeight: CGFloat = minimalHeight
         
         var animatedTransition = true
         if case .immediate = transition {
@@ -3046,7 +3056,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var attachmentButtonX: CGFloat = hideOffset.x + leftInset + leftMenuInset + 8.0
         
-        var leftButtonsWidth: CGFloat = 40.0 + 6.0
+        var leftButtonsWidth: CGFloat = self.attachmentLaneWidth
         
         var settingsButtonSize: CGSize?
         if let customSecondaryLeftAction = self.customSecondaryLeftAction, case let .settings(_, action) = customSecondaryLeftAction {
@@ -3235,7 +3245,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // the recording half had a matching branch here, so in the one state that sets
             // `displayMediaButton = false` — the business-link composer — the capsule went on
             // reserving 46 pt for a button parked off-screen and opened a gap on its left.
-            textFieldInsets.left = max(8.0, textFieldInsets.left - (40.0 + 6.0))
+            textFieldInsets.left = max(8.0, textFieldInsets.left - self.attachmentLaneWidth)
         }
         if let customLeftAction = self.customLeftAction {
             switch customLeftAction {
@@ -3259,6 +3269,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: textFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
         self.laidOutTextFieldHeight = textFieldHeight
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
+
+        // Resolve the same three-line rule before laying out the panel. A direct conversation's
+        // two existing controls receive distinct 44pt slots when the available height permits.
+        let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
+        let attachmentThreeLineHeight: CGFloat?
+        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton, inputHasNonWhitespaceText, let node = self.richTextInputNode {
+            attachmentThreeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
+        } else {
+            attachmentThreeLineHeight = nil
+        }
+        if interfaceState.usesDirectConversationChrome, attachmentButtonX >= 0.0, !displayBotStartButton {
+            let verticalInsets = textFieldInsets.top + textFieldInsets.bottom
+            let showsAI = attachmentThreeLineHeight.map { panelHeight - verticalInsets >= $0 - 0.5 } ?? false
+            panelHeight = CGFloat(BananaConversationComposerGeometry.panelHeight(current: Double(panelHeight), verticalInsets: Double(verticalInsets), maximum: Double(maxHeight - accessoryOffset), direct: true, showsAI: showsAI))
+        }
         if displayBotStartButton {
             panelHeight += 27.0
         }
@@ -3890,6 +3915,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         var actualTextInputViewInternalInsets = self.textInputViewInternalInsets
+        if interfaceState.usesDirectConversationChrome {
+            // The larger single-line target adds symmetric space, not a high caret/placeholder.
+            let centeringInset = max(0.0, self.attachmentTargetSize - textFieldHeight - actualTextInputViewInternalInsets.top - actualTextInputViewInternalInsets.bottom) * 0.5
+            actualTextInputViewInternalInsets.top += centeringInset
+            actualTextInputViewInternalInsets.bottom += centeringInset
+        }
         if self.isAgentLayout {
             actualTextInputViewInternalInsets.left += self.isAgentCollapsed ? self.agentCollapsedTextLeftOffset : self.agentTextLeftOffset
         }
@@ -4426,32 +4457,34 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         // AI-button visibility + capsule height (3-line rule). When shown, the attachment glass background
         // grows UPWARD into a pill (bottom edge stays at textInputFrame.maxY): + at the bottom slot, AI at the top.
-        var isAIButtonVisible = false
-        var attachmentPillHeight: CGFloat = 40.0
-        let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
-        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton, inputHasNonWhitespaceText, let node = self.richTextInputNode {
-            let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
-            if textInputHeight >= threeLineHeight - 0.5 {
-                isAIButtonVisible = true
+        let attachmentTargetSize = self.attachmentTargetSize
+        let isAIButtonVisible = attachmentThreeLineHeight.map { textInputHeight >= $0 - 0.5 } ?? false
+        var attachmentPillHeight = attachmentTargetSize
+        if isAIButtonVisible, let threeLineHeight = attachmentThreeLineHeight {
+            if interfaceState.usesDirectConversationChrome {
+                attachmentPillHeight = max(threeLineHeight, min(textInputHeight, attachmentTargetSize * 2.0))
+            } else {
                 attachmentPillHeight = threeLineHeight
             }
         }
+        let attachmentSlotHeight = CGFloat(BananaConversationComposerGeometry.slotHeight(pillHeight: Double(attachmentPillHeight), target: Double(attachmentTargetSize), showsAI: isAIButtonVisible))
+        let attachmentSlotSize = CGSize(width: attachmentTargetSize, height: attachmentSlotHeight)
 
-        let attachmentButtonFrame = CGRect(origin: CGPoint(x: attachmentButtonX, y: textInputFrame.maxY - attachmentPillHeight), size: CGSize(width: 40.0, height: attachmentPillHeight))
-        attachmentButtonX += 40.0 + 6.0
+        let attachmentButtonFrame = CGRect(origin: CGPoint(x: attachmentButtonX, y: textInputFrame.maxY - attachmentPillHeight), size: CGSize(width: attachmentTargetSize, height: attachmentPillHeight))
+        attachmentButtonX += self.attachmentLaneWidth
         // On the very curve its frame moves on (a custom spring stays that spring), as the field's glass.
-        self.attachmentButtonBackground.update(size: attachmentButtonFrame.size, cornerRadius: 40.0 * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: chatInputDictationComponentTransition(transition))
+        self.attachmentButtonBackground.update(size: attachmentButtonFrame.size, cornerRadius: attachmentTargetSize * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: chatInputDictationComponentTransition(transition))
 
         transition.updateFrame(layer: self.attachmentButtonBackground.layer, frame: attachmentButtonFrame)
-        // + tap target + disabled overlay + icon are pinned to the BOTTOM 40x40 slot of the capsule.
-        transition.updateFrame(layer: self.attachmentButton.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - 40.0), size: CGSize(width: 40.0, height: 40.0)))
-        transition.updateFrame(node: self.attachmentButtonDisabledNode, frame: CGRect(origin: CGPoint(x: attachmentButtonFrame.minX, y: attachmentButtonFrame.maxY - 40.0), size: CGSize(width: 40.0, height: 40.0)))
+        // The attachment, disabled overlay and icon share the bottom non-overlapping slot.
+        transition.updateFrame(layer: self.attachmentButton.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - attachmentSlotHeight), size: attachmentSlotSize))
+        transition.updateFrame(node: self.attachmentButtonDisabledNode, frame: CGRect(origin: CGPoint(x: attachmentButtonFrame.minX, y: attachmentButtonFrame.maxY - attachmentSlotHeight), size: attachmentSlotSize))
 
         if let _ = self.attachmentButtonIcon.image {
-            transition.updateFrame(view: self.attachmentButtonIcon, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - 40.0), size: CGSize(width: 40, height: 40)))
+            transition.updateFrame(view: self.attachmentButtonIcon, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - attachmentSlotHeight), size: attachmentSlotSize))
         }
 
-        // AI button in the TOP 40x40 slot of the capsule (fades in with the 3-line rule).
+        // AI button in the top slot of the capsule (fades in with the existing 3-line rule).
         if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton {
             let aiButton: (button: HighlightTrackingButton, icon: UIImageView)
             if let current = self.attachmentAIButton {
@@ -4480,14 +4513,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             aiButton.button.accessibilityIdentifier = "chat.ai-editor"
             aiButton.button.accessibilityLabel = interfaceState.strings.TextProcessing_TitleEdit
             aiButton.icon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
-            let aiSlot = CGRect(origin: CGPoint(), size: CGSize(width: 40.0, height: 40.0))
+            let aiSlot = CGRect(origin: CGPoint(), size: attachmentSlotSize)
             transition.updateFrame(view: aiButton.button, frame: aiSlot)
             if let image = aiButton.icon.image {
                 let transition = ComponentTransition(transition)
                 transition.setPosition(view: aiButton.icon, position: image.size.centered(in: aiSlot).center)
                 aiButton.icon.bounds = CGRect(origin: CGPoint(), size: image.size)
             }
-            // Collapsed (pillHeight == 40): the AI slot coincides with the + slot, so it must NOT intercept + taps.
+            // Collapsed: the AI slot coincides with the attachment slot and must not intercept taps.
             aiButton.button.isUserInteractionEnabled = isAIButtonVisible
             ComponentTransition(transition).setAlpha(view: aiButton.button, alpha: isAIButtonVisible ? 1.0 : 0.0)
             ComponentTransition(transition).setAlpha(view: aiButton.icon, alpha: isAIButtonVisible ? 1.0 : 0.0)
@@ -4510,7 +4543,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             
             let attachmentImageSize = CGSize(width: 26.0, height: 26.0)
-            let attachmentImageFrame = CGRect(origin: CGPoint(x: attachmentButtonFrame.minX + floorToScreenPixels((40.0 - attachmentImageSize.width) * 0.5), y: attachmentButtonFrame.maxY - 40.0 + floorToScreenPixels((40.0 - attachmentImageSize.height) * 0.5)), size: attachmentImageSize)
+            let attachmentImageFrame = CGRect(origin: CGPoint(x: attachmentButtonFrame.minX + floorToScreenPixels((attachmentTargetSize - attachmentImageSize.width) * 0.5), y: attachmentButtonFrame.maxY - attachmentSlotHeight + floorToScreenPixels((attachmentSlotHeight - attachmentImageSize.height) * 0.5)), size: attachmentImageSize)
             attachmentImageNode.frame = attachmentImageFrame
             
             let hasSpoiler: Bool = false
