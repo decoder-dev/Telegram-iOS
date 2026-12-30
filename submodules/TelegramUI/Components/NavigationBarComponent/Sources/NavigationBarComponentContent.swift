@@ -253,12 +253,14 @@ extension NavigationBarComponent {
         /// `rightButtons[0]` is the rightmost.
         public let rightButtons: [Button]
         public let backPressed: () -> Void
+        /// Identifier of this real back control, not a separate accessibility element.
+        public let backAccessibilityIdentifier: String?
         /// The back button's badge (the chat's unread count).
         public let badge: String?
         /// A long press on the back button (the chat's navigation stack); nil leaves it a plain button.
         public let backContextAction: ((UIView, ContextGesture) -> Void)?
 
-        public init(title: Title, back: Back?, leftButton: Button?, rightButtons: [Button], backPressed: @escaping () -> Void, badge: String? = nil, backContextAction: ((UIView, ContextGesture) -> Void)? = nil) {
+        public init(title: Title, back: Back?, leftButton: Button?, rightButtons: [Button], backPressed: @escaping () -> Void, badge: String? = nil, backContextAction: ((UIView, ContextGesture) -> Void)? = nil, backAccessibilityIdentifier: String? = nil) {
             self.title = title
             self.back = back
             self.leftButton = leftButton
@@ -266,6 +268,7 @@ extension NavigationBarComponent {
             self.backPressed = backPressed
             self.badge = badge
             self.backContextAction = backContextAction
+            self.backAccessibilityIdentifier = backAccessibilityIdentifier
         }
 
         public static func ==(lhs: Content, rhs: Content) -> Bool {
@@ -275,7 +278,7 @@ extension NavigationBarComponent {
             if lhs.title != rhs.title {
                 return false
             }
-            if lhs.back != rhs.back {
+            if lhs.back != rhs.back || lhs.backAccessibilityIdentifier != rhs.backAccessibilityIdentifier {
                 return false
             }
             if lhs.leftButton != rhs.leftButton {

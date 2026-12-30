@@ -315,6 +315,9 @@ final class NavigationBarContentView: UIView {
                 })
                 self.backButtonView = backButtonView
             }
+            // The custom bar owns the actual AX element. Also clear identifiers when a reused
+            // view displays unrelated content, to avoid stale gallery identifiers.
+            backButtonView.accessibilityIdentifier = content.backAccessibilityIdentifier
             let backContainer: UIView = columnLayout?.backFrame != nil ? self.columnBackContainer : self.leftButtonsContainer
             if backButtonView.superview !== backContainer {
                 backButtonTransition = .immediate

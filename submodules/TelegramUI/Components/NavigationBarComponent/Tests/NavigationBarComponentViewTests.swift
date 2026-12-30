@@ -199,6 +199,29 @@ final class NavigationBarComponentViewTests: XCTestCase {
         }
     }
 
+    func test_backIdentifierIsOnTheRealAccessibleViewAndClearsOnReuse() throws {
+        let bar = ComponentView<Empty>()
+        var presses = 0
+        func update(_ identifier: String?) throws -> NavigationBarComponent.View {
+            let content = NavigationBarComponent.Content(title: .text("Media"), back: .back, leftButton: nil, rightButtons: [], backPressed: { presses += 1 }, backAccessibilityIdentifier: identifier)
+            let size = bar.update(transition: .immediate, component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, trailingButtonsInset: 0.0, primaryContent: content, secondaryContent: nil, secondaryTransition: 0.0)), environment: {}, containerSize: CGSize(width: 390.0, height: 44.0))
+            let view = try XCTUnwrap(bar.view as? NavigationBarComponent.View)
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let view = try update("gallery.back")
+        let back = try XCTUnwrap(view.backButtonView)
+        XCTAssertTrue(back.isAccessibilityElement)
+        XCTAssertEqual(back.accessibilityIdentifier, "gallery.back")
+        XCTAssertEqual(back.accessibilityLabel, "Back")
+        XCTAssertTrue(back.accessibilityActivate())
+        XCTAssertEqual(presses, 1)
+        let nextView = try update(nil)
+        let nextBack = try XCTUnwrap(nextView.backButtonView)
+        XCTAssertTrue(back === nextBack)
+        XCTAssertNil(nextBack.accessibilityIdentifier)
+    }
+
     func test_customTitleContainer_doesNotSwallowRowTouches() {
         let view = self.makeBar(content: NavigationBarComponent.Content(title: .custom(AnyComponent(RowFillingTitleComponent())), back: nil, leftButton: nil, rightButtons: [], backPressed: {}))
         XCTAssertTrue(view.primaryTitleView is RowFillingTitleComponent.View)

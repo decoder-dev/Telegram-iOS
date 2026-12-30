@@ -36,6 +36,7 @@ final class NavigationBarItemContentTests: XCTestCase {
         let content = self.content(item, previous: .item(UINavigationItem(title: "Chats")), backPressed: { pressed += 1 })
         XCTAssertEqual(content.back, .back)
         XCTAssertEqual(content.badge, "5")
+        XCTAssertNil(content.backAccessibilityIdentifier)
         content.backPressed()
         XCTAssertEqual(pressed, 1)
     }
@@ -47,11 +48,14 @@ final class NavigationBarItemContentTests: XCTestCase {
     func test_backAppearanceLeftItem_isBackRunningItsAction() {
         let target = ActionTarget()
         let item = UINavigationItem(title: "Media")
-        item.leftBarButtonItem = UIBarButtonItem(backButtonAppearanceWithTitle: "Back", target: target, action: #selector(ActionTarget.fire))
+        let backItem = UIBarButtonItem(backButtonAppearanceWithTitle: "Back", target: target, action: #selector(ActionTarget.fire))
+        backItem?.backAccessibilityIdentifier = "gallery.back"
+        item.leftBarButtonItem = backItem
         var pressed = 0
         let content = self.content(item, previous: .item(UINavigationItem()), backPressed: { pressed += 1 })
         XCTAssertEqual(content.back, .back)
         XCTAssertNil(content.leftButton)
+        XCTAssertEqual(content.backAccessibilityIdentifier, "gallery.back")
         content.backPressed()
         XCTAssertEqual(target.count, 1)
         XCTAssertEqual(pressed, 0)

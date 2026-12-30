@@ -900,7 +900,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
         super.init(navigationBarPresentationData: NavigationBarPresentationData(theme: GalleryController.darkNavigationTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)))
         
         let backItem = UIBarButtonItem(backButtonAppearanceWithTitle: self.presentationData.strings.Common_Back, target: self, action: #selector(self.donePressed))
-        backItem.accessibilityIdentifier = "gallery.back"
+        backItem?.backAccessibilityIdentifier = "gallery.back"
         self.navigationItem.leftBarButtonItem = backItem
         
         self.statusBar.statusBarStyle = .White

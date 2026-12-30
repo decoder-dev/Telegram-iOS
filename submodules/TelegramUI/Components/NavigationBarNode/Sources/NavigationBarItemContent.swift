@@ -72,10 +72,12 @@ func navigationBarContent(item: UINavigationItem?, previousItem: NavigationPrevi
 
     var back: NavigationBarComponent.Back?
     var backAction: () -> Void = backPressed
+    var backAccessibilityIdentifier: String?
     var leftButton: NavigationBarComponent.Button?
     if let leftItem = item.leftBarButtonItem {
         if leftItem.backButtonAppearance {
             back = .back
+            backAccessibilityIdentifier = leftItem.backAccessibilityIdentifier
             backAction = {
                 leftItem.performActionOnTarget()
             }
@@ -117,6 +119,7 @@ func navigationBarContent(item: UINavigationItem?, previousItem: NavigationPrevi
         rightButtons: rightButtons,
         backPressed: backAction,
         badge: badge,
-        backContextAction: back != nil ? backContextAction : nil
+        backContextAction: back != nil ? backContextAction : nil,
+        backAccessibilityIdentifier: backAccessibilityIdentifier
     )
 }

@@ -7,6 +7,7 @@ static const void *setEnabledListenerBagKey = &setEnabledListenerBagKey;
 static const void *setTitleListenerBagKey = &setTitleListenerBagKey;
 static const void *customDisplayNodeKey = &customDisplayNodeKey;
 static const void *backButtonAppearanceKey = &backButtonAppearanceKey;
+static const void *backAccessibilityIdentifierKey = &backAccessibilityIdentifierKey;
 static const void *customActionKey = &customActionKey;
 static const void *requiresOwnSectionKey = &requiresOwnSectionKey;
 static const void *staysInRowKey = &staysInRowKey;
@@ -45,6 +46,14 @@ static const void *staysInRowKey = &staysInRowKey;
 
 - (bool)backButtonAppearance {
     return [[self associatedObjectForKey:backButtonAppearanceKey] boolValue];
+}
+
+- (NSString *)backAccessibilityIdentifier {
+    return [self associatedObjectForKey:backAccessibilityIdentifierKey];
+}
+
+- (void)setBackAccessibilityIdentifier:(NSString *)backAccessibilityIdentifier {
+    [self setAssociatedObject:[backAccessibilityIdentifier copy] forKey:backAccessibilityIdentifierKey];
 }
 
 - (bool)requiresOwnSection {
