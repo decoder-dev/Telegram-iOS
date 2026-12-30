@@ -29,4 +29,11 @@ done
 python3 -m unittest Tests.Upstream13.donut_oct13 Tests.Upstream13.donut_oct18
 python3 -m unittest discover -s Tests/SimulatorInteractions
 python3 -m unittest discover -s Tests/IndependentRelease
+python3 -m unittest discover -s Tests/IndependentRelease/UXNext
+# New deterministic feature, cancellation and bounded-work tests execute on the Mac,
+# in addition to the independent real interaction matrix. No iOS results inferred from these.
+for test in Tests/Customization/banana_ux_next_*.py Tests/IndependentRelease/UXNext/*_regression.py; do
+  echo "Running $test"
+  python3 "$test"
+done
 echo "QA preflight passed"
