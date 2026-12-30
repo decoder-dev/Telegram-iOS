@@ -4,6 +4,7 @@ import Foundation
 /// order the menu adds them in, which is the stock order. Raw values are stored in ForkExtrasSettings, so never rename one.
 public enum ForkMessageMenuItem: String, CaseIterable {
     case reply
+    case insertSavedReply
     case editHistory
     case copy
     case translate

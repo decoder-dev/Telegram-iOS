@@ -54,6 +54,8 @@ private func forkMessageMenuItemTitle(_ item: ForkMessageMenuItem, strings: Pres
     switch item {
     case .reply:
         return strings.Conversation_ContextMenuReply
+    case .insertSavedReply:
+        return russian ? "Вставить шаблон" : "Insert Saved Reply"
     case .editHistory:
         return forkEditHistoryMenuTitle(strings)
     case .copy:

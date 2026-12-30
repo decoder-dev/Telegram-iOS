@@ -10,6 +10,11 @@ import Foundation
 let suite = "banana-ux-test-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
+precondition(BananaContextualTip.focusQueue.shouldPresent(accountId: 3, defaults: defaults))
+precondition(BananaContextualTip.focusQueue.shouldPresent(accountId: 3, defaults: defaults))
+BananaContextualTip.focusQueue.dismiss(accountId: 3, defaults: defaults)
+precondition(!BananaContextualTip.focusQueue.shouldPresent(accountId: 3, defaults: defaults))
+precondition(BananaContextualTip.focusQueue.shouldPresent(accountId: 4, defaults: defaults))
 precondition(BananaContextualTip.focusQueue.claimPresentation(accountId: 1, defaults: defaults))
 precondition(!BananaContextualTip.focusQueue.claimPresentation(accountId: 1, defaults: defaults))
 precondition(BananaContextualTip.focusQueue.claimPresentation(accountId: 2, defaults: defaults))
@@ -26,6 +31,15 @@ precondition(BananaSimpleMode.includesHubItem(7, enabled: false))
 BananaSimpleMode.setEnabled(false, accountId: 1, defaults: defaults)
 precondition(defaults.string(forKey: "unrelated") == "keep")
 
+let samePrefix = String(repeating: "a", count: 100)
+let longA = samePrefix + " first tail"
+let longB = samePrefix + " second tail"
+precondition(BananaQuickReplyStore.previewTitle(text: longA, index: 0) != BananaQuickReplyStore.previewTitle(text: longB, index: 1))
+precondition(BananaQuickReplyStore.previewTitle(text: longA, index: 0).contains("first tail"))
+precondition(BananaQuickReplyStore.previewTitle(text: longB, index: 1).contains("second tail"))
+precondition(BananaQuickReplyStore.fullAccessibilityTitle(text: longA, index: 0) == "1. " + longA)
+precondition(BananaQuickReplyStore.requiresPreview(longA))
+precondition(!BananaQuickReplyStore.requiresPreview("short"))
 precondition(BananaQuickReplyStore.add(text: "   ", accountId: 1, defaults: defaults) == nil)
 let first = BananaQuickReplyStore.add(text: " Hello ", accountId: 1, defaults: defaults)!
 precondition(first.text == "Hello")
@@ -80,3 +94,21 @@ with tempfile.TemporaryDirectory() as tmp:
     modules = ["BananaSimpleMode.swift", "BananaQuickReplies.swift", "BananaSearchParser.swift", "BananaFocusFilter.swift", "BananaContextualTip.swift"]
     subprocess.run(["swiftc", *[str(src / x) for x in modules], str(path), "-o", str(out)], check=True)
     subprocess.run([str(out)], check=True)
+
+focus = (ROOT / "submodules/SettingsUI/Sources/BananaFocusQueueController.swift").read_text()
+assert "focusQueue.shouldPresent(accountId: tipAccountId)" in focus
+assert "focusQueue.dismiss(accountId: tipAccountId)" in focus
+assert "case .tip: return -3" in focus and "case let .peer(index" in focus
+assert "let snapshot = refresh.get()" in focus and "checked.3 == refreshGeneration" in focus
+assert "guard snapshotReady" in focus and "take(1)" in focus
+menu = (ROOT / "submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift").read_text()
+local_menu = menu.split("// Local quick replies", 1)[1].split("if messages.count == 1", 1)[0]
+assert "ForkMessageMenuItem.insertSavedReply" in local_menu and 'UIImage(systemName: "doc.on.clipboard")' in local_menu
+assert "ForkMessageMenuItem.reply" not in local_menu
+assert "fullAccessibilityTitle" in local_menu and "ActionSheetTextItem(title: template.text, parseMarkdown: false)" in local_menu
+assert "confirmTemplate(template, deleting: true)" in local_menu and "confirmTemplate(template, deleting: false)" in local_menu
+assert local_menu.count("BananaQuickReplyStore.remove(") == 1
+assert "BananaQuickReplyStore.templates(accountId: accountId).contains(template)" in local_menu
+ax = (ROOT / "submodules/Display/Source/ActionSheetButtonItem.swift").read_text()
+assert "accessibilityArea.accessibilityLabel = item.accessibilityLabel ?? item.title" in ax
+print("Visible dismissible top tip, cancellable explicit refresh, separate template menu, full AX and exact confirmation source contract passed.")

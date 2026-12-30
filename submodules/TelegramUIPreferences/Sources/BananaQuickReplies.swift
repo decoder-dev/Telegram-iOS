@@ -52,6 +52,22 @@ public enum BananaQuickReplyStore {
         if let data = try? JSONEncoder().encode(values) { defaults.set(data, forKey: key(accountId: accountId)) }
     }
 
+    /// Bounded visual row with a stable ordinal and tail context; full contents
+    /// are always available to VoiceOver and in the confirmation sheet.
+    public static func requiresPreview(_ text: String) -> Bool {
+        return text.count > 80
+    }
+
+    public static func previewTitle(text: String, index: Int) -> String {
+        let singleLine = text.replacingOccurrences(of: "\n", with: " ")
+        let body = requiresPreview(text) ? String(singleLine.prefix(55)) + "…" + String(singleLine.suffix(20)) : singleLine
+        return "\(index + 1). " + body
+    }
+
+    public static func fullAccessibilityTitle(text: String, index: Int) -> String {
+        return "\(index + 1). " + text
+    }
+
     /// Appending never replaces an existing draft or its formatting. Its UI caller is
     /// responsible for checking that the active draft has not changed while its menu was open.
     public static func insertionSuffix(draft: String, template: String) -> String? {

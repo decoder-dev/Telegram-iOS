@@ -18,13 +18,15 @@ public class ActionSheetButtonItem: ActionSheetItem {
     public let color: ActionSheetButtonColor
     public let font: ActionSheetButtonFont
     public let enabled: Bool
+    public let accessibilityLabel: String?
     public let action: () -> Void
     
-    public init(title: String, color: ActionSheetButtonColor = .accent, font: ActionSheetButtonFont = .default, enabled: Bool = true, action: @escaping () -> Void) {
+    public init(title: String, color: ActionSheetButtonColor = .accent, font: ActionSheetButtonFont = .default, enabled: Bool = true, accessibilityLabel: String? = nil, action: @escaping () -> Void) {
         self.title = title
         self.color = color
         self.font = font
         self.enabled = enabled
+        self.accessibilityLabel = accessibilityLabel
         self.action = action
     }
     
@@ -157,7 +159,7 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
         
         self.button.isEnabled = item.enabled
         
-        self.accessibilityArea.accessibilityLabel = item.title
+        self.accessibilityArea.accessibilityLabel = item.accessibilityLabel ?? item.title
         
         var accessibilityTraits: UIAccessibilityTraits = [.button]
         if !item.enabled {

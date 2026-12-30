@@ -1214,8 +1214,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         if !isPinnedMessages, !isReplyThreadHead, data.canReply, canSendMessagesToChat(chatPresentationInterfaceState),
            !chatPresentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected(), message.id.namespace == Namespaces.Message.Cloud,
            chatPresentationInterfaceState.interfaceState.editMessage == nil {
-            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.reply, text: ForkPresentationLanguage.prefersRussianStrings ? "Быстрый ответ" : "Quick Reply", icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.insertSavedReply, text: ForkPresentationLanguage.prefersRussianStrings ? "Вставить шаблон" : "Insert Saved Reply", icon: { theme in
+                return generateTintedImage(image: UIImage(systemName: "doc.on.clipboard"), color: theme.actionSheet.primaryTextColor)
             }, action: { _, dismiss in
                 dismiss(.dismissWithoutContent)
                 let accountId = context.account.id.int64
@@ -1241,7 +1241,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                           let suffix = BananaQuickReplyStore.insertionSuffix(draft: currentDraft.inputText.string, template: text) else {
                         let latest = context.sharedContext.currentPresentationData.with { $0 }
                         let changed = currentDraft.content != initialDraft.content
-                        let warning = changed ? (ru ? "Черновик изменился. Откройте быстрые ответы снова." : "The draft changed. Open Quick Reply again.") : (ru ? "Быстрый ответ не помещается в черновик." : "The quick reply does not fit in this draft.")
+                        let warning = changed ? (ru ? "Черновик изменился. Откройте шаблоны снова." : "The draft changed. Open Insert Saved Reply again.") : (ru ? "Шаблон не помещается в черновик." : "The template does not fit in this draft.")
                         controllerInteraction.presentController(textAlertController(context: context, title: nil, text: warning, actions: [TextAlertAction(type: .defaultAction, title: latest.strings.Common_OK, action: {})]), nil)
                         return
                     }
@@ -1253,35 +1253,65 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                 }
 
+                func confirmTemplate(_ template: BananaQuickReply, deleting: Bool) {
+                    guard activeQuickReplyChat() != nil,
+                          BananaQuickReplyStore.templates(accountId: accountId).contains(template) else { return }
+                    let latest = context.sharedContext.currentPresentationData.with { $0 }
+                    let confirm = ActionSheetController(presentationData: latest)
+                    let title = deleting ? (ru ? "Удалить этот шаблон?" : "Delete this template?") : (ru ? "Вставить этот шаблон в черновик?" : "Insert this template into the draft?")
+                    let action = deleting ? (ru ? "Удалить шаблон" : "Delete Template") : (ru ? "Вставить шаблон" : "Insert Template")
+                    confirm.setItemGroups([ActionSheetItemGroup(items: [
+                        ActionSheetTextItem(title: title, parseMarkdown: false),
+                        ActionSheetTextItem(title: template.text, parseMarkdown: false),
+                        ActionSheetButtonItem(title: action, color: deleting ? .destructive : .accent, action: { [weak confirm] in
+                            confirm?.dismissAnimated()
+                            guard activeQuickReplyChat() != nil,
+                                  BananaQuickReplyStore.templates(accountId: accountId).contains(template) else { return }
+                            if deleting {
+                                BananaQuickReplyStore.remove(id: template.id, accountId: accountId)
+                            } else {
+                                insert(text: template.text, save: false, existingId: template.id)
+                            }
+                        })
+                    ]), ActionSheetItemGroup(items: [
+                        ActionSheetButtonItem(title: latest.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak confirm] in confirm?.dismissAnimated() })
+                    ])])
+                    controllerInteraction.presentController(confirm, nil)
+                }
+
                 let sheet = ActionSheetController(presentationData: presentationData)
                 let templates = BananaQuickReplyStore.templates(accountId: accountId)
                 var items: [ActionSheetItem] = [
                     ActionSheetTextItem(title: ru ? "Вставьте готовый текст в черновик. Ничего не отправится." : "Insert a saved reply into the draft. Nothing is sent.")
                 ]
-                for template in templates {
-                    items.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), action: { [weak sheet] in
+                for (index, template) in templates.enumerated() {
+                    items.append(ActionSheetButtonItem(title: BananaQuickReplyStore.previewTitle(text: template.text, index: index), accessibilityLabel: BananaQuickReplyStore.fullAccessibilityTitle(text: template.text, index: index), action: { [weak sheet] in
                         sheet?.dismissAnimated()
-                        insert(text: template.text, save: false, existingId: template.id)
+                        if BananaQuickReplyStore.requiresPreview(template.text) {
+                            confirmTemplate(template, deleting: false)
+                        } else {
+                            insert(text: template.text, save: false, existingId: template.id)
+                        }
                     }))
                 }
                 if templates.count < BananaQuickReplyStore.maxCount {
-                    items.append(ActionSheetButtonItem(title: ru ? "Новый быстрый ответ" : "New Quick Reply", color: .accent, action: { [weak sheet] in
+                    items.append(ActionSheetButtonItem(title: ru ? "Новый шаблон" : "New Template", color: .accent, action: { [weak sheet] in
                         sheet?.dismissAnimated()
-                        let prompt = promptController(context: context, text: ru ? "Сохранить и вставить быстрый ответ" : "Save and Insert Quick Reply", subtitle: ru ? "Текст останется в этом аккаунте; отправки не будет." : "The text is stored in this account. Nothing is sent.", value: nil, placeholder: ru ? "Текст быстрого ответа" : "Quick reply text", characterLimit: BananaQuickReplyStore.maxCharacters, apply: { value in
+                        let prompt = promptController(context: context, text: ru ? "Сохранить и вставить шаблон" : "Save and Insert Template", subtitle: ru ? "Текст останется в этом аккаунте; отправки не будет." : "The text is stored in this account. Nothing is sent.", value: nil, placeholder: ru ? "Текст шаблона" : "Template text", characterLimit: BananaQuickReplyStore.maxCharacters, apply: { value in
                             if let value { insert(text: value, save: true) }
                         })
                         controllerInteraction.presentController(prompt, nil)
                     }))
                 }
                 if !templates.isEmpty {
-                    items.append(ActionSheetButtonItem(title: ru ? "Управление ответами" : "Manage Replies", color: .accent, action: { [weak sheet] in
+                    items.append(ActionSheetButtonItem(title: ru ? "Управление шаблонами" : "Manage Templates", color: .accent, action: { [weak sheet] in
                         sheet?.dismissAnimated()
                         let manage = ActionSheetController(presentationData: presentationData)
-                        var removeItems: [ActionSheetItem] = [ActionSheetTextItem(title: ru ? "Выберите ответ для удаления." : "Choose a reply to remove.")]
-                        for template in templates {
-                            removeItems.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), color: .destructive, action: { [weak manage] in
-                                if activeQuickReplyChat() != nil { BananaQuickReplyStore.remove(id: template.id, accountId: accountId) }
+                        var removeItems: [ActionSheetItem] = [ActionSheetTextItem(title: ru ? "Выберите шаблон для просмотра и удаления." : "Choose a template to review and delete.")]
+                        for (index, template) in templates.enumerated() {
+                            removeItems.append(ActionSheetButtonItem(title: BananaQuickReplyStore.previewTitle(text: template.text, index: index), accessibilityLabel: BananaQuickReplyStore.fullAccessibilityTitle(text: template.text, index: index), action: { [weak manage] in
                                 manage?.dismissAnimated()
+                                confirmTemplate(template, deleting: true)
                             }))
                         }
                         manage.setItemGroups([ActionSheetItemGroup(items: removeItems), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak manage] in manage?.dismissAnimated() })])])
