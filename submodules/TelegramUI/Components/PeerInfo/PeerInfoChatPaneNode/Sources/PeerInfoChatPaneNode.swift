@@ -105,7 +105,6 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
     /// The chat's layout is passed on only when it changes (`PeerInfoChatLayoutGate`).
     private var chatLayoutGate = PeerInfoChatLayoutGate()
     
-    private let coveringView: UIView
     
     public weak var parentController: ViewController? {
         didSet {
@@ -193,8 +192,6 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
             self.wallpaperPortal = nil
         }
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        
-        self.coveringView = UIView()
         
         self.chatController = context.sharedContext.makeChatController(context: context, chatLocation: chatLocation, subject: tag.flatMap { .tag($0) }, botStart: nil, mode: .standard(.embedded(invertDirection: true)), params: (hideTopPanels || externalWallpaper != nil) ? ChatControllerParams(hideTopPanels: hideTopPanels, externalWallpaper: externalWallpaper) : nil)
         self.chatController.navigation_setNavigationController(navigationController())
@@ -367,13 +364,25 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
             }
         }
         
-        self.coveringView.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
-        transition.updateFrame(view: self.coveringView, frame: CGRect(origin: CGPoint(x: 0.0, y: -1.0), size: CGSize(width: size.width, height: topInset + 1.0)))
-        
-        let combinedBottomInset = bottomInset
         transition.updateFrame(node: self.chatController.displayNode, frame: chatFrame)
         self.chatController.updateIsScrollingLockedAtTop(isScrollingLockedAtTop: isScrollingLockedAtTop)
-        self.chatController.containerLayoutUpdated(ContainerViewLayout(size: chatFrame.size, metrics: LayoutMetrics(widthClass: .compact, heightClass: .compact, orientation: nil), deviceMetrics: deviceMetrics, intrinsicInsets: UIEdgeInsets(top: 0.0, left: sideInset, bottom: combinedBottomInset, right: sideInset), safeInsets: UIEdgeInsets(top: 0.0 + 4.0, left: sideInset, bottom: combinedBottomInset, right: sideInset), reservedCorners: .none, division: nil, additionalInsets: UIEdgeInsets(), statusBarHeight: nil, inputHeight: nil, inputHeightIsInteractivellyChanging: false, inVoiceOver: UIAccessibility.isVoiceOverRunning, presentedInFormSheet: false), transition: transition)
+
+        // The legacy pane already offsets the chat frame. With the profile wallpaper
+        // only the history is inset, so the first message clears both tabs and search.
+        let top = paneLayout.chatTopInset
+        let layout = ContainerViewLayout(
+            size: chatFrame.size,
+            metrics: LayoutMetrics(widthClass: .compact, heightClass: .compact, orientation: nil),
+            deviceMetrics: deviceMetrics,
+            intrinsicInsets: UIEdgeInsets(top: top, left: sideInset, bottom: bottomInset, right: sideInset),
+            safeInsets: UIEdgeInsets(top: top + 4.0, left: sideInset, bottom: bottomInset, right: sideInset),
+            reservedCorners: .none, division: nil, additionalInsets: UIEdgeInsets(),
+            statusBarHeight: nil, inputHeight: nil, inputHeightIsInteractivellyChanging: false,
+            inVoiceOver: UIAccessibility.isVoiceOverRunning, presentedInFormSheet: false
+        )
+        if self.chatLayoutGate.admits(layout) {
+            self.chatController.containerLayoutUpdated(layout, transition: transition)
+        }
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

@@ -10,6 +10,16 @@ def source(path):
 
 
 class MediaAndThemes(unittest.TestCase):
+    def test_profile_chat_forwards_history_inset_to_embedded_controller(self):
+        node = source("submodules/TelegramUI/Components/PeerInfo/PeerInfoChatPaneNode/Sources/PeerInfoChatPaneNode.swift")
+        update = node.split("let paneLayout = peerInfoChatPaneLayout(", 1)[1]
+        self.assertIn("let top = paneLayout.chatTopInset", update)
+        self.assertIn("intrinsicInsets: UIEdgeInsets(top: top,", update)
+        self.assertIn("safeInsets: UIEdgeInsets(top: top + 4.0,", update)
+        self.assertIn("if self.chatLayoutGate.admits(layout)", update)
+        self.assertIn("self.chatController.containerLayoutUpdated(layout, transition: transition)", update)
+
+
     def test_message_metadata_shares_menu_surface_and_preserves_read_state(self):
         menu = source("submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift")
         rows = menu.split("private final class ChatDeleteMessageContextItemNode", 1)[1]

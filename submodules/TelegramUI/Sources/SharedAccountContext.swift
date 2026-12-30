@@ -6143,7 +6143,13 @@ private func profileScreenRoute(context: AccountContext, peer: EnginePeer) -> Pr
     let appConfigurationValue: (String) -> Any? = { key in
         return context.getAppConfigValue(key)
     }
-    if ProfileV2Killswitch.opensProfileV2(debugFlag: context.sharedContext.immediateExperimentalUISettings.profileV2, botHasProfileWidget: false, appConfigurationValue: appConfigurationValue) {
+    var debugFlag = context.sharedContext.immediateExperimentalUISettings.profileV2
+    #if targetEnvironment(simulator)
+    if CommandLine.arguments.contains("--ui-test") && CommandLine.arguments.contains("--ui-test-profile-v2") {
+        debugFlag = true
+    }
+    #endif
+    if ProfileV2Killswitch.opensProfileV2(debugFlag: debugFlag, botHasProfileWidget: false, appConfigurationValue: appConfigurationValue) {
         return .v2
     }
     if case let .user(user) = peer, user.botInfo != nil, ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: true, appConfigurationValue: appConfigurationValue) {

@@ -253,6 +253,7 @@ capture_once() {
   fi
   local args=(--ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-screen "$target")
   if [ -n "$language" ]; then args+=(--ui-test-language "$language"); fi
+  if [[ "$appearance" == saved-profile-* ]]; then args+=(--ui-test-profile-v2); fi
   if [ "$appearance" = landscape ]; then args+=(--ui-test-landscape); fi
   xcrun simctl launch "$UDID" "$BUNDLE_ID" "${args[@]}" >/dev/null || return $?
   for _ in $(seq 1 250); do
@@ -390,6 +391,8 @@ for appearance in light dark; do
       saved-chats:roundtrip search chat:user:1001:profile extras:appearance; do
     capture "$appearance" "$theme" "$target" "" video
   done
+  # The fixture has a forwarded Saved Messages link from user 1001.
+  capture "saved-profile-$appearance" "$theme" chat:user:1001:profile ru video
 done
 
 xcrun simctl ui "$UDID" appearance light

@@ -78,3 +78,10 @@ Review indexed frames of both customization recordings against the static theme 
 Expect aligned swatches and text as the theme changes, a single trailing checkmark
 on the rendered choice, and the same neutral choice after relaunch. Check the distinct
 BananaGram group and text wrapping at large type. A startup frame is not a selection.
+
+## Saved messages in a peer profile
+
+Compare the indexed opening frames for saved-profile-light and saved-profile-dark.
+The profile and its tabs should enter together. Once the forwarded message appears,
+its header and content must stay below the Saved tab without bouncing into the
+contact actions. The original profile captures should retain their previous gap.
