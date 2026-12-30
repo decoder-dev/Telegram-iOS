@@ -117,3 +117,15 @@ workflows:
       vars:
         CM_CLONE_DEPTH: "1"
         BANANA_QA_PHASE: signature
+
+  # Real cached copy-protection XCTest on the Mac, outside screenshot shard budgets.
+  bananagram-signature-native-unit:
+    <<: *sim_qa
+    name: BananaGram Signature Native Protection Unit
+    scripts:
+      - name: Execute real cached-user protection XCTest
+        script: bash build-system/codemagic-signature-unit.sh
+    artifacts:
+      - artifacts/*-signature-unit.zip
+      - artifacts/*.sha256
+      - signature-unit-artifacts/**
