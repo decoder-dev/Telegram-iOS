@@ -19,7 +19,7 @@ def fixture():
               "simulator-build.log":b"native build","preflight.log":b"Running Tests/Customization/banana_gift_checkout.py\n"})
     static.update({"commit.txt":SHA.encode(),"shard-provenance.json":json.dumps({**p,"phase":"static","buildId":"static-build"}).encode(),"environment.txt":env})
     def node(id, label, y, height=44, x=20, width=300):
-        return dict(AXIdentifier=id,AXLabel=label,frame=dict(x=x,y=y,width=width,height=height))
+        return dict(AXIdentifier=id,AXLabel=label,role="AXButton" if id in ("gift.close","gift.checkout.action","gift.keyboard.done") else "AXStaticText",frame=dict(x=x,y=y,width=width,height=height))
     def capture(stem,suffix,nodes):
         d[stem+suffix+".png"]=PNG
         d[stem+suffix+".json"]=json.dumps(nodes).encode()
@@ -66,6 +66,16 @@ class GiftEvidenceTests(unittest.TestCase):
         result=self.inspect(d,s)
         self.assertEqual(len(result["cases"]),9)
         self.assertFalse(result["real_purchase_or_gift_send_verified"])
+
+    def test_real_cta_wrapper_requires_native_matching_button(self):
+        d,s=fixture()
+        key="interactions/light-gift-sufficient-review.json"
+        tree=json.loads(d[key]);tree[4].update(role="AXGroup",AXLabel="Send a Gift for  # 50")
+        with_button=tree+[dict(tree[4],AXIdentifier=None,role="AXButton",AXLabel="Send a Gift for  ★ 50")]
+        d[key]=json.dumps(with_button).encode()
+        self.inspect(d,s)
+        d[key]=json.dumps(tree).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)
 
     def test_missing_returned_or_actual_geometry_rejected(self):
         for suffix in ("-fixture-confirm-returned.png","-keyboard.json","-done.json"):

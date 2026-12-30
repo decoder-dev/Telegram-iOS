@@ -22,7 +22,7 @@ def text(node):
 
 
 def nums(node):
-    return {int(v) for v in re.findall(r"(?<![0-9])[0-9]+(?![0-9])",str(node.get("AXLabel") or node.get("AXValue") or ""))}
+    return {int(v) for v in re.findall(r"(?<![0-9])[0-9]+(?![0-9])",text(node))}
 
 
 def bounds(node):
@@ -42,12 +42,26 @@ def getid(nodes,id):
     return matches[0]
 
 
+def actual_button(nodes,identifier):
+    node=getid(nodes,identifier)
+    if node.get("role")=="AXButton" and node.get("enabled") is not False:
+        return node
+    if node.get("role")!="AXGroup":
+        raise ValueError("Gift identifier is not an actionable native button: "+identifier)
+    def label(n):return " ".join(str(n.get("AXLabel") or "").replace("#","★").split())
+    buttons=[n for n in nodes if n.get("role")=="AXButton" and n.get("enabled") is not False and label(n)==label(node)
+             and all(abs(a-b)<=1 for a,b in zip(bounds(n),bounds(node)))]
+    if len(buttons)!=1:raise ValueError("Missing genuine native gift button: "+identifier)
+    return buttons[0]
+
+
 def labels(nodes, choices):
     return any(n.get("AXLabel") in choices and min(bounds(n)[2:])>0 for n in nodes if n.get("AXLabel") in choices)
 
 
 def verify_review(nodes,copy,state,viewport):
-    title,preview,summary,action,close=[getid(nodes,id) for id in ("gift.title","gift.preview","gift.checkout.summary","gift.checkout.action","gift.close")]
+    title,preview,summary=[getid(nodes,id) for id in ("gift.title","gift.preview","gift.checkout.summary")]
+    action,close=[actual_button(nodes,id) for id in ("gift.checkout.action","gift.close")]
     for n in (title,preview,summary,action,close):
         x,y,w,h=bounds(n)
         if not (0<=x<x+w<=viewport[0]+1 and 0<=y<y+h<=viewport[1]+1):
@@ -63,7 +77,7 @@ def verify_review(nodes,copy,state,viewport):
         raise ValueError("Missing exact price")
     if state=="insufficient" and (nums(summary)!={41,50,9} or copy["balance"] not in text(summary) or copy["insuff"] not in text(action)):
         raise ValueError("Insufficient gift state must display 41/50/9 and top-up only")
-    if state=="sufficient" and (nums(summary)!={80,50} or copy["balance"] not in text(summary) or 50 not in nums(action)):
+    if state=="sufficient" and (nums(summary)!={80,50} or copy["balance"] not in text(summary) or nums(action)!={50}):
         raise ValueError("Sufficient gift state must display 80/50 and price-labelled action")
     if state=="unknown" and (nums(summary)!={50} or copy["unavailable"] not in text(summary) or copy["unknown"] not in text(action)):
         raise ValueError("Unknown gift state must not imply a balance or payable action")
@@ -133,14 +147,14 @@ def verify(path,commit,digest,build_id,static_path,static_digest,static_id):
                 verify_review(capture("-review"),c,state,viewport)
                 if state=="insufficient":
                     alert=capture("-topup")
-                    if not labels(alert,c["ok"]) or not any(c["unsent"] in text(n) for n in alert):
+                    if not labels(alert,c["ok"]) or not any(n.get("AXLabel")==c["unsent"] or n.get("AXValue")==c["unsent"] for n in alert):
                         raise ValueError("Missing actual safe fixture top-up alert")
                     verify_review(capture("-returned"),c,state,viewport)
                 elif state=="sufficient":
                     keyboard=capture("-keyboard")
                     def actual_key(n):
                         return (n.get("AXLabel") or "").lower() in ("q","й") and 0<bounds(n)[1]<bounds(n)[1]+bounds(n)[3]<=viewport[1]
-                    if min(bounds(getid(keyboard,"gift.keyboard.done"))[2:])<44 or "QA unsent gift" not in text(getid(keyboard,"gift.message")) or not any(actual_key(n) for n in keyboard):
+                    if min(bounds(actual_button(keyboard,"gift.keyboard.done"))[2:])<44 or "QA unsent gift" not in text(getid(keyboard,"gift.message")) or not any(actual_key(n) for n in keyboard):
                         raise ValueError("Missing real keyboard Done target and typed draft")
                     done=capture("-done")
                     preview=verify_review(done,c,state,viewport)
@@ -150,11 +164,12 @@ def verify(path,commit,digest,build_id,static_path,static_digest,static_id):
                         alert=capture("-"+phase+"-alert")
                         if not labels(alert,c["approve"]) or not labels(alert,c["cancel"]) or not any(all(v in text(n) for v in (c["confirm"],c["recipient"],c["price"],c["gift"],"Мария",c["currency"])) for n in alert):
                             raise ValueError("Missing separate price confirmation/cancel controls")
-                        verify_review(capture("-"+phase+"-returned"),c,state,viewport)
+                        if "QA unsent gift" not in text(verify_review(capture("-"+phase+"-returned"),c,state,viewport)):
+                            raise ValueError("Checkout review did not retain actual unsent draft")
                 else:
                     verify_review(capture("-retry"),c,state,viewport)
                 closed=capture("-closed")
-                if any("gift.title" in (n.get("AXIdentifier"),n.get("AXUniqueId")) for n in closed):
+                if any(any(str(n.get(k) or "").startswith("gift.") for k in ("AXIdentifier","AXUniqueId")) for n in closed):
                     raise ValueError("Gift sheet remained after close")
                 summary.append({"layout":layout,"appearance":appearance,"language":language,"state":state})
     return {"status":"VERIFIED_OFFLINE_FIXTURE","commit":commit,"buildId":build_id,"cases":summary,"real_purchase_or_gift_send_verified":False}

@@ -2466,7 +2466,51 @@ def gift_context(sim,state):
 
 
 def gift_numbers(node):
-    return {int(n) for n in re.findall(r"(?<![0-9])[0-9]+(?![0-9])",str(node.get("AXLabel") or node.get("AXValue") or ""))}
+    text=" ".join(str(node.get(k) or "") for k in ("AXLabel","AXValue","title"))
+    return {int(n) for n in re.findall(r"(?<![0-9])[0-9]+(?![0-9])",text)}
+
+
+def gift_button_label(node):
+    # Actual legacy ButtonComponent wraps its text with a # placeholder;
+    # the native actionable AXButton exposes the rendered star glyph.
+    return " ".join(str(node.get("AXLabel") or "").replace("#","★").split())
+
+
+def gift_native_button(nodes,identifier):
+    tagged=[n for n in nodes if has_id(identifier)(n) and min(frame(n)[2:])>0]
+    if len(tagged)!=1:
+        return None
+    node=tagged[0]
+    if node.get("role")=="AXButton" and node.get("enabled") is not False:
+        return node
+    if node.get("role")!="AXGroup":
+        return None
+    button=[n for n in nodes if n.get("role")=="AXButton" and n.get("enabled") is not False
+            and gift_button_label(n)==gift_button_label(node)
+            and all(abs(a-b)<=1 for a,b in zip(frame(n),frame(node)))]
+    return button[0] if len(button)==1 else None
+
+
+def gift_review_button(sim,identifier):
+    # Wait for actual tagged control, then require the genuine native button.
+    gift_visible_node(sim,identifier,44)
+    button=gift_native_button(list(descendants(sim.screen())),identifier)
+    if button is None:
+        raise AssertionError("No real actionable native gift button: "+identifier)
+    x,y,w,h=frame(button)
+    _,_,sw,sh=ux_next_viewport(sim)
+    if min(w,h)<44 or not (0<=x<x+w<=sw+1 and 0<=y<y+h<=sh+1):
+        raise AssertionError("Actual gift button is clipped or below 44pt: "+identifier)
+    return button
+
+
+def gift_tap_button(sim,identifier):
+    x,y,w,h=frame(gift_review_button(sim,identifier))
+    sim.tap_at(x+w/2,y+h/2)
+
+
+def gift_control(node):
+    return any(has_id(identifier)(node) for identifier in ("gift.title","gift.preview","gift.checkout.summary","gift.checkout.action","gift.close","gift.message","gift.keyboard.done"))
 
 
 def gift_visible_node(sim,identifier,minimum=0):
@@ -2480,9 +2524,9 @@ def gift_visible_node(sim,identifier,minimum=0):
 
 def gift_state(sim,copy,state):
     title=gift_visible_node(sim,"gift.title")
-    close=gift_visible_node(sim,"gift.close",44)
+    close=gift_review_button(sim,"gift.close")
     summary=gift_visible_node(sim,"gift.checkout.summary")
-    action=gift_visible_node(sim,"gift.checkout.action",44)
+    action=gift_review_button(sim,"gift.checkout.action")
     if not has_text(copy["title"])(title):
         raise AssertionError("Gift preview title is not localized")
     if not has_text(copy["price"])(summary) or 50 not in gift_numbers(summary):
@@ -2495,7 +2539,7 @@ def gift_state(sim,copy,state):
         if not has_text(copy["balance"])(summary) or gift_numbers(summary)!={41,50,9} or not has_text(copy["insuff"])(action):
             raise AssertionError("Expected balance 41, price 50, missing 9, and top-up only")
     elif state=="sufficient":
-        if not has_text(copy["balance"])(summary) or gift_numbers(summary)!={80,50} or 50 not in gift_numbers(action):
+        if not has_text(copy["balance"])(summary) or gift_numbers(summary)!={80,50} or gift_numbers(action)!={50}:
             raise AssertionError("Expected exact balance 80, price 50 and price-labelled send")
     else:
         if gift_numbers(summary)!={50} or not has_text(copy["unavailable"])(summary) or not has_text(copy["unknown"])(action):
@@ -2533,8 +2577,8 @@ def gift_option(copy,key):
 
 
 def gift_close(sim,stem):
-    sim.tap("close unsent gift setup",has_id("gift.close"))
-    sim.wait("gift sheet dismissed without checkout",has_id("gift.title"),absent=True)
+    gift_tap_button(sim,"gift.close")
+    sim.wait("all gift sheet controls dismissed without checkout",gift_control,absent=True)
     sim.snapshot(stem+"-closed")
 
 
@@ -2542,9 +2586,9 @@ def gift_insufficient(sim):
     stem,copy=gift_context(sim,"insufficient")
     gift_full_preview(sim,copy,"insufficient")
     sim.snapshot(stem+"-review")
-    sim.tap("fixture top-up only",has_id("gift.checkout.action"))
+    gift_tap_button(sim,"gift.checkout.action")
     sim.wait("safe fixture top-up alert",gift_option(copy,"ok"))
-    sim.wait("top-up does not send gift",has_text(copy["unsent"]))
+    sim.wait("actual top-up alert explicitly says unsent",lambda n: n.get("AXLabel")==copy["unsent"] or n.get("AXValue")==copy["unsent"])
     sim.snapshot(stem+"-topup")
     sim.tap("dismiss fixture top-up alert",gift_option(copy,"ok"))
     sim.wait("fixture alert dismissed",gift_option(copy,"ok"),absent=True,required=has_id("gift.checkout.action"))
@@ -2575,7 +2619,7 @@ def gift_sufficient(sim):
         signature_swipe(sim,sw*.5,hi-5,lo+5)
     else:
         raise AssertionError("Gift's actual message editor did not become visible")
-    done=gift_visible_node(sim,"gift.keyboard.done",44)
+    done=gift_review_button(sim,"gift.keyboard.done")
     def actual_key(n):
         return (n.get("AXLabel") or "").lower() in ("q","й") and 0<frame(n)[1]<frame(n)[1]+frame(n)[3]<=sh
     sim.wait("actual software keyboard present",actual_key)
@@ -2584,7 +2628,7 @@ def gift_sufficient(sim):
     sim.wait("actual gift draft typed",lambda n: editable(n) and has_text(draft)(n))
     sim.wait("actual software keyboard after typing",actual_key)
     sim.snapshot(stem+"-keyboard")
-    sim.tap("Done dismisses gift input only",has_id("gift.keyboard.done"))
+    gift_tap_button(sim,"gift.keyboard.done")
     sim.wait("keyboard Done disappears",has_id("gift.keyboard.done"),absent=True,required=has_id("gift.title"))
     sim.wait("actual software keyboard dismissed",actual_key,absent=True,required=has_id("gift.title"))
     preview=gift_full_preview(sim,copy,"sufficient")
@@ -2595,14 +2639,16 @@ def gift_sufficient(sim):
     # guarded offline fixture. Neither path can invoke real payment.
     for phase,choice in (("cancel","cancel"),("fixture-confirm","approve")):
         gift_full_preview(sim,copy,"sufficient")
-        sim.tap("review exact gift price",has_id("gift.checkout.action"))
+        gift_tap_button(sim,"gift.checkout.action")
         sim.wait("explicit separate price confirmation",lambda n: all(has_text(v)(n) for v in (copy["confirm"],copy["recipient"],copy["price"],copy["gift"],"Мария",copy["currency"])))
         sim.wait("confirmation action",gift_option(copy,"approve"))
         sim.wait("cancel action",gift_option(copy,"cancel"))
         sim.snapshot(stem+"-"+phase+"-alert")
         sim.tap("cancel checkout" if choice=="cancel" else "confirm only on guarded fixture",gift_option(copy,choice))
         sim.wait("confirmation dismissed",gift_option(copy,"approve"),absent=True,required=has_id("gift.checkout.action"))
-        gift_full_preview(sim,copy,"sufficient")
+        preview=gift_full_preview(sim,copy,"sufficient")
+        if not has_text(draft)(preview):
+            raise AssertionError("Checkout review discarded actual unsent gift draft")
         sim.snapshot(stem+"-"+phase+"-returned")
     gift_close(sim,stem)
 
@@ -2611,7 +2657,7 @@ def gift_unknown(sim):
     stem,copy=gift_context(sim,"unknown")
     gift_full_preview(sim,copy,"unknown")
     sim.snapshot(stem+"-review")
-    sim.tap("check unavailable balance on guarded fixture",has_id("gift.checkout.action"))
+    gift_tap_button(sim,"gift.checkout.action")
     gift_full_preview(sim,copy,"unknown")
     sim.snapshot(stem+"-retry")
     gift_close(sim,stem)
