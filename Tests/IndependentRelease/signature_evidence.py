@@ -153,6 +153,34 @@ def inspect_signature(paths, commit, sums, ids):
                     or any(chat_traits.get(k)!=traits.get(k) for k in ("tablet","width","height"))):
                     issues.append("signature actual dialogue fallback trait mismatch "+layout)
                 layouts[layout]=traits
+                if layout=="narrow":
+                    constrained=report(prefix+"interactions/constrained-composer.json")
+                    state=constrained.get("status")
+                    bounds=(constrained.get("width"),constrained.get("height"))
+                    if (constrained.get("screen")!="chat:user:1001:ai-composer"
+                        or state not in ("orientation-not-reproduced","keyboard-not-reproduced","direct-and-menu","fallback-menu")
+                        or not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in bounds)):
+                        issues.append("invalid actual constrained composer record")
+                    stem=prefix+"interactions/"+case+"-constrained"
+                    shot(stem+".png");ax(stem+".json")
+                    if state in ("direct-and-menu","fallback-menu"):
+                        if bounds[0]<=bounds[1] or constrained.get("directEditorVisible") is not (state=="direct-and-menu"):
+                            issues.append("invalid actual constrained composer orientation/branch")
+                        nodes=list(descendants(report(stem+".json")))
+                        def target(id):
+                            return any(id in (n.get("AXIdentifier"),n.get("AXUniqueId")) and
+                                       all(type((n.get("frame") or {}).get(k)) in (float,int) and (n["frame"])[k]>=44 for k in ("width","height")) for n in nodes)
+                        if not target("chat.attachment") or (state=="direct-and-menu" and not target("chat.ai-editor")):
+                            issues.append("invalid constrained native accessibility targets")
+                        shot(stem+"-menu.png");ax(stem+"-menu.json")
+                        if not any(n.get("AXLabel")=="Rewrite with AI" for n in descendants(report(stem+"-menu.json"))):
+                            issues.append("missing actual rewrite menu label")
+                        shot(stem+"-editor.png");ax(stem+"-editor.json")
+                        if not any(n.get("AXLabel")=="Fix" for n in descendants(report(stem+"-editor.json"))):
+                            issues.append("missing actual AI Editor action")
+                    # Report direct-only and unreproduced branches explicitly; no claim
+                    # of fall-back success unless hidden direct action + actual menu.
+                    layouts[layout]["constrainedComposer"]=state
             summary["signature"]={"layouts":layouts,"observed":len(rows),"passed":sum(r.get("passed") is True and r.get("failure") is None for r in rows),
                                   "buildId":ids["signature"],"artifactSha256":sums["signature"],"ipaSha256":p.get("ipaSha256")}
     except (OSError,KeyError,ValueError,TypeError,AttributeError,zipfile.BadZipFile) as exc:

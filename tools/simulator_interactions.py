@@ -2291,6 +2291,65 @@ def signature_enable_reduced_traits(sim):
     sim.simctl("terminate","com.apple.Preferences",check=False)
 
 
+def signature_constrained_composer(sim):
+    """Narrow landscape + real keyboard, real menu fallback; never send draft."""
+    stem=f"{sim.appearance}-signature-layout-constrained"
+    marker=sim.marker("ui-test-traits.json")
+    screen="chat:user:1001:ai-composer"
+    sim.launch_screen(screen,sim.appearance,"--ui-test-landscape")
+    traits=json.loads(marker.read_text(encoding="utf-8"))
+    if traits.get("screen")!=screen:
+        raise AssertionError("Missing actual constrained conversation traits")
+    _,_,width,height=ux_next_viewport(sim)
+    record={"screen":screen,"width":width,"height":height}
+    # An unsupported geometry request is not evidence of fallback behavior.
+    if width<=height or traits.get("width",0)<=traits.get("height",0):
+        record["status"]="orientation-not-reproduced"
+        sim.snapshot(stem)
+    else:
+        sim.tap("focus actual AI composer",INPUT)
+        try:
+            wait_for_keyboard(sim,"real landscape software keyboard")
+        except AssertionError:
+            record["status"]="keyboard-not-reproduced"
+            sim.snapshot(stem)
+        else:
+            draft="Signature QA draft, do not send."
+            before=sim.wait("active composer",INPUT).get("AXValue") or ""
+            sim.type_append(INPUT,draft)
+            expected=before+draft
+            # Verify typing didn't dismiss the actual constrained keyboard.
+            try:
+                wait_for_keyboard(sim,"software keyboard still present after typing")
+            except AssertionError:
+                record["status"]="keyboard-not-reproduced"
+                sim.snapshot(stem)
+            else:
+                a=frame(signature_target(sim,"chat.attachment"))
+                editor_nodes=[n for n in descendants(sim.screen())
+                              if has_id("chat.ai-editor")(n) and min(frame(n)[2:])>0]
+                if editor_nodes:
+                    e=frame(signature_target(sim,"chat.ai-editor"))
+                    if min(a[0]+a[2],e[0]+e[2])>max(a[0],e[0]) and min(a[1]+a[3],e[1]+e[3])>max(a[1],e[1]):
+                        raise AssertionError("AI Editor overlaps attachment in constrained layout")
+                    record["directEditorVisible"]=True
+                else:
+                    record["directEditorVisible"]=False
+                sim.snapshot(stem)
+                send=frame(sim.wait("actual Send action",has_label("Send"),bottom=True))
+                sim.hold_at(send[0]+send[2]/2,send[1]+send[3]/2,duration=1.1)
+                sim.wait("actual native rewrite menu",has_label("Rewrite with AI"))
+                sim.snapshot(stem+"-menu")
+                sim.tap("open AI Editor through menu without sending",has_label("Rewrite with AI"))
+                sim.wait("actual AI Editor grammar action",has_label("Fix"))
+                sim.snapshot(stem+"-editor")
+                record["status"]="direct-and-menu" if editor_nodes else "fallback-menu"
+                # This fixture is disposable; don't commit the draft or send.
+                if not expected.endswith(draft):
+                    raise AssertionError("Unexpected draft")
+    (sim.output/"constrained-composer.json").write_text(json.dumps(record),encoding="utf-8")
+
+
 def signature_layout(sim):
     """Real secondary-device traits + actual localized Studio entry/preview."""
     appearance=sim.appearance
@@ -2334,6 +2393,8 @@ def signature_layout(sim):
         sim.wait("actual dialogue pinned jump",has_id("chat.pinned"))
         sim.wait("actual composer",INPUT)
         sim.snapshot(f"{appearance}-signature-layout-dialogue")
+        if kind=="narrow":
+            signature_constrained_composer(sim)
     finally:
         try:sim.simctl("ui","content_size","large")
         finally:sim.simctl("ui","increase_contrast","disabled")

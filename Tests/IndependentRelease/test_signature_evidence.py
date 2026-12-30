@@ -42,6 +42,12 @@ def fixture():
         out[prefix+"interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[prefix+"interactions/dialogue-traits.json"]=json.dumps(dict(screen="chat:user:1002",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=ax(["chat.title","chat.pinned","chat.input"])
+        if layout=="narrow":
+            out[prefix+"interactions/constrained-composer.json"]=json.dumps(dict(screen="chat:user:1001:ai-composer",width=844,height=390,status="fallback-menu",directEditorVisible=False)).encode()
+            out[stem+"-constrained.png"]=PNG;out[stem+"-constrained.json"]=ax(["chat.attachment"])
+            for stage,label in (("menu","Rewrite with AI"),("editor","Fix")):
+                out[stem+"-constrained-"+stage+".png"]=PNG
+                out[stem+"-constrained-"+stage+".json"]=json.dumps([dict(AXLabel=label,frame=dict(x=0,y=0,width=44,height=44))]).encode()
     return parts
 
 
