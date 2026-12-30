@@ -1308,8 +1308,17 @@ def bookmark_facets_and_jump(sim):
     choose(tags, "#qa-call")
     sim.wait("wrong tag filtered", wrong_tag, absent=True, required=first)
     sim.wait("wrong query still present before typing", wrong_query)
+    # AXe hardware typing on some iOS runtimes changes letter case or loses
+    # characters. Paste the literal mixed-case query and still assert exact
+    # input value; the result must demonstrate the same AND behavior.
+    query = "BananaGram qa-work"
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input=query, text=True, check=True, timeout=15)
     sim.tap("bookmark query field", search_box)
-    sim.type_append(search_box, "BananaGram qa-work")
+    x, y, w, h = frame(sim.wait("focused bookmark query", search_box))
+    sim.hold_at(x + min(35, w / 2), y + h / 2)
+    sim.wait("Paste above bookmark query", has_label("Paste"))
+    sim.tap("paste literal mixed-case bookmark query", has_label("Paste"))
+    sim.wait("exact pasted multiword query", lambda n: search_box(n) and n.get("AXValue") == query)
     sim.wait("multiword AND match", first)
     for row in (wrong_state, wrong_tag, wrong_query):
         sim.wait("nonmatching bookmark excluded", row, absent=True, required=first)
