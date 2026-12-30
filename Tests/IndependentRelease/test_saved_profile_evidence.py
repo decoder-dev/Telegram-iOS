@@ -16,10 +16,15 @@ def fixture():
     d.update({"commit.txt":SHA.encode(),"phase.txt":b"saved-profile","status.txt":b"stage=complete\nstatus=0\n","shard-provenance.json":json.dumps(p).encode(),"environment.txt":env,"interaction-status.txt":b"0","simulator-build.log":b"native build","preflight.log":b"host preflight"})
     s.update({"commit.txt":SHA.encode(),"shard-provenance.json":json.dumps({**p,"phase":"static","buildId":"static-build"}).encode(),"environment.txt":env})
     def node(i,label,y,w=90,h=44,x=20):return dict(AXIdentifier=i,AXLabel=label,frame=dict(x=x,y=y,width=w,height=h))
-    def view(ordinals,tab_y=110,expanded=False):
-        nodes=[node("tab.saved","Избранное",tab_y,x=20),node("tab.media","Медиа",tab_y,x=115)]
+    def view(ordinals,tab_y=110,expanded=False,media=False):
+        # Native failure artifact: actual tabs are RadioButtons, Media remains
+        # English in RU, stable synthetic account IDs and message text AXValue
+        # separate from the nonempty forwarded metadata AXLabel.
+        nodes=[dict(node("tab.saved","Избранное",tab_y,x=20),type="RadioButton",AXValue=0 if media else 1),
+               dict(node("tab.media","Media",tab_y,x=115),type="RadioButton",AXValue=1 if media else 0)]
         if expanded:nodes.append(node("profile.avatar","Avatar",130,w=100,h=100))
-        for i,n in enumerate(ordinals):nodes.append(node("message."+str(n),"Saved scroll item "+str(n),tab_y+55+i*50,w=225))
+        for i,n in enumerate(ordinals):
+            nodes.append(dict(node("message.777001.0."+str(36+n),"Forwarded from: Мария Козлова. Анна Смирнова",tab_y+55+i*50,w=225),AXValue="Saved scroll item "+str(n)+"\nDec 30, 2026 at 22:17"))
         return nodes
     for layout,appearance,prefix in (("mobile","light",""),("narrow","dark","layouts/narrow/")):
         stem=prefix+"interactions/"+appearance+"-saved-profile-scroll"
@@ -30,7 +35,7 @@ def fixture():
         for suffix,nodes in (
             ("",view([],320,True)),("-saved-opened",view([29,30,31])),("-expanded",view([],320,True)),
             ("-pinned-before",view([20,21,22,23])),("-history-up",view([16,17,18,19])),
-            ("-history-down",view([18,19,20,21])),("-media",view([])),("-saved-return",view([18,19,20,21])),
+            ("-history-down",view([18,19,20,21])),("-media",view([],media=True)),("-saved-return",view([18,19,20,21])),
             ("-return-scroll",view([14,15,16,17])),("-expanded-return",view([],320,True))):
             d[stem+suffix+".png"]=PNG;d[stem+suffix+".json"]=json.dumps(nodes).encode()
         if layout=="narrow":
@@ -67,6 +72,25 @@ class SavedProfileEvidenceTests(unittest.TestCase):
         d,s=fixture()
         key=stem+"-history-up.json"
         nodes=json.loads(d[key]);nodes[0]["frame"]["y"]+=30;d[key]=json.dumps(nodes).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)
+
+    def test_actual_forwarded_value_and_selected_radio_are_required(self):
+        d,s=fixture()
+        stem="interactions/light-saved-profile-scroll"
+        key=stem+"-saved-opened.json"
+        tree=json.loads(d[key])
+        tree[0]["AXValue"]=0;tree[1]["AXValue"]=1;d[key]=json.dumps(tree).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)
+        d,s=fixture()
+        key=stem+"-history-up.json"
+        tree=json.loads(d[key])
+        for n in tree[2:]:n["AXIdentifier"]="message.999999.0.1"
+        d[key]=json.dumps(tree).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)
+        d,s=fixture()
+        key=stem+"-media.json"
+        tree=json.loads(d[key])
+        tree[0]["AXValue"]=1;tree[1]["AXValue"]=0;d[key]=json.dumps(tree).encode()
         with self.assertRaises(ValueError):self.inspect(d,s)
 
     def test_narrow_largest_text_required(self):

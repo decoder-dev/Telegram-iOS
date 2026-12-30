@@ -12,7 +12,7 @@ from shard_evidence import EvidenceArchive, HEX64, sha256
 from signature_evidence import descendants
 
 SAVED="Избранное"
-MEDIA="Медиа"
+MEDIA=("Media","Медиа")
 AVATAR="profile.avatar"
 SCREEN="chat:user:1001:profile"
 ROW=re.compile(r"\bSaved scroll item (3[0-6]|[12][0-9]|[1-9])\b")
@@ -25,9 +25,17 @@ def box(node):
     return vals
 
 
-def tab(nodes,name,viewport,visible=True):
+def tab_node(nodes,name,selected=None):
+    labels=(name,) if isinstance(name,str) else name
     for n in nodes:
-        if n.get("AXLabel")!=name:continue
+        if n.get("type")!="RadioButton" or n.get("AXLabel") not in labels or str(n.get("AXValue")) not in ("0","1"):continue
+        if selected is not None and (str(n.get("AXValue"))=="1") is not selected:continue
+        if box(n):yield n
+
+
+def tab(nodes,name,viewport,visible=True,selected=None):
+    for n in tab_node(nodes,name,selected):
+
         f=box(n)
         if f is None:continue
         x,y,w,h=f
@@ -46,14 +54,14 @@ def avatar(nodes,viewport):
     return None
 
 
-def rows(nodes,viewport):
-    t=tab(nodes,SAVED,viewport)
+def rows(nodes,viewport,tab_name=SAVED):
+    t=tab(nodes,tab_name,viewport,selected=True)
     if not t:return {}
     boundary=t[1]+t[3]
     seen={}
     for n in nodes:
         identifier=n.get("AXUniqueId") or n.get("AXIdentifier") or ""
-        if not str(identifier).startswith("message."):continue
+        if not str(identifier).startswith("message.777001.0."):continue
         f=box(n)
         if not f:continue
         text=" ".join(str(n.get(k) or "") for k in ("AXLabel","AXValue","title"))
@@ -68,7 +76,7 @@ def rows(nodes,viewport):
 
 def move(before,after,viewport):
     a,b=rows(before,viewport),rows(after,viewport)
-    ta,tb=tab(before,SAVED,viewport),tab(after,SAVED,viewport)
+    ta,tb=tab(before,SAVED,viewport,selected=True),tab(after,SAVED,viewport,selected=True)
     if len(a)<2 or len(b)<2 or ta is None or tb is None or abs(ta[1]-tb[1])>5:
         raise ValueError("Missing pinned actual Saved history before/after swipe")
     if not (b.keys()-a.keys()) or not (a.keys()-b.keys()):raise ValueError("No actual visible Saved rows departed/arrived")
@@ -79,7 +87,7 @@ def move(before,after,viewport):
 
 def collapsed(expanded,pinned,viewport):
     a,b=avatar(expanded,viewport),avatar(pinned,viewport)
-    t1,t2=tab(expanded,SAVED,viewport,False),tab(pinned,SAVED,viewport)
+    t1,t2=tab(expanded,SAVED,viewport,False,selected=True),tab(pinned,SAVED,viewport,selected=True)
     if a is None or t2 is None:raise ValueError("Missing real expanded contact avatar or pinned Saved tab")
     if not (b is None or abs(a[1]-b[1])>=24 or min(a[2:])-min(b[2:])>=24):raise ValueError("Actual contact header did not collapse")
     if t1 is not None and t1[1]-t2[1]<28:raise ValueError("Actual Saved tab did not move between expanded and pinned stops")
@@ -139,7 +147,8 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
             delta,reverse=move(a1,a2,viewport),move(a2,a3,viewport)
             if delta*reverse>=0:raise ValueError("Actual visible rows did not reverse on opposite swipe")
             alt=capture("-media")
-            if not tab(alt,MEDIA,viewport) or rows(alt,viewport):raise ValueError("Actual alternate profile tab did not replace Saved history")
+            if not tab(alt,MEDIA,viewport,selected=True) or not tab(alt,SAVED,viewport,False,selected=False) or rows(alt,viewport,MEDIA):
+                raise ValueError("Actual Media radio selection did not replace visible Saved history")
             returned=capture("-saved-return");after=capture("-return-scroll")
             again=move(returned,after,viewport)
             collapsed(capture("-expanded-return"),after,viewport)

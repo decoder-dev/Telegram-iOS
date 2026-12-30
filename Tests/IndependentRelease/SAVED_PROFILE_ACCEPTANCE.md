@@ -69,3 +69,13 @@ thermal/idle settings and raw trace provenance. Recorder output PTS alone is
 not compositor frame timing; AX waits and video appearance cannot quantify
 stutter. No invented speedup/hitch threshold, no performance verdict from host
 tests or recording-only evidence.
+
+Native observation on 18bb3d73: selecting Saved initially pins the profile;
+that is not evidence of the subsequent scroll regression. Forwarded message
+accessibility puts sender metadata in AXLabel and actual seeded text in AXValue
+(e.g. `message.777001.0.72`, Saved scroll item 36). Both the driver and the
+independent gate use the real synthetic-account message ID and joined AX
+text. The actual V2 tab bar exposes RadioButton AXValue=0/1; Saved is localized
+Избранное while Media may be untranslated. Require concrete selected/deselected
+states, actual visible row movement and genuine reverse expansion after the
+initial automatic pin. No app behavior is changed by this correction.

@@ -11,14 +11,39 @@ from simulator_interactions import (Simulator, descendants, frame, has_id, has_l
                                     ux_next_viewport, signature_swipe, run_test)
 
 SAVED_TAB="Избранное"
-MEDIA_TAB="Медиа"
+MEDIA_TAB=("Media","Медиа")
 AVATAR="profile.avatar"
 SCREEN="chat:user:1001:profile"
 ROW_RE=re.compile(r"\bSaved scroll item (3[0-6]|[12][0-9]|[1-9])\b")
 
 
+def tab_matches(n,label):
+    labels=(label,) if isinstance(label,str) else label
+    # Actual AXe exposes HorizontalTabs as RadioButtons with AXValue 0/1.
+    return n.get("type")=="RadioButton" and n.get("AXLabel") in labels and str(n.get("AXValue")) in ("0","1")
+
+
+def tab_selected(n):
+    return n is not None and str(n.get("AXValue"))=="1"
+
+
 def find_tab(tree,label):
-    return next((n for n in descendants(tree) if has_label(label)(n) and min(frame(n)[2:])>0),None)
+    return next((n for n in descendants(tree) if tab_matches(n,label) and min(frame(n)[2:])>0),None)
+
+
+def saved_row(n):
+    identifier=n.get("AXUniqueId") or n.get("AXIdentifier") or ""
+    # Actual forwarded rows put forwarding metadata in AXLabel and message
+    # content in AXValue. Joining both is essential, not label-or-value.
+    if not str(identifier).startswith("message.777001.0."):
+        return None
+    text=" ".join(str(n.get(k) or "") for k in ("AXLabel","AXValue","title"))
+    match=ROW_RE.search(text)
+    return (int(match.group(1)),identifier) if match else None
+
+
+def is_saved_row(n):
+    return saved_row(n) is not None
 
 
 def inside(n,width,height):
@@ -34,20 +59,20 @@ def tab_visible(tree,label,width,height):
     return n if 0<=x<x+w<=width+1 and 0<=y<y+h<=height+1 and h>=36 else None
 
 
-def visible_rows(tree,width,height):
-    tab=tab_visible(tree,SAVED_TAB,width,height)
-    if not tab:return {}
+def visible_rows(tree,width,height,tab_label=SAVED_TAB,require_selected=True):
+    tab=tab_visible(tree,tab_label,width,height)
+    if not tab or (require_selected and not tab_selected(tab)):return {}
     boundary=frame(tab)[1]+frame(tab)[3]
     out={}
     for n in descendants(tree):
-        id=n.get("AXUniqueId") or n.get("AXIdentifier") or ""
-        if not str(id).startswith("message."):continue
-        label=" ".join(str(n.get(k) or "") for k in ("AXLabel","AXValue","title"))
-        match=ROW_RE.search(label)
-        if not match:continue
+        item=saved_row(n)
+        if not item:continue
+        ordinal,identifier=item
         x,y,w,h=frame(n)
         if min(w,h)>0 and 0<x+w/2<width and boundary+2<y+h/2<height-12:
-            out[int(match.group(1))]=(id,(x,y,w,h))
+            out[ordinal]=(identifier,(x,y,w,h))
+    if len({value[0] for value in out.values()})!=len(out):
+        raise AssertionError("Nonunique actual synthetic Saved history IDs")
     return out
 
 
@@ -117,7 +142,7 @@ def show_tab(sim,label,width,height):
         n=tab_visible(tree,label,width,height)
         if n:return n,tree
         off=find_tab(tree,label)
-        if off and 0<frame(off)[1]+frame(off)[3]/2<height and not inside(off,width,height):
+        if off and 0<frame(off)[1]+frame(off)[3]/2<height and (frame(off)[0]<0 or frame(off)[0]+frame(off)[2]>width):
             y=frame(off)[1]+frame(off)[3]/2
             x1,x2=(width*.82,width*.18) if frame(off)[0]>width*.5 else (width*.18,width*.82)
             sim.input("swipe","--start-x",str(round(x1)),"--start-y",str(round(y)),
@@ -125,7 +150,7 @@ def show_tab(sim,label,width,height):
             tree=settled(sim)
         else:
             tree=drag(sim,tree,width,height,True)
-    raise AssertionError("Actual localized profile tab not reachable: "+label)
+    raise AssertionError("Actual profile radio tab not reachable: "+str(label))
 
 
 def tap_node(sim,n):
@@ -191,8 +216,11 @@ def profile_pop_reopen(sim,stem,width,height):
         raise AssertionError("Profile did not retain visible header after short edge swipe")
     # The previously troublesome Saved tab must still scroll after all pops.
     tab,tree=show_tab(sim,SAVED_TAB,width,height)
-    if not visible_rows(tree,width,height):
+    if not tab_selected(tab):
         tap_node(sim,tab);tree=settled(sim)
+    sim.wait("actual Saved radio selected",lambda n: tab_matches(n,SAVED_TAB) and tab_selected(n))
+    sim.wait("actual synthetic Saved message",is_saved_row)
+    tree=settled(sim)
     for _ in range(11):
         nxt=drag(sim,tree,width,height,True)
         if movement(tree,nxt,width,height) is not None:
@@ -224,9 +252,10 @@ def saved_profile_scroll(sim,layout,appearance):
     sim.wait("actual other-contact profile",has_id(AVATAR))
     # Select the actual localized Saved tab without retapping if already active.
     tab,tree=show_tab(sim,SAVED_TAB,width,height)
-    if not visible_rows(tree,width,height):
+    if not tab_selected(tab):
         tap_node(sim,tab);tree=settled(sim)
-    sim.wait("real synthetic Maria saved thread",lambda n: str(n.get("AXUniqueId") or n.get("AXIdentifier") or "").startswith("message.") and ROW_RE.search(str(n.get("AXLabel") or n.get("AXValue") or "")) is not None)
+    sim.wait("actual Saved radio selected",lambda n: tab_matches(n,SAVED_TAB) and tab_selected(n))
+    sim.wait("actual synthetic Saved message",is_saved_row)
     tree=settled(sim)
     if not visible_rows(tree,width,height):
         tree=drag(sim,tree,width,height,True)
@@ -265,12 +294,16 @@ def saved_profile_scroll(sim,layout,appearance):
 
     alt,tree=show_tab(sim,MEDIA_TAB,width,height)
     tap_node(sim,alt)
-    sim.wait("saved history really leaves when Media selected",lambda n: str(n.get("AXUniqueId") or n.get("AXIdentifier") or "").startswith("message.") and bool(ROW_RE.search(str(n.get("AXLabel") or n.get("AXValue") or ""))),absent=True,required=has_label(MEDIA_TAB))
+    sim.wait("actual Media radio selected",lambda n: tab_matches(n,MEDIA_TAB) and tab_selected(n))
+    sim.wait("actual Saved radio deselected",lambda n: tab_matches(n,SAVED_TAB) and not tab_selected(n))
+    # A retained offscreen pane may remain in the AX tree; require no actual
+    # visible synthetic rows and both concrete radio selection states.
     switched=snap(sim,stem+"-media")
-    if not tab_visible(switched,MEDIA_TAB,width,height) or visible_rows(switched,width,height):
+    if not tab_selected(tab_visible(switched,MEDIA_TAB,width,height)) or visible_rows(switched,width,height,MEDIA_TAB):
         raise AssertionError("Other actual profile pane not presented")
     tab,_=show_tab(sim,SAVED_TAB,width,height);tap_node(sim,tab)
-    sim.wait("actual synthetic saved history returns",lambda n: str(n.get("AXUniqueId") or n.get("AXIdentifier") or "").startswith("message.") and bool(ROW_RE.search(str(n.get("AXLabel") or n.get("AXValue") or ""))))
+    sim.wait("actual Saved radio selected again",lambda n: tab_matches(n,SAVED_TAB) and tab_selected(n))
+    sim.wait("actual synthetic saved history returns",is_saved_row)
     returned=snap(sim,stem+"-saved-return")
     if len(visible_rows(returned,width,height))<2:
         raise AssertionError("Actual embedded Saved history not restored after tab switch")
