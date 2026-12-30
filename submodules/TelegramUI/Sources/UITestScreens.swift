@@ -304,8 +304,10 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                     // which still requires a real peer photo and a layout that fits.
                                     if arguments.contains("--ui-test-profile-v2") {
                                         let expanded = arguments.contains("--ui-test-profile-expanded")
-                                        context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: expanded, fromChat: true, source: chat) { controller in
-                                            rootController.pushViewController(controller)
+                                        Task { @MainActor in
+                                            context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: expanded, fromChat: true, source: chat) { controller in
+                                                rootController.pushViewController(controller)
+                                            }
                                         }
                                         return
                                     }
