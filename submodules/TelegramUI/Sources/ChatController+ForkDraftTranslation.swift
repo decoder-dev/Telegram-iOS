@@ -50,6 +50,7 @@ extension ChatControllerImpl {
               self.context.sharedContext.immediateForkExtrasSettings.translateBeforeSending else {
             return
         }
+        let originalLocation = self.chatLocation.normalized
         let original = self.presentationInterfaceState.interfaceState.composeInputState
         let originalText = original.inputText
         if !original.content.isEntityExpressible() || originalText.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -71,7 +72,7 @@ extension ChatControllerImpl {
             }
             // The user went on typing, or started editing a message, while the request ran: their text wins.
             let interfaceState = self.presentationInterfaceState.interfaceState
-            guard self.chatLocation.peerId == peerId, interfaceState.editMessage == nil,
+            guard self.chatLocation.normalized == originalLocation, interfaceState.editMessage == nil,
                   self.context.sharedContext.immediateForkExtrasSettings.translateBeforeSending,
                   interfaceState.composeInputState.content == original.content,
                   !result.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -85,7 +86,7 @@ extension ChatControllerImpl {
             }
             let icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Title Panels/Translate"), color: .white)
             self.present(UndoOverlayController(presentationData: self.presentationData, content: .image(image: icon ?? UIImage(), title: nil, text: russian ? "Текст переведён" : "Text translated", round: false, undoText: self.presentationData.strings.Undo_Undo), elevatedLayout: false, animateInAsReplacement: false, action: { [weak self] action in
-                if case .undo = action, self?.chatLocation.peerId == peerId, self?.presentationInterfaceState.interfaceState.editMessage == nil {
+                if case .undo = action, self?.chatLocation.normalized == originalLocation, self?.presentationInterfaceState.interfaceState.editMessage == nil {
                     self?.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
                         if current.content == translated.content {
                             return (original, inputMode)
@@ -96,7 +97,7 @@ extension ChatControllerImpl {
                 return true
             }), in: .current)
         }, error: { [weak self] _ in
-            guard let self else {
+            guard let self, self.chatLocation.normalized == originalLocation else {
                 return
             }
             self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: russian ? "Не удалось перевести текст." : "Couldn't translate the text.", timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in true }), in: .current)

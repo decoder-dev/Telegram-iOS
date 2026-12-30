@@ -356,7 +356,11 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
             } else {
                 maximumTitleLines = item.maximumNumberOfLines
             }
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: maximumTitleLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - itemListSwitchReservedWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let minimumContrast: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 7.0 : 4.5
+            func readableRowText(_ color: UIColor) -> UIColor {
+                return item.enabled ? color.readableThemeColor(on: itemBackgroundColor, minimumRatio: minimumContrast) : color
+            }
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: readableRowText(item.presentationData.theme.list.itemPrimaryTextColor)), backgroundColor: nil, maximumNumberOfLines: maximumTitleLines, truncationType: .end, constrainedSize: CGSize(width: max(1.0, params.width - leftInset - params.rightInset - itemListSwitchReservedWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             contentSize.height = max(contentSize.height, titleLayout.size.height + topInset * 2.0)
             
@@ -366,11 +370,11 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 let textColor: UIColor
                 switch item.textColor {
                 case .primary:
-                    textColor = item.presentationData.theme.list.itemSecondaryTextColor
+                    textColor = readableRowText(item.presentationData.theme.list.itemSecondaryTextColor)
                 case .accent:
-                    textColor = item.presentationData.theme.list.itemAccentColor
+                    textColor = readableRowText(item.presentationData.theme.list.itemAccentColor)
                 }
-                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - max(84.0, itemListSwitchReservedWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: max(1.0, params.width - leftInset - params.rightInset - max(84.0, itemListSwitchReservedWidth)), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 contentSize.height += -1.0 + textLayout.size.height
                 textLayoutAndApply = (textLayout, textApply)
             }

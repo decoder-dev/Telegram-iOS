@@ -433,9 +433,16 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                 break
             }
             
+            // Treat row text separately from badge/disabled ink. Preserve already readable
+            // theme colors and resolve contrast against the actual plain or grouped row surface.
+            let rowSurface = item.style == .plain ? item.presentationData.theme.list.plainBackgroundColor : item.presentationData.theme.list.itemBlocksBackgroundColor
+            let minimumContrast: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 7.0 : 4.5
+            func readableRowText(_ color: UIColor) -> UIColor {
+                return item.enabled ? color.readableThemeColor(on: rowSurface, minimumRatio: minimumContrast) : color
+            }
             let titleColor: UIColor
             if item.enabled {
-                titleColor = item.titleColor == .accent ? item.presentationData.theme.list.itemAccentColor : item.presentationData.theme.list.itemPrimaryTextColor
+                titleColor = readableRowText(item.titleColor == .accent ? item.presentationData.theme.list.itemAccentColor : item.presentationData.theme.list.itemPrimaryTextColor)
             } else {
                 titleColor = item.presentationData.theme.list.itemDisabledTextColor
             }
@@ -446,7 +453,7 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
             case .detailText, .multilineDetailText:
                 stacksLabel = true
             case .text, .coloredText:
-                stacksLabel = usesLargeTextLayout && item.additionalDetailLabel == nil && (!item.label.isEmpty || item.attributedLabel != nil)
+                stacksLabel = usesLargeTextLayout && (!item.label.isEmpty || item.attributedLabel != nil)
             default:
                 stacksLabel = false
             }
@@ -491,14 +498,14 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                 labelBadgeColor = color
                 labelFont = boldBadgeFont
             case .detailText, .multilineDetailText:
-                labelBadgeColor = item.presentationData.theme.list.itemSecondaryTextColor
+                labelBadgeColor = readableRowText(item.presentationData.theme.list.itemSecondaryTextColor)
                 labelFont = detailFont
                 labelConstrain = params.width - params.rightInset - 40.0 - leftInset
             case let .coloredText(color):
-                labelBadgeColor = color
+                labelBadgeColor = readableRowText(color)
                 labelFont = defaultLabelFont
             default:
-                labelBadgeColor = item.presentationData.theme.list.itemSecondaryTextColor
+                labelBadgeColor = readableRowText(item.presentationData.theme.list.itemSecondaryTextColor)
                 labelFont = defaultLabelFont
             }
             if stacksLabel {
@@ -515,19 +522,19 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
             var additionalDetailLabelInfo: (TextNodeLayout, () -> TextNode)?
             if let additionalDetailLabel = item.additionalDetailLabel {
                 var detailRightInset: CGFloat = 20.0 + params.rightInset + additionalTextRightInset
-                if labelLayout.size.width != 0 {
+                if !stacksLabel && labelLayout.size.width != 0 {
                     detailRightInset += labelLayout.size.width + 7.0
                 }
                 let additionalDetailColor: UIColor
                 switch item.additionalDetailLabelColor {
                 case .generic:
-                    additionalDetailColor = item.presentationData.theme.list.itemSecondaryTextColor
+                    additionalDetailColor = readableRowText(item.presentationData.theme.list.itemSecondaryTextColor)
                 case .constructive:
-                    additionalDetailColor = item.presentationData.theme.list.itemDisclosureActions.constructive.fillColor
+                    additionalDetailColor = readableRowText(item.presentationData.theme.list.itemDisclosureActions.constructive.fillColor)
                 case .destructive:
-                    additionalDetailColor = item.presentationData.theme.list.itemDestructiveColor
+                    additionalDetailColor = readableRowText(item.presentationData.theme.list.itemDestructiveColor)
                 }
-                additionalDetailLabelInfo = makeAdditionalDetailLabelLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: additionalDetailLabel, font: detailFont, textColor: additionalDetailColor), backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 2, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - detailRightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                additionalDetailLabelInfo = makeAdditionalDetailLabelLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: additionalDetailLabel, font: detailFont, textColor: additionalDetailColor), backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 2, truncationType: .end, constrainedSize: CGSize(width: max(1.0, params.width - leftInset - detailRightInset), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             }
             
             let verticalInset: CGFloat
@@ -795,7 +802,8 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                             strongSelf.addSubnode(additionalDetailLabelNode)
                         }
                         
-                        additionalDetailLabelNode.frame = CGRect(origin: CGPoint(x: leftInset, y: titleFrame.maxY + titleSpacing), size: additionalDetailLabelInfo.0.size)
+                        let detailTop = itemListDisclosureDetailTop(titleFrame: titleFrame, labelFrame: labelFrame, stacksLabel: stacksLabel, spacing: titleSpacing)
+                        additionalDetailLabelNode.frame = CGRect(origin: CGPoint(x: leftInset, y: detailTop), size: additionalDetailLabelInfo.0.size)
                     } else if let additionalDetailLabelNode = strongSelf.additionalDetailLabelNode {
                         strongSelf.additionalDetailLabelNode = nil
                         additionalDetailLabelNode.removeFromSupernode()

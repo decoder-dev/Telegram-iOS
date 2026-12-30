@@ -162,6 +162,16 @@ public struct ForkMessageBookmark: Codable, Equatable {
     public var identity: String {
         return "\(self.peerId):\(self.messageNamespace):\(self.messageId)"
     }
+
+    /// Independent facets are combined, like search tokens; one facet never replaces another.
+    /// Only call this on bookmarks which have already passed the protected-chat filter.
+    public func matches(query: String, tag: String?, readingState: ReadingState?) -> Bool {
+        if let tag, !self.tags.contains(tag) { return false }
+        if let readingState, self.readingState != readingState { return false }
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        let haystack = ([self.chatTitle, self.snippet] + self.tags).joined(separator: " ")
+        return words.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+    }
 }
 
 public enum ForkMessageBookmarks {

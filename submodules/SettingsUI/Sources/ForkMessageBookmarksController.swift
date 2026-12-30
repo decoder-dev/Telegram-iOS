@@ -19,67 +19,108 @@ private extension ForkMessageBookmark.ReadingState {
     }
 }
 
-private enum BookmarkFilter: Equatable {
-    case all
-    case tag(String)
-    case reading(ForkMessageBookmark.ReadingState)
+private struct BookmarkFilter: Equatable {
+    var tag: String?
+    var reading: ForkMessageBookmark.ReadingState?
 }
 
+
 private final class ForkMessageBookmarksArguments {
-    let chooseFilter: () -> Void
+    let updateQuery: (String) -> Void
+    let chooseTag: () -> Void
+    let chooseReading: () -> Void
     let openBookmark: (ForkMessageBookmark) -> Void
 
-    init(chooseFilter: @escaping () -> Void, openBookmark: @escaping (ForkMessageBookmark) -> Void) {
-        self.chooseFilter = chooseFilter
+    init(updateQuery: @escaping (String) -> Void, chooseTag: @escaping () -> Void, chooseReading: @escaping () -> Void, openBookmark: @escaping (ForkMessageBookmark) -> Void) {
+        self.updateQuery = updateQuery
+        self.chooseTag = chooseTag
+        self.chooseReading = chooseReading
         self.openBookmark = openBookmark
     }
 }
 
 private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
-    case filter(String, String)
+    case search(String)
+    case tag(String, String)
+    case reading(String, String)
     case empty(String)
     case bookmark(Int, ForkMessageBookmark)
 
-    var section: ItemListSectionId { 0 }
-
-    var stableId: Int32 {
+    var section: ItemListSectionId {
         switch self {
-        case .filter:
-            return -2
-        case .empty:
-            return -1
-        case let .bookmark(index, _):
-            return Int32(index)
+        case .search, .tag, .reading: return 0
+        case .empty, .bookmark: return 1
+        }
+    }
+
+    var stableId: String {
+        switch self {
+        case .search: return "search"
+        case .tag: return "tag"
+        case .reading: return "reading"
+        case .empty: return "empty"
+        case let .bookmark(_, bookmark): return "bookmark." + bookmark.identity
+        }
+    }
+
+    private var order: Int {
+        switch self {
+        case .search: return -4
+        case .tag: return -3
+        case .reading: return -2
+        case .empty: return -1
+        case let .bookmark(index, _): return index
         }
     }
 
     static func <(lhs: ForkMessageBookmarksEntry, rhs: ForkMessageBookmarksEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
+        return lhs.order < rhs.order
     }
 
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ForkMessageBookmarksArguments
         switch self {
-        case let .filter(title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
-                arguments.chooseFilter()
-            })
+        case let .search(query):
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: query, placeholder: ForkPresentationLanguage.prefersRussianStrings ? "Поиск закладок" : "Search Bookmarks", type: .regular(capitalization: false, autocorrection: false), clearType: .always, sectionId: self.section, textUpdated: arguments.updateQuery, action: {})
+        case let .tag(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: arguments.chooseTag)
+        case let .reading(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: arguments.chooseReading)
         case let .empty(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .bookmark(_, bookmark):
             let tags = ([bookmark.readingState?.label].compactMap { $0 } + bookmark.tags.map { "#\($0)" }).joined(separator: " ")
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: bookmark.chatTitle, label: tags, additionalDetailLabel: bookmark.snippet, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: bookmark.chatTitle, label: tags, labelStyle: .multilineDetailText, additionalDetailLabel: bookmark.snippet, sectionId: self.section, style: .blocks, action: {
                 arguments.openBookmark(bookmark)
             })
         }
     }
 }
 
-/// Fork (Regram): list of this account's bookmarked messages. Filter by tag; tap to jump back to the message or remove it.
+/// Mirror Telegram's forum-aware navigation: opening a bare channel peer opens its topic list,
+/// not the saved message's topic.
+private func bookmarkNavigateLocation(peer: EnginePeer, threadId: Int64?) -> NavigateToChatControllerParams.Location {
+    if case let .channel(channel) = peer, channel.isForumOrMonoForum, let threadId {
+        return .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false))
+    }
+    return .peer(peer)
+}
+
+/// Account-specific bookmarks, with independent tag/status facets and local text search.
 public func forkMessageBookmarksController(context: AccountContext) -> ViewController {
     let russian = ForkPresentationLanguage.prefersRussianStrings
     let accountPeerId = context.account.peerId
-    let selectedFilter = ValuePromise<BookmarkFilter>(.all, ignoreRepeated: true)
+    let selectedFilter = ValuePromise<BookmarkFilter>(BookmarkFilter(), ignoreRepeated: true)
+    let currentFilter = Atomic<BookmarkFilter>(value: BookmarkFilter())
+    let searchQuery = ValuePromise<String>("", ignoreRepeated: true)
+
+    func updateFilter(_ update: (inout BookmarkFilter) -> Void) {
+        selectedFilter.set(currentFilter.modify { value in
+            var updated = value
+            update(&updated)
+            return updated
+        })
+    }
     let refresh = ValuePromise<Int>(0)
     let refreshCounter = Atomic<Int>(value: 0)
 
@@ -87,11 +128,15 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
     var navigationControllerImpl: (() -> NavigationController?)?
 
     var protectedIds = Set<EnginePeer.Id>()
+    // The protection result belongs to this exact snapshot. Do not reread newer bookmarks
+    // for a search keystroke while their peer IDs still have no protection decision.
+    var checkedBookmarks: [ForkMessageBookmark] = []
     func visibleBookmarks() -> [ForkMessageBookmark] {
-        return ForkMessageBookmarks.all(accountPeerId: accountPeerId).filter { !protectedIds.contains(EnginePeer.Id($0.peerId)) }
+        return checkedBookmarks.filter { !protectedIds.contains(EnginePeer.Id($0.peerId)) }
     }
     let arguments = ForkMessageBookmarksArguments(
-        chooseFilter: {
+        updateQuery: { searchQuery.set($0) },
+        chooseTag: {
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             var tags: [String] = []
             for bookmark in visibleBookmarks() {
@@ -103,24 +148,38 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
             var items: [ActionSheetItem] = []
             items.append(ActionSheetButtonItem(title: russian ? "Все" : "All", color: .accent, action: { [weak sheet] in
                 sheet?.dismissAnimated()
-                selectedFilter.set(.all)
+                updateFilter { $0.tag = nil }
             }))
-            for state in [ForkMessageBookmark.ReadingState.later, .done] {
-                items.append(ActionSheetButtonItem(title: state.label, color: .accent, action: { [weak sheet] in
-                    sheet?.dismissAnimated()
-                    selectedFilter.set(.reading(state))
-                }))
-            }
             for tag in tags {
                 items.append(ActionSheetButtonItem(title: "#\(tag)", color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
-                    selectedFilter.set(.tag(tag))
+                    updateFilter { $0.tag = tag }
                 }))
             }
             sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
                 ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
                     sheet?.dismissAnimated()
                 })
+            ])])
+            presentImpl?(sheet)
+        },
+        chooseReading: {
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let sheet = ActionSheetController(presentationData: presentationData)
+            var items: [ActionSheetItem] = [
+                ActionSheetButtonItem(title: russian ? "Все" : "All", color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    updateFilter { $0.reading = nil }
+                })
+            ]
+            for state in [ForkMessageBookmark.ReadingState.later, .done] {
+                items.append(ActionSheetButtonItem(title: state.label, color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    updateFilter { $0.reading = state }
+                }))
+            }
+            sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in sheet?.dismissAnimated() })
             ])])
             presentImpl?(sheet)
         },
@@ -145,7 +204,8 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
                             return
                         }
                         let messageId = EngineMessage.Id(peerId: peerId, namespace: bookmark.messageNamespace, id: bookmark.messageId)
-                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), useExisting: true))
+                        let location = bookmarkNavigateLocation(peer: peer, threadId: bookmark.threadId)
+                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: location, subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), useExisting: true))
                     })
                 }),
                 ActionSheetButtonItem(title: nextState.label, color: .accent, action: { [weak sheet] in
@@ -177,30 +237,28 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
     let signal = combineLatest(
         context.sharedContext.presentationData,
         selectedFilter.get(),
+        searchQuery.get(),
         refresh.get()
-        |> mapToSignal { _ -> Signal<Set<EnginePeer.Id>, NoError> in
-            let candidates = Set(ForkMessageBookmarks.all(accountPeerId: accountPeerId).map { EnginePeer.Id($0.peerId) })
+        |> mapToSignal { _ -> Signal<([ForkMessageBookmark], Set<EnginePeer.Id>), NoError> in
+            let snapshot = ForkMessageBookmarks.all(accountPeerId: accountPeerId)
+            let candidates = Set(snapshot.map { EnginePeer.Id($0.peerId) })
             return protectedChatPeerIds(engine: context.engine, candidates: candidates)
+            |> map { (snapshot, $0) }
         }
     )
     |> deliverOnMainQueue
-    |> map { presentationData, filter, locked -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        protectedIds = locked
-        var bookmarks = visibleBookmarks()
-        var label = russian ? "Все" : "All"
-        switch filter {
-        case .all: break
-        case let .tag(tag):
-            label = "#" + tag
-            bookmarks.removeAll { !$0.tags.contains(tag) }
-        case let .reading(state):
-            label = state.label
-            bookmarks.removeAll { $0.readingState != state }
-        }
-        var entries: [ForkMessageBookmarksEntry] = []
-        entries.append(.filter(russian ? "Фильтр" : "Filter", label))
-        if bookmarks.isEmpty && filter != .all {
-            entries.append(.empty(russian ? "Нет совпадений. Выберите другой фильтр." : "No matches. Choose another filter."))
+    |> map { presentationData, filter, query, checked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        checkedBookmarks = checked.0
+        protectedIds = checked.1
+        let bookmarks = visibleBookmarks().filter { $0.matches(query: query, tag: filter.tag, readingState: filter.reading) }
+        let all = russian ? "Все" : "All"
+        var entries: [ForkMessageBookmarksEntry] = [
+            .search(query),
+            .tag(russian ? "Теги" : "Tags", filter.tag.map { "#" + $0 } ?? all),
+            .reading(russian ? "Статус" : "Status", filter.reading?.label ?? all)
+        ]
+        if bookmarks.isEmpty, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.tag != nil || filter.reading != nil {
+            entries.append(.empty(russian ? "Нет совпадений. Измените поиск или фильтры." : "No matches. Change your search or filters."))
         } else if bookmarks.isEmpty {
             entries.append(.empty(russian ? "Закладок пока нет. Добавьте их из меню сообщения." : "No bookmarks yet. Add them from a message's menu."))
         } else {

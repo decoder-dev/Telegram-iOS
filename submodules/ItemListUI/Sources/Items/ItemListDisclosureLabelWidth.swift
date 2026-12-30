@@ -17,3 +17,8 @@ func itemListDisclosureLabelConstrainedWidth(width: CGFloat, rightInset: CGFloat
     }
     return result
 }
+
+/// A stacked label sits on its own line. Place the secondary detail underneath it, not over it.
+func itemListDisclosureDetailTop(titleFrame: CGRect, labelFrame: CGRect, stacksLabel: Bool, spacing: CGFloat) -> CGFloat {
+    return (stacksLabel ? max(titleFrame.maxY, labelFrame.maxY) : titleFrame.maxY) + spacing
+}
