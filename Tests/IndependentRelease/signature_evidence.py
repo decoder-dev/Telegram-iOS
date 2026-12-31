@@ -47,6 +47,42 @@ def descendants(tree):
         yield from descendants(tree.get("children", []))
 
 
+def verify_adaptive_geometry(trees):
+    def one(nodes,identifier):
+        found=[n for n in descendants(nodes) if identifier in (n.get("AXIdentifier"),n.get("AXUniqueId"))]
+        if len(found)!=1:raise ValueError("Expected one real native "+identifier)
+        return found[0]
+    def rect(n):
+        f=n.get("frame") or {}
+        values=tuple(f.get(k) for k in ("x","y","width","height"))
+        if not all(type(v) in (int,float) and math.isfinite(v) for v in values) or min(values[2:])<=0:
+            raise ValueError("Invalid native adaptive geometry")
+        return values
+    titles=[];editors=[]
+    for tree in trees:
+        title=one(tree,"chat.title");editor=one(tree,"chat.input");attachment=one(tree,"chat.attachment")
+        if editor.get("role") not in ("AXTextArea","AXTextField") and editor.get("type") not in ("TextArea","TextField"):
+            raise ValueError("Signature composer is not the native editable field")
+        t,e,a=rect(title),rect(editor),rect(attachment)
+        if min(t[2:])<44 or min(a[2:])<44:
+            raise ValueError("Native title or attachment below 44pt")
+        for n in descendants(tree):
+            if "chat.ai-editor" in (n.get("AXIdentifier"),n.get("AXUniqueId")):
+                ai=rect(n)
+                if min(ai[2:])<44 or (min(a[0]+a[2],ai[0]+ai[2])>max(a[0],ai[0]) and min(a[1]+a[3],ai[1]+ai[3])>max(a[1],ai[1])):
+                    raise ValueError("Native AI overlaps attachment or is below 44pt")
+        titles.append(t);editors.append(e)
+    if titles[1][2]>titles[0][2]-4 or abs(titles[2][2]-titles[0][2])>1 or any(any(abs(x-y)>1 for x,y in zip(editors[0],e)) for e in editors[1:]):
+        raise ValueError("Native navigation compact/restore or stable composer geometry not proven")
+    def anchor(tree):
+        found=[n for n in descendants(tree) if str(n.get("AXUniqueId") or "").startswith("message.") and any("Жду фотографий с поездки" in str(n.get(k) or "") for k in ("AXLabel","AXValue","title"))]
+        if len(found)!=1:raise ValueError("Actual latest fixture message not unique")
+        return found[0].get("AXUniqueId"),rect(found[0])
+    original,restored=anchor(trees[0]),anchor(trees[2])
+    if original[0]!=restored[0] or abs(original[1][1]-restored[1][1])>32:
+        raise ValueError("Native bottom history anchor did not return")
+
+
 def inspect_signature(paths, commit, sums, ids):
     phases = (*PHASES, "signature")
     if any(set(x) != set(phases) for x in (paths, sums, ids)):
@@ -120,6 +156,16 @@ def inspect_signature(paths, commit, sums, ids):
             if seen!=expected:
                 issues.append("signature missing scenarios")
             for a in ("light","dark"):
+                try:
+                    verify_adaptive_geometry([report(f"interactions/{a}-signature-nav-{stage}.json") for stage in ("expanded","compact","restored")])
+                except ValueError as exc:
+                    issues.append("Signature actual adaptive proof "+a+": "+str(exc))
+                for stage in ("initial","cold"):
+                    route=report(f"interactions/{a}-signature-shelf-{stage}-route.json")
+                    if (route.get("screen")!="chats" or route.get("accountId")!=777001 or
+                        route.get("controller")!="ChatListV2Screen" or route.get("viewAttached") is not True or
+                        route.get("rootTabSelected") is not True or not all(type(route.get(k)) in (int,float) and math.isfinite(route[k]) and route[k]>0 for k in ("width","height"))):
+                        issues.append("Signature shelf did not mount actual V2 selected root "+a+" "+stage)
                 for checkpoint,required in CHECKPOINTS.items():
                     stem=f"interactions/{a}-{checkpoint}"
                     shot(stem+".png")

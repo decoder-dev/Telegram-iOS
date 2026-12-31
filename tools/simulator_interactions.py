@@ -2016,38 +2016,65 @@ def signature_swipe(sim, x, y1, y2):
               "--end-x", str(round(x)), "--end-y", str(round(y2)), "--duration", "0.55")
 
 
+def signature_editable(node):
+    return INPUT(node) and (node.get("role") in ("AXTextArea","AXTextField") or node.get("type") in ("TextArea","TextField"))
+
+
+def signature_chat_controls(sim):
+    # Require the actual editable text role, not the wrapper or scrollbars.
+    editor=sim.wait("native composer input",signature_editable)
+    attachment=signature_target(sim,"chat.attachment")
+    a=frame(attachment)
+    for n in descendants(sim.screen()):
+        if has_id("chat.ai-editor")(n) and min(frame(n)[2:])>0:
+            e=frame(n)
+            if min(e[2:])<44 or (min(a[0]+a[2],e[0]+e[2])>max(a[0],e[0]) and min(a[1]+a[3],e[1]+e[3])>max(a[1],e[1])):
+                raise AssertionError("Hidden or overlapping AI editor exposed as accessible attachment control")
+    return editor
+
+
 def signature_adaptive_navigation(sim):
     """Real chat gestures: browsing compacts title, bottom restores without moving editor."""
     sim.launch_screen("chat:user:1001",sim.appearance)
     title=signature_target(sim,"chat.title")
-    editor=frame(sim.wait("composer input",INPUT))
+    editor=frame(signature_chat_controls(sim))
     _,_,w,h=ux_next_viewport(sim)
     original=frame(title)
-    anchor=frame(sim.wait("actual last fixture message",fixture_message))
+    anchor_node=sim.wait("actual last fixture message",fixture_message)
+    anchor=frame(anchor_node)
+    anchor_id=anchor_node.get("AXUniqueId")
+    if not anchor_id:raise AssertionError("Latest fixture message missing native identity")
     sim.snapshot(f"{sim.appearance}-signature-nav-expanded")
     signature_swipe(sim,w/2,h*.28,h*.68)
     compact=sim.wait("compact browsing title width",lambda n: TITLE(n) and 44<=frame(n)[2]<=original[2]-4)
-    if min(frame(compact)[2:])<44 or any(abs(a-b)>1 for a,b in zip(frame(sim.wait("stable input",INPUT)),editor)):
+    if min(frame(compact)[2:])<44 or any(abs(a-b)>1 for a,b in zip(frame(signature_chat_controls(sim)),editor)):
         raise AssertionError("Browsing chrome changed composer geometry or physical title target")
     sim.snapshot(f"{sim.appearance}-signature-nav-compact")
-    signature_swipe(sim,w/2,h*.68,h*.28)
+    def same_anchor(n):
+        return has_id(anchor_id)(n) and fixture_message(n) and abs(frame(n)[1]-anchor[1])<=32
+    for _ in range(4):
+        signature_swipe(sim,w/2,h*.68,h*.28)
+        time.sleep(.65)
+        nodes=list(descendants(sim.screen()))
+        if any(same_anchor(n) for n in nodes) and any(TITLE(n) and abs(frame(n)[2]-original[2])<=1 for n in nodes):
+            break
     sim.wait("restored title width at bottom",lambda n: TITLE(n) and abs(frame(n)[2]-original[2])<=1)
-    if any(abs(a-b)>1 for a,b in zip(frame(sim.wait("restored input",INPUT)),editor)):
+    if any(abs(a-b)>1 for a,b in zip(frame(signature_chat_controls(sim)),editor)):
         raise AssertionError("Restoring navigation shifted composer")
-    restored_anchor=frame(sim.wait("same fixture message after bottom return",fixture_message))
+    restored_anchor=frame(sim.wait("same fixture message after bottom return",same_anchor))
     if abs(restored_anchor[1]-anchor[1])>32:
         raise AssertionError(f"Bottom history anchor moved: {anchor}->{restored_anchor}")
     sim.snapshot(f"{sim.appearance}-signature-nav-restored")
-    sim.tap("composer remains tappable",INPUT)
+    sim.tap("native composer remains tappable",signature_editable)
     sim.launch_screen("chat:user:1002",sim.appearance)
     signature_target(sim,"chat.title")
     signature_target(sim,"chat.pinned")
-    original=frame(sim.wait("input next to native attachment control",INPUT))
+    original=frame(signature_chat_controls(sim))
     signature_target(sim,"chat.attachment")
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned")
     sim.tap("tap preserved pinned message jump",has_id("chat.pinned"))
     sim.wait("exact original pinned message",lambda n: has_text("Пришли, пожалуйста, новые макеты")(n) and (n.get("AXUniqueId") or "").startswith("message."))
-    if any(abs(a-b)>1 for a,b in zip(frame(sim.wait("input after pinned jump",INPUT)),original)):
+    if any(abs(a-b)>1 for a,b in zip(frame(signature_chat_controls(sim)),original)):
         raise AssertionError("Pinned message jump changed composer bounds")
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned-jump")
 
@@ -2086,34 +2113,70 @@ def signature_profile_transitions(sim):
     sim.snapshot(f"{sim.appearance}-signature-profile-return")
 
 
-def signature_scroll_to(sim, description, predicate, *, x_fraction=.70):
-    """Find a genuinely visible list element; never tap an offscreen AX row."""
+def signature_visible_rows(tree,predicate,width,height):
+    # Navigation bar in the observed Studio is y64..108; never tap a row
+    # partially behind it or the bottom system gesture inset.
+    return [n for n in descendants(tree) if predicate(n)
+            and (lambda x,y,w,h: 0<=x<x+w<=width+1 and 116<=y<y+h<=height-44)(*frame(n))]
+
+
+def signature_same_row(before,after):
+    def identity(n):
+        return (n.get("AXIdentifier") or n.get("AXUniqueId"),n.get("AXLabel"),n.get("role"))
+    return identity(before)==identity(after) and all(abs(a-b)<=.75 for a,b in zip(frame(before),frame(after)))
+
+
+def signature_scroll_to(sim, description, predicate, *, x_fraction=.70, direction="later"):
+    """Find a settled, wholly visible real list element, not a transient AX frame."""
     _,_,w,h=ux_next_viewport(sim)
-    for attempt in range(18):
-        visible=[n for n in descendants(sim.screen()) if predicate(n)
-                 and frame(n)[2]>0 and frame(n)[3]>0 and frame(n)[1]>=92
-                 and frame(n)[1]+frame(n)[3]<=h-34]
+    if direction not in ("later","earlier"):
+        raise ValueError("Invalid initial Signature scroll direction")
+    for attempt in range(20):
+        tree=sim.screen()
+        visible=signature_visible_rows(tree,predicate,w,h)
         if visible:
-            return visible[0]
-        # Start down, then search back up if the element is above the current list position.
-        y1,y2=(h*.78,h*.32) if attempt<9 else (h*.32,h*.78)
+            # AX geometry can report an interpolated row during inertial
+            # scrolling. Require two consecutive matching positions before
+            # any physical touch rather than retrying a potentially delivered tap.
+            old=visible[0]
+            for _ in range(5):
+                time.sleep(.55)
+                visible=signature_visible_rows(sim.screen(),predicate,w,h)
+                match=next((n for n in visible if signature_same_row(old,n)),None)
+                if match is not None:
+                    return match
+                if not visible:
+                    break
+                old=visible[0]
+            else:
+                raise AssertionError(description+" did not settle in the actual visible list")
+        # Prefer the real item's AX position, which can include offscreen rows.
+        candidates=[n for n in descendants(tree) if predicate(n) and min(frame(n)[2:])>0]
+        if candidates:
+            scroll_later=frame(candidates[0])[1]>=116
+        else:
+            scroll_later=(direction=="later") if attempt<10 else (direction=="earlier")
+        # Shorter gestures avoid overshooting the requested controls. The
+        # original failure video scrolled past Studio's theme rows to the
+        # bottom, then tapped a still-moving row on its way back.
+        y1,y2=(h*.73,h*.36) if scroll_later else (h*.36,h*.73)
         signature_swipe(sim,w*x_fraction,y1,y2)
-        time.sleep(.5)
-    raise AssertionError(description+" did not become fully visible")
+        time.sleep(.65)
+    raise AssertionError(description+" did not become fully visible and settled")
 
 
-def signature_tap_scroll(sim, description, predicate, *, x_fraction=.70):
-    x,y,w,h=frame(signature_scroll_to(sim,description,predicate,x_fraction=x_fraction))
+def signature_tap_scroll(sim, description, predicate, *, x_fraction=.70, direction="later"):
+    x,y,w,h=frame(signature_scroll_to(sim,description,predicate,x_fraction=x_fraction,direction=direction))
     sim.tap_at(x+w/2,y+h/2)
 
 
 def signature_slider_value(sim,label):
-    selector=lambda n: has_label(label)(n) and bool(n.get("AXValue"))
+    selector=lambda n: has_label(label)(n) and n.get("role")=="AXSlider" and n.get("AXValue") is not None
     return str(signature_scroll_to(sim,label,selector)["AXValue"])
 
 
 def signature_change_slider(sim,label):
-    selector=lambda n: has_label(label)(n) and bool(n.get("AXValue"))
+    selector=lambda n: has_label(label)(n) and n.get("role")=="AXSlider" and n.get("AXValue") is not None
     node=signature_scroll_to(sim,label,selector)
     original=node["AXValue"]
     # Deliberate distinct choices; confirm actual AX change, never replay a tap.
@@ -2124,6 +2187,10 @@ def signature_change_slider(sim,label):
         after=sim.wait("actual slider",selector)["AXValue"]
         if after!=original:
             return str(after)
+        # A list can relayout after a genuine update. Reacquire the native
+        # slider before the next distinct physical choice.
+        node=signature_scroll_to(sim,label,selector)
+        x,y,w,h=frame(node)
     raise AssertionError("Actual slider did not change: "+label)
 
 
@@ -2137,21 +2204,21 @@ def signature_studio_roundtrip(sim):
         signature_tap_scroll(sim,"open Banana Studio",has_label("Banana Studio",prefix=True))
         signature_scroll_to(sim,"actual studio theme options",lambda n: has_id("studio.theme.3")(n) or has_id("studio.theme.3.selected")(n))
     def preview(i,label,checkpoint):
-        signature_tap_scroll(sim,"preview "+label,lambda n: has_id(f"studio.theme.{i}")(n) or has_id(f"studio.theme.{i}.selected")(n))
+        signature_tap_scroll(sim,"preview "+label,lambda n: has_id(f"studio.theme.{i}")(n) or has_id(f"studio.theme.{i}.selected")(n),direction="earlier")
         sim.wait("selected draft",has_id(f"studio.theme.{i}.selected"))
         sim.snapshot(f"{appearance}-signature-studio-{checkpoint}-choice")
         signature_tap_scroll(sim,"view actual preview",has_label("View preview"))
         sim.wait("actual themed preview",has_text("Preview · "+label))
         sim.snapshot(f"{appearance}-signature-studio-{checkpoint}")
     def settings():
-        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None)
+        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None,direction="earlier")
         auto=ux_next_toggle(sim,system)
         size=signature_slider_value(sim,font)
         radius=signature_slider_value(sim,corners)
         signature_scroll_to(sim,merge,lambda n: has_label(merge)(n) and n.get("AXValue") is not None)
         return auto,size,radius,ux_next_toggle(sim,merge,hit="control")
     def change(before,stage):
-        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None)
+        signature_scroll_to(sim,system,lambda n: has_label(system)(n) and n.get("AXValue") is not None,direction="earlier")
         ux_next_toggle(sim,system,False,hit="control")
         size=signature_change_slider(sim,font)
         radius=signature_change_slider(sim,corners)
@@ -2174,14 +2241,14 @@ def signature_studio_roundtrip(sim):
     signature_tap_scroll(sim,"reset only preview",has_label("Reset preview changes"))
     signature_scroll_to(sim,"reset draft",has_id("studio.theme.2.selected"))
     if settings()!=before:raise AssertionError("Reset lost one initial draft preference")
-    signature_tap_scroll(sim,"draft changed before cancel",has_id("studio.theme.3"))
+    signature_tap_scroll(sim,"draft changed before cancel",has_id("studio.theme.3"),direction="earlier")
     change(before,"cancel")
     sim.tap("cancel preview",has_label("Cancel"))
     selected(initial);relaunch();selected(initial);studio()
     if settings()!=before:raise AssertionError("Cancelled Studio changed persisted settings")
     target="BananaGram Graphite" if appearance=="dark" else "BananaGram Cream"
     i=4 if appearance=="dark" else 3
-    signature_tap_scroll(sim,"choose applied theme",has_id(f"studio.theme.{i}"))
+    signature_tap_scroll(sim,"choose applied theme",has_id(f"studio.theme.{i}"),direction="earlier")
     sim.wait("draft selected",has_id(f"studio.theme.{i}.selected"))
     after=change(before,"apply")
     sim.tap("apply draft",has_label("Apply"))
@@ -2213,11 +2280,29 @@ def signature_lock_shelf_chat(sim):
     sim.wait("redacted locked peer",lambda n: MARIA(n) and not has_text("signature shelf draft")(n))
 
 
+def signature_launch_shelf_root(sim,appearance,checkpoint):
+    marker=sim.marker("ui-test-shelf-root.json")
+    sim.launch_screen("chats",appearance,"--ui-test-shelf-route")
+    deadline=time.monotonic()+18
+    while not marker.is_file() and time.monotonic()<deadline:
+        time.sleep(.25)
+    if not marker.is_file():
+        raise AssertionError("Actual mounted root chat list did not report its native route")
+    evidence=json.loads(marker.read_text(encoding="utf-8"))
+    # Preserve a real wrong-renderer route on failure as well.
+    (sim.output/f"{appearance}-signature-shelf-{checkpoint}-route.json").write_text(json.dumps(evidence),encoding="utf-8")
+    if (evidence.get("screen")!="chats" or evidence.get("accountId")!=777001 or
+            evidence.get("controller")!="ChatListV2Screen" or evidence.get("viewAttached") is not True or
+            evidence.get("rootTabSelected") is not True or not all(type(evidence.get(k)) in (int,float) and evidence[k]>0 for k in ("width","height"))):
+        raise AssertionError("Actual root chat list is not mounted V2: "+str(evidence))
+
+
 def signature_shelf_routes(sim):
     appearance=sim.appearance
     important=has_id("banana.shelf.important")
     drafts=has_id("banana.shelf.drafts")
     later=has_id("banana.shelf.replyLater")
+    signature_launch_shelf_root(sim,appearance,"initial")
     sim.wait("chat list",MARIA)
     signature_target(sim,"banana.shelf.important")
     sim.snapshot(f"{appearance}-signature-shelf-important")
@@ -2226,8 +2311,7 @@ def signature_shelf_routes(sim):
     go_back(sim)
     sim.wait("chat list restored",MARIA)
     open_chat(sim)
-    x,y,w,h=frame(sim.wait("draft attachment",ATTACHMENT))
-    sim.tap_at(x+w+30,y+h/2)
+    sim.tap("actual draft editor",signature_editable)
     marker="signature shelf draft"
     sim.type_append(INPUT,marker)
     ux_next_require_exact_draft(sim,marker)
@@ -2240,7 +2324,7 @@ def signature_shelf_routes(sim):
     ux_next_require_exact_draft(sim,marker)
     sim.launch_screen("extras:messagesMore",appearance)
     ux_next_toggle(sim,"Message Bookmarks with Tags",True)
-    sim.launch_screen("chats",appearance)
+    signature_launch_shelf_root(sim,appearance,"cold")
     open_chat(sim)
     snippet="Как идёт работа над новым дизайном"
     ux_next_open_message_menu(sim,snippet)
@@ -2670,7 +2754,7 @@ SIGNATURE_TESTS=(
     (signature_adaptive_navigation,None),
     (signature_profile_transitions,None),
     (signature_studio_roundtrip,"customization"),
-    (signature_shelf_routes,"chats"),
+    (signature_shelf_routes,None),
 )
 
 SIGNED_IN_TESTS = (

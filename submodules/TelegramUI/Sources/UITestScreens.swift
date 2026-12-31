@@ -35,6 +35,31 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     let context = applicationContext.context
     let rootController = applicationContext.rootController
 #if targetEnvironment(simulator)
+    // Only the disposable synthetic account requests this observation. It does
+    // not select a renderer or change any experimental setting: it identifies
+    // the actual root tab's attached view and chat-list controller instance.
+    func recordVisibleShelfRoot(_ attemptsLeft: Int = 60) {
+        guard screen == "chats", arguments.contains("--ui-test-shelf-route"),
+              context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)) else { return }
+        if let tab = rootController.rootTabController, let selected = tab.selectedController,
+           let chatList = rootController.chatListController, selected === chatList,
+           rootController.viewControllers.last === tab, selected.isViewLoaded, selected.view.window != nil,
+           !selected.view.isHidden, selected.view.bounds.width > 0, selected.view.bounds.height > 0 {
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let evidence: [String: Any] = ["screen": screen, "accountId": 777001,
+                    "controller": String(describing: type(of: selected)), "viewAttached": true,
+                    "rootTabSelected": true, "width": selected.view.bounds.width, "height": selected.view.bounds.height]
+                if let data = try? JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]) {
+                    try? data.write(to: documents.appendingPathComponent("ui-test-shelf-root.json"), options: .atomic)
+                }
+            }
+            return
+        }
+        if attemptsLeft > 0 {
+            Queue.mainQueue().after(0.25) { recordVisibleShelfRoot(attemptsLeft - 1) }
+        }
+    }
+
     // QA-only provenance from the concrete visible controller, not from the
     // requested flag or the earlier asynchronous screen marker.
     func recordVisibleProfileRoute(_ attemptsLeft: Int = 60) {
@@ -212,6 +237,13 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             return
         }
         switch screen {
+        case "chats":
+#if targetEnvironment(simulator)
+            if arguments.contains("--ui-test-shelf-route") {
+                rootController.openChatsController(activateSearch: false)
+                recordVisibleShelfRoot()
+            }
+#endif
         case "customization":
             rootController.pushViewController(themeSettingsController(context: context))
         case "settings":

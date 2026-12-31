@@ -27,9 +27,18 @@ def fixture():
             cases.append(dict(scenario=case,passed=True,failure=None,seconds=1))
             stem="interactions/"+case
             out.update({stem+".png":PNG,stem+".mp4":MOV,stem+".json":ax(["actual-content"])})
+        for stage in ("initial","cold"):
+            out[f"interactions/{a}-signature-shelf-{stage}-route.json"]=json.dumps(dict(screen="chats",accountId=777001,controller="ChatListV2Screen",viewAttached=True,rootTabSelected=True,width=402,height=874)).encode()
         for name,ids in CHECKPOINTS.items():
             stem="interactions/"+a+"-"+name
             out.update({stem+".png":PNG,stem+".json":ax(ids)})
+            if name in ("signature-nav-expanded","signature-nav-compact","signature-nav-restored"):
+                nodes=[dict(AXIdentifier="chat.title",frame=dict(x=100,y=56,width=166 if name.endswith("compact") else 174,height=60)),
+                       dict(AXIdentifier="chat.input",role="AXTextArea",frame=dict(x=86,y=802,width=230,height=44)),
+                       dict(AXIdentifier="chat.attachment",frame=dict(x=26,y=802,width=44,height=44))]
+                if not name.endswith("compact"):
+                    nodes.append(dict(AXUniqueId="message.1001.0.28",AXValue="Жду фотографий с поездки 🙂",frame=dict(x=8,y=744,width=314,height=41)))
+                out[stem+".json"]=json.dumps(nodes).encode()
     out["interactions/results.json"]=json.dumps(cases).encode()
     for layout,a in (("narrow","light"),("tablet","dark")):
         prefix=f"layouts/{layout}/"
@@ -91,6 +100,25 @@ class SignatureEvidence(unittest.TestCase):
             else:rows[-1]["passed"]=False
             parts["signature"]["interactions/results.json"]=json.dumps(rows).encode()
             self.assertTrue(self.inspect(parts)[0])
+
+    def test_adaptive_native_geometry_and_anchor_required(self):
+        for field in ("title","editor","anchor","ai"):
+            parts=fixture()
+            key="interactions/light-signature-nav-restored.json" if field=="anchor" else "interactions/light-signature-nav-compact.json"
+            nodes=json.loads(parts["signature"][key])
+            if field=="title":nodes[0]["frame"]["width"]=174
+            elif field=="editor":nodes[1]["role"]="AXGroup"
+            elif field=="anchor":nodes[-1]["AXUniqueId"]="message.1001.0.99"
+            else:nodes.append(dict(nodes[2],AXIdentifier="chat.ai-editor"))
+            parts["signature"][key]=json.dumps(nodes).encode()
+            self.assertTrue(self.inspect(parts)[0])
+
+    def test_shelf_real_mounted_v2_required(self):
+        parts=fixture()
+        key="interactions/light-signature-shelf-initial-route.json"
+        route=json.loads(parts["signature"][key]);route["controller"]="ChatListControllerImpl"
+        parts["signature"][key]=json.dumps(route).encode()
+        self.assertTrue(self.inspect(parts)[0])
 
     def test_missing_visible_ax_checkpoint(self):
         parts=fixture();parts["signature"]["interactions/light-signature-shelf-drafts.json"]=b"[]"
