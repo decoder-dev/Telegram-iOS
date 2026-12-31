@@ -9,6 +9,32 @@ from signature_evidence import CASES, CHECKPOINTS, inspect_signature, verify_she
 from shard_evidence import sha256
 from test_shard_evidence import bundle_parts
 from test_evidence import SHA, PNG, MOV
+from test_system_settings_toggle import fixture_receipt
+
+
+def profile_target(label, *, identifier=None, x=16, y=64, w=44, h=44, kind="Button", value=None):
+    # Synthetic validator-only fixture; never used as native screenshot/AX evidence.
+    return dict(type=kind, role="AX"+kind, enabled=True, AXUniqueId=identifier, AXLabel=label,
+                AXValue=value, frame=dict(x=x,y=y,width=w,height=h))
+
+
+def profile_tree(*, expanded=False, gallery=False):
+    if gallery:
+        children=[profile_target("Back",identifier="gallery.back"),
+                  profile_target("Share",x=26,y=802)]
+    else:
+        offset=170 if expanded else 0
+        children=[profile_target("Back"),profile_target("Edit",x=331,w=55),
+                  profile_target("Profile Photo",identifier="profile.photo.expanded" if expanded else "profile.avatar",
+                                 x=0 if expanded else 141,y=0 if expanded else 76,
+                                 w=402 if expanded else 120,h=522 if expanded else 120),
+                  profile_target("Simulator Profile Track QA Artist",identifier="PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic",
+                                 x=80,y=278+offset,w=242)]
+        for i, label in enumerate(("Call","Video","Mute","Search","More")):
+            children.append(profile_target(label,x=14+i*75,y=338+offset,w=74,h=73))
+        children.extend(profile_target(label,x=126+i*75,y=424+offset,w=75,h=44,kind="RadioButton",value=1-i)
+                        for i,label in enumerate(("Media","Saved")))
+    return [dict(type="Application",role="AXApplication",frame=dict(x=0,y=0,width=402,height=874),children=children)]
 
 
 def fixture():
@@ -42,6 +68,10 @@ def fixture():
         for name,ids in CHECKPOINTS.items():
             stem="interactions/"+a+"-"+name
             out.update({stem+".png":PNG,stem+".json":buttons(ids)})
+            if name in ("signature-chat-photo","signature-profile-photo"):
+                out[stem+".json"]=json.dumps(profile_tree(gallery=True)).encode()
+            elif name in ("signature-profile-open","signature-profile-expanded","signature-profile-dismissed"):
+                out[stem+".json"]=json.dumps(profile_tree(expanded=name!="signature-profile-open")).encode()
             if name in ("signature-shelf-drafts", "signature-shelf-protected"):
                 nodes = json.loads(out[stem+".json"])
                 nodes.append(dict(type="Button", enabled=True, AXLabel="Мария Козлова",
@@ -63,8 +93,14 @@ def fixture():
         out[prefix+"interaction-scope.txt"]=b"--signature-layout"
         out[prefix+"interactions/results.json"]=json.dumps([dict(scenario=case,passed=True,failure=None,seconds=4)]).encode()
         out.update({stem+".png":PNG,stem+".mp4":MOV,stem+".json":ax(["content"]),stem+"-preview.png":PNG,stem+"-preview.json":ax(["content"])})
-        for name in ("native-settings-reduce-motion","native-settings-reduce-transparency"):
-            out[prefix+"interactions/"+name+".png"]=PNG;out[prefix+"interactions/"+name+".json"]=ax(["live-system-settings"])
+        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","observed-native-row")):
+            setting=prefix+"interactions/native-settings-"+label.lower().replace(" ","-")
+            before,before_png,after,after_png,receipt=fixture_receipt(label,uid,mode="AX")
+            out[setting+"-before.png"]=before_png
+            out[setting+"-before.json"]=json.dumps(before).encode()
+            out[setting+".png"]=after_png
+            out[setting+".json"]=json.dumps(after).encode()
+            out[setting+".state.json"]=json.dumps(receipt).encode()
         out[prefix+"interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[prefix+"interactions/dialogue-traits.json"]=json.dumps(dict(screen="chat:user:1002",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=buttons(["chat.title","chat.pinned","chat.pinned.dismiss","chat.input"])
@@ -152,6 +188,46 @@ class SignatureEvidence(unittest.TestCase):
             parts["signature"][key]=json.dumps(nodes).encode()
             self.assertTrue(self.inspect(parts)[0])
 
+    def test_actual_profile_gallery_scope_tabs_and_restore_required(self):
+        for variant in ("duplicate-back","covered-avatar","covered-call","covered-edit",
+                        "covered-chat","missing-share","small-tab","duplicate-tab","overlap-tab",
+                        "bad-selection","missing-dismissed","stale-gallery-after-dismiss"):
+            with self.subTest(variant=variant):
+                parts=fixture()
+                if variant=="missing-dismissed":
+                    del parts["signature"]["interactions/light-signature-profile-dismissed.png"]
+                else:
+                    stage=("profile-open" if variant in ("small-tab","duplicate-tab","overlap-tab","bad-selection") else
+                           "profile-dismissed" if variant=="stale-gallery-after-dismiss" else "profile-photo")
+                    key=f"interactions/light-signature-{stage}.json"
+                    tree=json.loads(parts["signature"][key])
+                    children=tree[0]["children"]
+                    if variant=="duplicate-back":
+                        children.append(profile_target("Back"))
+                    elif variant=="covered-avatar":
+                        children.append(profile_target("Profile Photo",identifier="profile.photo.expanded"))
+                    elif variant=="covered-call":
+                        children.append(profile_target("Call",y=508))
+                    elif variant=="covered-edit":
+                        children.append(profile_target("Edit",x=331,w=55))
+                    elif variant=="covered-chat":
+                        children.append(profile_target("Chat",identifier="chat.title"))
+                    elif variant=="missing-share":
+                        children.pop()
+                    elif variant=="small-tab":
+                        children[-2]["frame"]["height"]=40
+                    elif variant=="duplicate-tab":
+                        children.append(copy.deepcopy(children[-1]))
+                    elif variant=="overlap-tab":
+                        children[-1]["frame"]["x"]-=8
+                    elif variant=="bad-selection":
+                        children[-1]["AXValue"]=1
+                    elif variant=="stale-gallery-after-dismiss":
+                        children.append(profile_target("Back",identifier="gallery.back"))
+                    parts["signature"][key]=json.dumps(tree).encode()
+                issues,_=self.inspect(parts)
+                self.assertTrue(any("profile" in issue.lower() for issue in issues),issues)
+
     def test_shelf_real_mounted_v2_required(self):
         parts=fixture()
         key="interactions/light-signature-shelf-initial-route.json"
@@ -166,6 +242,26 @@ class SignatureEvidence(unittest.TestCase):
     def test_no_duplicate_external_build_id(self):
         parts=fixture();ids={p:"build-"+p for p in parts};ids["signature"]=ids["static"]
         self.assertTrue(self.inspect(parts,ids=ids)[0])
+
+    def test_native_system_toggle_own_receipt_required(self):
+        key="layouts/narrow/interactions/native-settings-reduce-motion"
+        for fault in ("missing","missing_before","fake_taps","fake_after"):
+            parts=fixture()
+            native=parts["signature"]
+            if fault=="missing":
+                del native[key+".state.json"]
+            elif fault=="missing_before":
+                del native[key+"-before.png"]
+            elif fault=="fake_taps":
+                receipt=json.loads(native[key+".state.json"])
+                receipt["taps"]=2
+                native[key+".state.json"]=json.dumps(receipt).encode()
+            else:
+                receipt=json.loads(native[key+".state.json"])
+                receipt["after"]["state"]=False
+                native[key+".state.json"]=json.dumps(receipt).encode()
+            issues,_=self.inspect(parts)
+            self.assertTrue(issues)
 
     def test_layout_wrong_traits_rejected(self):
         parts=fixture()

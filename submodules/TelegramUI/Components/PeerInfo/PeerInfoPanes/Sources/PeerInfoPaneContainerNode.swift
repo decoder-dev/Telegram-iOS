@@ -1125,8 +1125,12 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
 
         let isScrollingLockedAtTop = expansionFraction < 1.0 - CGFloat.ulpOfOne
 
-        let tabsHeight: CGFloat = 40.0
-        let effectiveTabsHeight: CGFloat = areTabsHidden ? 0.0 : (10.0 + tabsHeight + 10.0 + 6.0)
+        // The profile capsule's tab slots and hit testing use its actual bounds.
+        // Spend 2pt of existing padding on each edge to reach 44pt while keeping
+        // the pane's full 66pt inset and original capsule center unchanged.
+        let tabsHeight: CGFloat = self.isMediaOnly ? 40.0 : 44.0
+        let tabsVerticalPadding: CGFloat = (60.0 - tabsHeight) * 0.5
+        let effectiveTabsHeight: CGFloat = areTabsHidden ? 0.0 : (tabsVerticalPadding + tabsHeight + tabsVerticalPadding + 6.0)
         
         let paneFrame = CGRect(origin: CGPoint(x: self.stripInsets.left, y: -topInset), size: CGSize(width: size.width - self.stripInsets.left - self.stripInsets.right, height: topInset + size.height))
         
@@ -1565,7 +1569,7 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
         )
         
         let tabContainerFrameOriginX = self.stripInsets.left + floorToScreenPixels((size.width - self.stripInsets.left - self.stripInsets.right - tabsContainerEffectiveSize.width) / 2.0)
-        let tabContainerFrame = CGRect(origin: CGPoint(x: tabContainerFrameOriginX, y: 10.0), size: tabsContainerEffectiveSize)
+        let tabContainerFrame = CGRect(origin: CGPoint(x: tabContainerFrameOriginX, y: tabsVerticalPadding), size: tabsContainerEffectiveSize)
         
         transition.updateFrame(view: self.tabsBackgroundContainer, frame: tabContainerFrame)
         self.tabsBackgroundContainer.update(size: tabContainerFrame.size, isDark: presentationData.theme.overallDarkAppearance, transition: ComponentTransition(transition))

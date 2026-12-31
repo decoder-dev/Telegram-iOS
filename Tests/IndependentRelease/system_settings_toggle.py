@@ -1,0 +1,210 @@
+"""Actual Apple Settings toggle evidence from native AX and screenshot pixels.
+
+A non-valued AX Group is admissible only when independent on-Mac OCR finds
+the exact visible label entirely in that unique enabled row. Its real AX id
+is retained, never synthesized from the label. Pixel state is bound to the
+native row's right-side switch track and opposite white thumb.
+"""
+import hashlib
+import math
+import struct
+from statistics import median
+from profile_photo_contrast import SRGBPNG
+
+PAGES = {"Reduce Motion": "Motion", "Reduce Transparency": "Display & Text Size"}
+KNOWN_IDS = {"Reduce Motion": "REDUCE_MOTION"}
+
+
+def nodes(tree):
+    if isinstance(tree,list):
+        for item in tree:
+            yield from nodes(item)
+    elif isinstance(tree,dict) and tree.get("hidden") is not True:
+        yield tree
+        yield from nodes(tree.get("children",[]))
+
+
+def box(node):
+    f=node.get("frame")
+    if not isinstance(f,dict):
+        return None
+    a=tuple(f.get(k) for k in ("x","y","width","height"))
+    if not all(type(v) in (int,float) and math.isfinite(v) for v in a) or min(a[2:])<=0:
+        return None
+    return a
+
+
+def identifier(node):
+    return node.get("AXUniqueId") or node.get("AXIdentifier")
+
+
+def context(tree,label):
+    if label not in PAGES:
+        raise ValueError("Unsupported system setting")
+    items=list(nodes(tree))
+    apps=[n for n in items if n.get("type")=="Application"]
+    headers=[n for n in items if n.get("type")=="Heading" and n.get("AXLabel")==PAGES[label] and box(n)]
+    if len(apps)!=1 or apps[0].get("AXLabel")!="Settings" or len(headers)!=1 or box(apps[0]) is None:
+        raise ValueError("Not the exact native Settings page for "+label)
+    ax,ay,w,h=box(apps[0])
+    if ax!=0 or ay!=0:
+        raise ValueError("Unexpected Settings viewport origin")
+    hx,hy,hw,hh=box(headers[0])
+    nav=[box(n) for n in items if n.get("type")=="Group" and identifier(n)==PAGES[label] and box(n)]
+    # Settings' bar is device-specific (SE's real bar ends at y=74).
+    top=max(hy+hh+8,max((r[1]+r[3] for r in nav),default=0))
+    return items,w,h,top
+
+
+def in_viewport(rect,w,h,top):
+    if rect is None:
+        return False
+    x,y,rw,rh=rect
+    return min(rw,rh)>=44 and x>=0 and y>=top and x+rw<=w+.5 and y+rh<=h-4
+
+
+def ax_value(node):
+    value=str(node.get("AXValue")).lower()
+    if value in ("1","on","true"):
+        return True
+    if value in ("0","off","false"):
+        return False
+    return None
+
+
+def valued_target(tree,label):
+    items,w,h,top=context(tree,label)
+    matches=[n for n in items if n.get("AXLabel")==label and ax_value(n) is not None and n.get("enabled") is True]
+    if len(matches)>1:
+        raise ValueError("Ambiguous valued Settings toggle")
+    if len(matches)==1 and in_viewport(box(matches[0]),w,h,top):
+        n=matches[0]
+        return dict(mode="AX",id=identifier(n),frame=list(box(n)),state=ax_value(n),
+                    viewport=[w,h],label=label,page=PAGES[label])
+    return None
+
+
+def group_candidates(tree,label):
+    items,w,h,top=context(tree,label)
+    found=[n for n in items if n.get("type")=="Group" and isinstance(identifier(n),str)
+           and identifier(n) and n.get("enabled") is True and box(n)
+           and 100<=box(n)[2] and box(n)[3]<=120
+           and (label not in KNOWN_IDS or identifier(n)==KNOWN_IDS[label])]
+    return [(identifier(n),box(n)) for n in found],w,h
+
+
+def png_scale(raw,w,h):
+    if len(raw)<29 or raw[:8]!=b"\x89PNG\r\n\x1a\n":
+        raise ValueError("Missing native Settings screenshot")
+    pw,ph=struct.unpack(">II",raw[16:24])
+    scale=pw/w
+    if not 1<=scale<=4 or abs(scale-round(scale))>.01 or abs(ph-h*scale)>1:
+        raise ValueError("Settings AX and screenshot scales disagree")
+    return scale
+
+
+def switch_pixels(raw,w,h,rect):
+    x,y,rw,rh=rect
+    scale=png_scale(raw,w,h)
+    cy=y+rh/2
+    right=x+rw
+    image=SRGBPNG(raw,math.ceil((cy+22)*scale)+1)
+    def patch(px,py):
+        # Six-by-six points strictly inside the observed switch track.
+        return image.region(tuple(round(v*scale) for v in (px-3,py-3,px+3,py+3)))
+    left,right_values=patch(right-62,cy),patch(right-26,cy)
+    def white(rgb):
+        return min(rgb)>=225 and max(rgb)-min(rgb)<=24
+    def green(rgb):
+        r,g,b=rgb
+        return g>=115 and g-r>=55 and g-b>=40
+    def gray(rgb):
+        return 32<=min(rgb)<=225 and max(rgb)-min(rgb)<=24 and max(rgb)<=230
+    def ratio(values,predicate):
+        return sum(predicate(v) for v in values)/len(values)
+    def strong(values,predicate):
+        return ratio(values,predicate)>=.85
+    if strong(left,green) and strong(right_values,white):
+        state=True
+        track_x=right-62
+    elif strong(left,white) and strong(right_values,gray):
+        state=False
+        track_x=right-26
+    else:
+        raise ValueError("Native Settings switch track/thumb state ambiguous")
+    # The colored track must be bounded within the middle of the row,
+    # not a broad tinted background or an adjacent control.
+    track=patch(track_x,cy)
+    track_rgb=[median(v[i] for v in track) for i in range(3)]
+    for outside in (patch(track_x,cy-18),patch(track_x,cy+18)):
+        color=[median(v[i] for v in outside) for i in range(3)]
+        if sum(abs(a-b) for a,b in zip(track_rgb,color))<45:
+            raise ValueError("Native Settings switch track does not end inside the row")
+    return state
+
+
+def visual_target(tree,raw,label,ocr):
+    candidates,w,h=group_candidates(tree,label)
+    if not isinstance(ocr,dict) or ocr.get("sha256")!=hashlib.sha256(raw).hexdigest():
+        raise ValueError("OCR receipt is not bound to the same native screenshot")
+    observations=ocr.get("observations")
+    if not isinstance(observations,list):
+        raise ValueError("Missing native Settings text observations")
+    labels=[o for o in observations if isinstance(o,dict) and o.get("text")==label]
+    if not labels:
+        return None
+    if len(labels)!=1:
+        raise ValueError("Native target text is ambiguous")
+    found=labels[0].get("box")
+    if not isinstance(found,list) or len(found)!=4 or not all(type(v) in (float,int) and math.isfinite(v) for v in found):
+        raise ValueError("Invalid native OCR text frame")
+    a,b,c,d=found
+    if min(c,d)<=0 or min(a,b)<0 or a+c>1.001 or b+d>1.001:
+        raise ValueError("Invalid normalized native OCR rect")
+    lx,ly,lw,lh=a*w,b*h,c*w,d*h
+    # Exact visible label must be within one enabled Group, in its text
+    # half, never over or to the right of the actual switch track.
+    matches=[(uid,r) for uid,r in candidates
+             if r[0]<=lx+.5 and r[1]<=ly+.5 and lx+lw<=r[0]+r[2]-85
+             and ly+lh<=r[1]+r[3]+.5]
+    if len(matches)!=1:
+        raise ValueError("Exact Settings label did not map to one enabled AX row")
+    uid,rect=matches[0]
+    _,_,_,top=context(tree,label)
+    if not in_viewport(rect,w,h,top):
+        return None
+    state=switch_pixels(raw,w,h,rect)
+    return dict(mode="visual",id=uid,frame=list(rect),state=state,
+                viewport=[w,h],label=label,page=PAGES[label],ocr=ocr)
+
+
+def same_target(a,b):
+    return all(a.get(k)==b.get(k) for k in ("mode","id","frame","viewport","label","page"))
+
+
+def verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,receipt):
+    if not isinstance(receipt,dict) or set(receipt)!={"before","after","taps"} or type(receipt["taps"]) is not int:
+        raise ValueError("Missing Native Settings state/tap receipt")
+    verified=[]
+    for phase,tree,raw in (("before",before_tree,before_png),("after",after_tree,after_png)):
+        record=receipt[phase]
+        if not isinstance(record,dict) or record.get("screenshot_sha256")!=hashlib.sha256(raw).hexdigest():
+            raise ValueError("Native toggle receipt screenshot mismatch")
+        _,w,h,_=context(tree,label)
+        png_scale(raw,w,h)
+        # Even a valued AX control must have a real decodable native image.
+        SRGBPNG(raw,1)
+        if record.get("mode")=="AX":
+            actual=valued_target(tree,label)
+        elif record.get("mode")=="visual":
+            if valued_target(tree,label) is not None:
+                raise ValueError("Visual branch cannot replace readable native AX state")
+            actual=visual_target(tree,raw,label,record.get("ocr"))
+        else:
+            raise ValueError("Unknown native system toggle evidence kind")
+        if actual is None or {**actual,"screenshot_sha256":hashlib.sha256(raw).hexdigest()}!=record:
+            raise ValueError("Native system toggle state/geometry mismatch")
+        verified.append(actual)
+    before,after=verified
+    if not same_target(before,after) or after["state"] is not True or receipt["taps"]!=int(not before["state"]):
+        raise ValueError("Native system toggle not enabled by one conditional physical tap")

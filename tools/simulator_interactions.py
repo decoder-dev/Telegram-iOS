@@ -10,6 +10,11 @@ import re
 import signal
 import subprocess
 import time
+# Keep both direct script invocation and the workflow's tools.* imports working.
+if __package__:
+    from .signature_profile_accessibility import verify_gallery_scope, verify_profile_surface
+else:
+    from signature_profile_accessibility import verify_gallery_scope, verify_profile_surface
 
 
 def descendants(tree):
@@ -2161,6 +2166,17 @@ def signature_adaptive_navigation(sim):
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned-jump")
 
 
+def signature_profile_checkpoint(sim, stem, verify, **kwargs):
+    # Assert the exact retained native tree, not a second unrelated AX snapshot.
+    sim.snapshot(stem)
+    try:
+        tree = json.loads((sim.output / (stem + ".json")).read_text(encoding="utf-8"))
+        verify(tree, **kwargs)
+    except (OSError, ValueError) as error:
+        raise AssertionError("Native profile accessibility checkpoint: " + str(error)) from error
+    return tree
+
+
 def signature_profile_transitions(sim):
     """Real image card→gallery and actual chat-to-V2-profile→photo→gallery round trip."""
     sim.launch_screen("chat:user:1001",sim.appearance,"--ui-test-profile-v2")
@@ -2174,21 +2190,25 @@ def signature_profile_transitions(sim):
     x,y,w,h=frame(node)
     sim.tap_at(x+w/2,y+h*.3)
     sim.wait("actual shared-media gallery",has_id("gallery.back"))
-    sim.snapshot(f"{sim.appearance}-signature-chat-photo")
+    sim.wait("covered chat title absent in gallery",has_id("chat.title"),absent=True,required=has_id("gallery.back"),timeout=6)
+    signature_profile_checkpoint(sim,f"{sim.appearance}-signature-chat-photo",verify_gallery_scope)
     sim.tap("close chat photo",has_id("gallery.back"))
     sim.wait("same chat after photo",TITLE)
     sim.tap("profile from real chat title",TITLE)
     sim.wait("profile call action",has_label("Call",prefix=True))
     sim.wait("actual compact profile track",has_id("PeerInfo.ProfileMusic"))
-    sim.snapshot(f"{sim.appearance}-signature-profile-open")
+    signature_profile_checkpoint(sim,f"{sim.appearance}-signature-profile-open",verify_profile_surface,expanded=False)
     sim.tap("expand actual profile avatar",has_id("profile.avatar"))
     sim.wait("expanded profile photo",has_id("profile.photo.expanded"))
-    sim.snapshot(f"{sim.appearance}-signature-profile-expanded")
+    expanded_profile=signature_profile_checkpoint(sim,f"{sim.appearance}-signature-profile-expanded",verify_profile_surface,expanded=True)
     sim.tap("open physical center of expanded profile photo",has_id("profile.photo.expanded"))
     sim.wait("full screen avatar gallery",has_id("gallery.back"))
-    sim.snapshot(f"{sim.appearance}-signature-profile-photo")
+    sim.wait("covered profile absent in full screen avatar gallery",has_id("profile.photo.expanded"),absent=True,required=has_id("gallery.back"),timeout=6)
+    signature_profile_checkpoint(sim,f"{sim.appearance}-signature-profile-photo",verify_gallery_scope,profile_before=expanded_profile)
     sim.tap("close profile photo gallery",has_id("gallery.back"))
     sim.wait("same profile after dismiss",has_label("Call",prefix=True))
+    sim.wait("full screen gallery dismissed",has_id("gallery.back"),absent=True,required=has_id("profile.photo.expanded"),timeout=6)
+    signature_profile_checkpoint(sim,f"{sim.appearance}-signature-profile-dismissed",verify_profile_surface,expanded=True)
     go_back(sim)
     sim.wait("same chat restored",lambda n: TITLE(n) and has_text("Мария Козлова")(n))
     sim.wait("composer after native profile return",ATTACHMENT)
@@ -2890,17 +2910,115 @@ ARCHIVE_CONTAINMENT_TESTS=((archive_scope_containment,None),(individual_preview_
 
 
 def signature_system_toggle(sim,label):
-    predicate=lambda n: has_label(label)(n) and str(n.get("AXValue")).lower() in ("0","1","on","off","true","false")
-    n=signature_scroll_to(sim,label,predicate)
-    value=str(n["AXValue"]).lower()
-    if value in ("1","on","true"):
-        return
-    x,y,w,h=frame(n)
-    # iOS Settings may expose standalone UISwitch or whole row. One tap only.
-    if min(w,h)<44:
-        raise AssertionError("System accessibility switch too small")
-    sim.tap_at(x+w/2 if w<100 else x+w-46.5,y+h/2)
-    sim.wait("OS enabled "+label,lambda n: predicate(n) and str(n["AXValue"]).lower() in ("1","on","true"))
+    """One real Settings tap only when fresh native evidence proves OFF."""
+    import hashlib
+    import sys
+    import tempfile
+    # Reuse the same strict, bounded sRGB decoder/geometry classifier offline.
+    verifier_dir=Path(__file__).resolve().parents[1]/"Tests"/"IndependentRelease"
+    if str(verifier_dir) not in sys.path:
+        sys.path.insert(0,str(verifier_dir))
+    from system_settings_toggle import context,valued_target,visual_target,same_target,png_scale
+    if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
+        raise AssertionError("System accessibility controls require a disposable QA device")
+    stem=sim.output/("native-settings-"+label.lower().replace(" ","-"))
+    with tempfile.TemporaryDirectory(prefix="banana-system-toggle-") as td:
+        work=Path(td)
+        ocr_binary=work/"settings-ocr"
+        sequence=0
+
+        def capture(deadline=None):
+            nonlocal sequence
+            def remaining(maximum):
+                if deadline is None:
+                    return maximum
+                seconds=deadline-time.monotonic()
+                if seconds<=0:
+                    raise TimeoutError("Native Settings evidence deadline reached")
+                return min(maximum,seconds)
+            tree=sim.screen(timeout=remaining(30))
+            _,width,height,_=context(tree,label)
+            sequence+=1
+            path=work/f"screen-{sequence}.png"
+            sim.simctl("io","screenshot",str(path),timeout=remaining(30))
+            raw=path.read_bytes()
+            png_scale(raw,width,height)
+            target=valued_target(tree,label)
+            ocr=None
+            if target is None:
+                if not ocr_binary.exists():
+                    source=Path(__file__).with_name("signature_settings_ocr.swift")
+                    sim.run(["xcrun","swiftc",str(source),"-o",str(ocr_binary)],timeout=remaining(30))
+                observed=json.loads(sim.run([str(ocr_binary),str(path)],timeout=remaining(10)))
+                ocr=dict(sha256=hashlib.sha256(raw).hexdigest(),observations=observed)
+                target=visual_target(tree,raw,label,ocr)
+            settled_tree=sim.screen(timeout=remaining(30))
+            context(settled_tree,label)
+            settled=valued_target(settled_tree,label) if target and target["mode"]=="AX" else (
+                visual_target(settled_tree,raw,label,ocr) if ocr is not None else None)
+            if target is None and settled is None:
+                return None,width,height,False
+            if target is None or settled is None or not same_target(target,settled) or target["state"]!=settled["state"]:
+                return None,width,height,True
+            return (settled,settled_tree,raw),width,height,False
+
+        def persist(base,sample):
+            target,tree,raw=sample
+            base.with_suffix(".png").write_bytes(raw)
+            base.with_suffix(".json").write_text(json.dumps(tree,ensure_ascii=False),encoding="utf-8")
+            return {**target,"screenshot_sha256":hashlib.sha256(raw).hexdigest()}
+
+        before=None
+        for attempt in range(20):
+            sample,width,height,moving=capture()
+            if sample is not None:
+                time.sleep(.55)
+                second,_,_,_=capture()
+                if second is not None and same_target(sample[0],second[0]) and sample[0]["state"]==second[0]["state"]:
+                    before=second
+                    break
+                time.sleep(.55)
+                continue
+            if moving:
+                time.sleep(.55)
+                continue
+            y1,y2=(height*.73,height*.36) if attempt<10 else (height*.36,height*.73)
+            signature_swipe(sim,width*.70,y1,y2)
+            time.sleep(.65)
+        if before is None:
+            raise AssertionError(label+" did not become fully visible and settled on actual Settings page")
+        first=persist(stem.with_name(stem.name+"-before"),before)
+        tapped=not first["state"]
+        if tapped:
+            x,y,w,h=first["frame"]
+            sim.tap_at(x+w/2 if w<100 else x+w-46.5,y+h/2)
+        # Keep the existing 40s OS-enabled deadline, but never send a second
+        # toggle if the actual first tap cannot be proven. Verify even an
+        # already-ON control again from a fresh screenshot/AX pair.
+        deadline=time.monotonic()+40
+        time.sleep(.55)
+        after=None
+        while time.monotonic()<deadline:
+            try:
+                sample,_,_,moving=capture(deadline)
+            except (TimeoutError,subprocess.TimeoutExpired):
+                break
+            except ValueError as error:
+                if str(error) not in ("Native Settings switch track/thumb state ambiguous",
+                                      "Native Settings switch track does not end inside the row"):
+                    raise
+                sample=None
+            if sample is not None:
+                if not same_target(first,sample[0]):
+                    raise AssertionError("Native system toggle changed target")
+                if sample[0]["state"] is True and time.monotonic()<deadline:
+                    after=sample
+                    break
+            time.sleep(.7)
+        if after is None:
+            raise AssertionError("OS enabled "+label+" did not appear in fresh native evidence")
+        last=persist(stem,after)
+        stem.with_suffix(".state.json").write_text(json.dumps(dict(before=first,after=last,taps=int(tapped)),ensure_ascii=False),encoding="utf-8")
 
 
 def signature_enable_reduced_traits(sim):
@@ -2912,11 +3030,9 @@ def signature_enable_reduced_traits(sim):
     signature_tap_scroll(sim,"system Accessibility",has_label("Accessibility"),x_fraction=.25)
     signature_tap_scroll(sim,"system Motion",has_label("Motion"))
     signature_system_toggle(sim,"Reduce Motion")
-    sim.snapshot("native-settings-reduce-motion")
     sim.tap("return to Accessibility",lambda n: has_label("Accessibility")(n) or has_label("Back",prefix=True)(n))
     signature_tap_scroll(sim,"system Display & Text Size",has_label("Display & Text Size"))
     signature_system_toggle(sim,"Reduce Transparency")
-    sim.snapshot("native-settings-reduce-transparency")
     sim.simctl("terminate","com.apple.Preferences",check=False)
 
 

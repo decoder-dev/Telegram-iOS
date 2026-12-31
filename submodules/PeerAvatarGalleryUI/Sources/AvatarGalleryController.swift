@@ -581,7 +581,14 @@ public class AvatarGalleryController: ViewController, StandalonePresentableContr
         self.navigationItem.leftBarButtonItem = backItem
         
         self.navigationItem.titleView = self.titleView
-        
+
+        // Like the full-screen message gallery, this overlay owns accessibility and
+        // navigation focus until it dismisses. Its animated black background is a
+        // child node, so the base controller cannot infer opacity from its root.
+        self.blocksBackgroundWhenInOverlay = true
+        self.acceptsFocusWhenInOverlay = true
+        self.isOpaqueWhenInOverlay = true
+
         self.statusBar.statusBarStyle = .White
         
         let remoteEntriesSignal: Signal<[AvatarGalleryEntry], NoError>

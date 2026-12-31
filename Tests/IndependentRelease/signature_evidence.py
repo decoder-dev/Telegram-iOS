@@ -3,12 +3,17 @@
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 import zipfile
 from shard_evidence import inspect_shards, PHASES, EvidenceArchive, sha256, HEX64
 from evidence import png
 from profile_photo_contrast import inspect_profile_contrast
 from static_capture_guard import inspect_static_guard
+from system_settings_toggle import verify_toggle_evidence
+# Recheck the immutable archived native trees, not the interaction PASS marker.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from signature_profile_accessibility import verify_gallery_scope, verify_profile_surface
 
 CASES = ("signature-adaptive-navigation", "signature-profile-transitions",
          "signature-studio-roundtrip", "signature-shelf-routes")
@@ -22,6 +27,7 @@ CHECKPOINTS = {
     "signature-chat-photo": ("gallery.back",),
     "signature-profile-expanded": ("profile.photo.expanded",),
     "signature-profile-photo": ("gallery.back",),
+    "signature-profile-dismissed": ("profile.photo.expanded","PeerInfo.ProfileMusic.Expanded"),
     "signature-profile-return": ("chat.title",),
     "signature-studio-cream-choice": ("studio.theme.3.selected",),
     "signature-studio-graphite-choice": ("studio.theme.4.selected",),
@@ -207,6 +213,17 @@ def inspect_signature(paths, commit, sums, ids):
                     verify_shelf_redaction(report(f"interactions/{a}-signature-shelf-drafts.json"), report(f"interactions/{a}-signature-shelf-protected.json"))
                 except ValueError as exc:
                     issues.append("Signature actual adaptive proof "+a+": "+str(exc))
+                try:
+                    def profile(stage):
+                        return report(f"interactions/{a}-signature-{stage}.json")
+                    verify_gallery_scope(profile("chat-photo"))
+                    verify_profile_surface(profile("profile-open"),expanded=False)
+                    expanded=profile("profile-expanded")
+                    verify_profile_surface(expanded,expanded=True)
+                    verify_gallery_scope(profile("profile-photo"),profile_before=expanded)
+                    verify_profile_surface(profile("profile-dismissed"),expanded=True)
+                except ValueError as exc:
+                    issues.append("Signature actual profile accessibility "+a+": "+str(exc))
                 for stage in ("initial","cold"):
                     route=report(f"interactions/{a}-signature-shelf-{stage}-route.json")
                     if (route.get("screen")!="chats" or route.get("accountId")!=777001 or
@@ -232,8 +249,13 @@ def inspect_signature(paths, commit, sums, ids):
                 if len(movie)<12 or movie[4:8]!=b"ftyp":
                     issues.append("signature invalid layout video "+layout)
                 shot(stem+"-preview.png");ax(stem+"-preview.json")
-                for name in ("native-settings-reduce-motion","native-settings-reduce-transparency"):
-                    shot(prefix+"interactions/"+name+".png");ax(prefix+"interactions/"+name+".json")
+                for label in ("Reduce Motion","Reduce Transparency"):
+                    setting=prefix+"interactions/native-settings-"+label.lower().replace(" ","-")
+                    for name in (setting+"-before",setting):
+                        shot(name+".png");ax(name+".json")
+                    verify_toggle_evidence(label,report(setting+"-before.json"),read(setting+"-before.png",32*1024*1024),
+                                           report(setting+".json"),read(setting+".png",32*1024*1024),
+                                           report(setting+".state.json"))
                 traits=report(prefix+"interactions/layout-traits.json")
                 if (not isinstance(traits,dict) or traits.get("screen")!="customization" or traits.get("largestText") is not True or traits.get("highContrast") is not True or traits.get("reduceMotion") is not True or traits.get("reduceTransparency") is not True
                     or type(traits.get("width")) not in (float,int) or type(traits.get("height")) not in (float,int)
