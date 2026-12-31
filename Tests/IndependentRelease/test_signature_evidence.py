@@ -101,6 +101,14 @@ def fixture():
             out[setting+".png"]=after_png
             out[setting+".json"]=json.dumps(after).encode()
             out[setting+".state.json"]=json.dumps(receipt).encode()
+            for stage,tree,raw in (("preceding",before,before_png),("before",before,before_png),("after",after,after_png)):
+                record=receipt[stage]
+                capture=prefix+"interactions/"+record["capture_prefix"]
+                out[capture+".png"]=raw
+                out[capture+".ax-before.json"]=json.dumps(tree).encode()
+                out[capture+".ax-after.json"]=json.dumps(tree).encode()
+                target={k:v for k,v in record.items() if k not in ("capture_prefix","screenshot_sha256")}
+                out[capture+".status.json"]=json.dumps(dict(result="matched",target=target)).encode()
         out[prefix+"interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[prefix+"interactions/dialogue-traits.json"]=json.dumps(dict(screen="chat:user:1002",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=buttons(["chat.title","chat.pinned","chat.pinned.dismiss","chat.input"])
@@ -245,13 +253,28 @@ class SignatureEvidence(unittest.TestCase):
 
     def test_native_system_toggle_own_receipt_required(self):
         key="layouts/narrow/interactions/native-settings-reduce-motion"
-        for fault in ("missing","missing_before","fake_taps","fake_after"):
+        for fault in ("missing","missing_before","fake_taps","fake_after","missing_original","different_original",
+                      "preceding_unsettled","preceding_gap","preceding_wrong_ax"):
             parts=fixture()
             native=parts["signature"]
             if fault=="missing":
                 del native[key+".state.json"]
             elif fault=="missing_before":
                 del native[key+"-before.png"]
+            elif fault=="missing_original":
+                del native[key+"-capture-001.ax-before.json"]
+            elif fault=="different_original":
+                native[key+"-capture-001.png"]=native[key+"-capture-004.png"]
+            elif fault=="preceding_unsettled":
+                native[key+"-capture-001.status.json"]=json.dumps({"result":"unsettled"}).encode()
+            elif fault=="preceding_gap":
+                receipt=json.loads(native[key+".state.json"])
+                receipt["preceding"]["capture_prefix"]=receipt["preceding"]["capture_prefix"].replace("001","000")
+                native[key+".state.json"]=json.dumps(receipt).encode()
+            elif fault=="preceding_wrong_ax":
+                tree=json.loads(native[key+"-capture-001.ax-before.json"])
+                tree[0]["children"][-1]["frame"]["x"]+=1
+                native[key+"-capture-001.ax-before.json"]=json.dumps(tree).encode()
             elif fault=="fake_taps":
                 receipt=json.loads(native[key+".state.json"])
                 receipt["taps"]=2

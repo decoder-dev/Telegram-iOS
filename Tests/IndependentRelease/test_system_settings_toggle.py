@@ -4,8 +4,8 @@ import copy
 import struct
 import unittest
 import zlib
-from system_settings_toggle import (visual_target,valued_target,switch_pixels,
-                                    verify_toggle_evidence)
+from system_settings_toggle import (visual_target,known_visual_target,valued_target,switch_pixels,
+                                    verify_toggle_evidence,verify_original_capture)
 
 def fixture_tree(label,uid,state=None,heading=None,w=375,h=667):
     page=heading or ("Motion" if label=="Reduce Motion" else "Display & Text Size")
@@ -44,8 +44,9 @@ def fixture_receipt(label,uid,before_state=False,mode="visual"):
     if mode=="visual":
         first_tree=fixture_tree(label,uid)
         after_tree=fixture_tree(label,uid)
-        first=visual_target(first_tree,before,label,fixture_ocr(label,before))
-        last=visual_target(after_tree,after,label,fixture_ocr(label,after))
+        resolver=known_visual_target if label=="Reduce Motion" else visual_target
+        first=resolver(first_tree,before,label,fixture_ocr(label,before))
+        last=resolver(after_tree,after,label,fixture_ocr(label,after))
     else:
         first_tree=fixture_tree(label,uid,"On" if before_state else "Off")
         after_tree=fixture_tree(label,uid,"On")
@@ -53,7 +54,11 @@ def fixture_receipt(label,uid,before_state=False,mode="visual"):
         last=valued_target(after_tree,label)
     first["screenshot_sha256"]=hashlib.sha256(before).hexdigest()
     last["screenshot_sha256"]=hashlib.sha256(after).hexdigest()
-    return first_tree,before,after_tree,after,dict(before=first,after=last,taps=int(not before_state))
+    prefix="native-settings-"+label.lower().replace(" ","-")+"-capture-"
+    first["capture_prefix"]=prefix+"002"
+    last["capture_prefix"]=prefix+"004"
+    prior={**first,"capture_prefix":prefix+"001"}
+    return first_tree,before,after_tree,after,dict(preceding=prior,before=first,after=last,taps=int(not before_state))
 
 class SystemSettingsToggleTests(unittest.TestCase):
     def test_known_motion_and_ocr_discovered_transparency(self):
@@ -68,6 +73,64 @@ class SystemSettingsToggleTests(unittest.TestCase):
         self.assertTrue(switch_pixels(fixture_png(True,dark=True),375,667,(16,91.5,343,53)))
         with self.assertRaises(ValueError):
             switch_pixels(fixture_png(False,ambiguous=True),375,667,(16,91.5,343,53))
+
+    def test_known_id_never_depends_on_exact_ocr_row_overlap(self):
+        label="Reduce Motion"
+        tree=fixture_tree(label,"REDUCE_MOTION")
+        raw=fixture_png(False)
+        ocr=fixture_ocr(label,raw)
+        ocr["observations"][0]["box"]=[.1,.12,.27,.015] # exact text valid but no row match
+        with self.assertRaises(ValueError):
+            visual_target(tree,raw,label,ocr)
+        known=known_visual_target(tree,raw,label,ocr)
+        self.assertIs(known["state"],False)
+        self.assertEqual(known["id"],"REDUCE_MOTION")
+        missing=copy.deepcopy(ocr);missing["observations"]=[]
+        self.assertIsNone(known_visual_target(tree,raw,label,missing))
+        for invalid in (fixture_tree(label,"UNVERIFIED"),):
+            self.assertIsNone(known_visual_target(invalid,raw,label,ocr))
+        duplicate=copy.deepcopy(tree)
+        duplicate[0]["children"].append(copy.deepcopy(duplicate[0]["children"][-1]))
+        disabled=copy.deepcopy(tree);disabled[0]["children"][-1]["enabled"]=False
+        for invalid in (duplicate,disabled):
+            with self.assertRaises(ValueError):
+                known_visual_target(invalid,raw,label,ocr)
+        with self.assertRaises(ValueError):
+            known_visual_target(tree,raw,label,fixture_ocr(label,fixture_png(True)))
+        with self.assertRaises(ValueError):
+            known_visual_target(fixture_tree("Reduce Transparency","guessed"),raw,"Reduce Transparency",
+                                fixture_ocr("Reduce Transparency",raw))
+
+    def test_known_readable_value_cannot_bypass_exact_full_tree_id(self):
+        label="Reduce Motion"
+        good=fixture_tree(label,"REDUCE_MOTION","Off")
+        self.assertEqual(valued_target(good,label)["id"],"REDUCE_MOTION")
+        wrong=fixture_tree(label,"ANOTHER_ID","Off")
+        with self.assertRaises(ValueError):
+            valued_target(wrong,label)
+        with self.assertRaises(ValueError):
+            known_visual_target(wrong,fixture_png(False),label,fixture_ocr(label,fixture_png(False)))
+        for hidden,enabled in ((True,True),(False,False),(True,False)):
+            duplicate=copy.deepcopy(good)
+            node=copy.deepcopy(duplicate[0]["children"][-1])
+            node["enabled"]=enabled
+            # Hidden ancestor, not merely a hidden direct child.
+            duplicate[0]["children"].append({"type":"Group","hidden":hidden,"children":[node]})
+            for resolver in (lambda:valued_target(duplicate,label),
+                             lambda:known_visual_target(duplicate,fixture_png(False),label,fixture_ocr(label,fixture_png(False)))):
+                with self.assertRaises(ValueError):
+                    resolver()
+        hidden=copy.deepcopy(good);hidden[0]["children"][-1]["hidden"]=True
+        with self.assertRaises(ValueError):
+            valued_target(hidden,label)
+        conflict=copy.deepcopy(good);conflict[0]["children"][-1]["AXIdentifier"]="OTHER"
+        with self.assertRaises(ValueError):
+            valued_target(conflict,label)
+        alias_duplicate=copy.deepcopy(good)
+        alias_duplicate[0]["children"].append({"type":"Group","hidden":True,
+                                              "AXUniqueId":"OTHER","AXIdentifier":"REDUCE_MOTION"})
+        with self.assertRaises(ValueError):
+            valued_target(alias_duplicate,label)
 
     def test_no_guess_or_ambiguous_ocr(self):
         label="Reduce Motion";raw=fixture_png(False)
@@ -92,6 +155,39 @@ class SystemSettingsToggleTests(unittest.TestCase):
                           fixture_ocr(label,fixture_png(False,True)))
         with self.assertRaises(ValueError):
             switch_pixels(raw,390,667,(16,91.5,343,53))
+
+    def test_original_known_id_capture_is_independently_bound(self):
+        label="Reduce Motion"
+        before,raw,_,_,receipt=fixture_receipt(label,"REDUCE_MOTION")
+        record=receipt["before"]
+        target={k:v for k,v in record.items() if k not in ("capture_prefix","screenshot_sha256")}
+        status={"result":"matched","target":target}
+        verify_original_capture(label,before,before,raw,record,status,before,raw,record["ocr"],record["ocr"]["observations"])
+        changed=copy.deepcopy(before);changed[0]["children"][-1]["frame"]["y"]+=1
+        for first,last,pixels,what,ocr,observations in (
+                (changed,before,raw,status,record["ocr"],record["ocr"]["observations"]),
+                (before,changed,raw,status,record["ocr"],record["ocr"]["observations"]),
+                (before,before,fixture_png(True),status,record["ocr"],record["ocr"]["observations"]),
+                (before,before,raw,{"result":"unsettled"},record["ocr"],record["ocr"]["observations"]),
+                (before,before,raw,status,record["ocr"],[])):
+            with self.assertRaises(ValueError):
+                verify_original_capture(label,first,last,pixels,record,what,before,raw,ocr,observations)
+
+    def test_preinput_samples_must_be_consecutive_identical_state_and_target(self):
+        label="Reduce Motion"
+        args=fixture_receipt(label,"REDUCE_MOTION")
+        for defect in ("missing","gap","state","target"):
+            before,raw,after,after_raw,receipt=copy.deepcopy(args)
+            if defect=="missing":
+                del receipt["preceding"]
+            elif defect=="gap":
+                receipt["preceding"]["capture_prefix"]=receipt["preceding"]["capture_prefix"].replace("001","000")
+            elif defect=="state":
+                receipt["preceding"]["state"]=True
+            else:
+                receipt["preceding"]["frame"][0]+=0.5
+            with self.assertRaises(ValueError):
+                verify_toggle_evidence(label,before,raw,after,after_raw,receipt)
 
     def test_no_fake_final_state_target_or_repeated_taps(self):
         label="Reduce Transparency"

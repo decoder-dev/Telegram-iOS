@@ -1,12 +1,13 @@
 """Actual Apple Settings toggle evidence from native AX and screenshot pixels.
 
-A non-valued AX Group is admissible only when independent on-Mac OCR finds
-the exact visible label entirely in that unique enabled row. Its real AX id
-is retained, never synthesized from the label. Pixel state is bound to the
-native row's right-side switch track and opposite white thumb.
+A non-valued AX Group is admissible through a proven exact native identifier
+(Reduce Motion) or, for an unknown identifier, when on-Mac OCR finds the exact
+visible label in one enabled native row. Its real AX id is retained, never
+synthesized from text. State is bound to the native row's actual switch pixels.
 """
 import hashlib
 import math
+import re
 import struct
 from statistics import median
 from profile_photo_contrast import SRGBPNG
@@ -22,6 +23,35 @@ def nodes(tree):
     elif isinstance(tree,dict) and tree.get("hidden") is not True:
         yield tree
         yield from nodes(tree.get("children",[]))
+
+
+def raw_nodes(tree):
+    """Identity inventory includes hidden descendants and disabled controls."""
+    if isinstance(tree,list):
+        for item in tree:
+            yield from raw_nodes(item)
+    elif isinstance(tree,dict):
+        yield tree
+        yield from raw_nodes(tree.get("children",[]))
+
+
+def known_row(tree,label):
+    wanted=KNOWN_IDS[label]
+    matches=[n for n in raw_nodes(tree) if wanted in (n.get("AXUniqueId"),n.get("AXIdentifier"))]
+    if len(matches)>1:
+        raise ValueError("Duplicate proven Settings native identifier")
+    if not matches:
+        if any(n.get("AXLabel")==label and ax_value(n) is not None for n in raw_nodes(tree)):
+            raise ValueError("Readable Settings label does not match its proven native identifier")
+        return None
+    item=matches[0]
+    if any(n is not item and n.get("AXLabel")==label and ax_value(n) is not None for n in raw_nodes(tree)):
+        raise ValueError("Readable Settings label does not match its proven native identifier")
+    if (not any(n is item for n in nodes(tree)) or item.get("enabled") is not True
+            or identifier(item)!=wanted
+            or any(item.get(key) not in (None,"",wanted) for key in ("AXUniqueId","AXIdentifier"))):
+        raise ValueError("Unusable proven Settings native row")
+    return item
 
 
 def box(node):
@@ -74,7 +104,20 @@ def ax_value(node):
 
 def valued_target(tree,label):
     items,w,h,top=context(tree,label)
-    matches=[n for n in items if n.get("AXLabel")==label and ax_value(n) is not None and n.get("enabled") is True]
+    if label in KNOWN_IDS:
+        # A readable label must never bypass the proven exact native id,
+        # even when an invalid duplicate is hidden or disabled.
+        proven=known_row(tree,label)
+        readable=[n for n in raw_nodes(tree) if n.get("AXLabel")==label and ax_value(n) is not None]
+        if any(n is not proven for n in readable):
+            raise ValueError("Readable Settings label does not match its proven native identifier")
+        if proven is None or not readable:
+            return None
+        if proven.get("type") not in ("Group","Switch","Button","CheckBox"):
+            raise ValueError("Unusable proven Settings native row")
+        matches=[proven]
+    else:
+        matches=[n for n in items if n.get("AXLabel")==label and ax_value(n) is not None and n.get("enabled") is True]
     if len(matches)>1:
         raise ValueError("Ambiguous valued Settings toggle")
     if len(matches)==1 and in_viewport(box(matches[0]),w,h,top):
@@ -143,8 +186,31 @@ def switch_pixels(raw,w,h,rect):
     return state
 
 
-def visual_target(tree,raw,label,ocr):
-    candidates,w,h=group_candidates(tree,label)
+def known_visual_target(tree,raw,label,ocr):
+    """Use only an exact id already observed in genuine native evidence."""
+    if label not in KNOWN_IDS:
+        raise ValueError("No proven native identifier for this system setting")
+    items,w,h,top=context(tree,label)
+    n=known_row(tree,label)
+    if n is None:
+        return None
+    rect=box(n)
+    if n.get("type")!="Group" or n.get("enabled") is not True or rect is None or rect[2]<100 or rect[3]>120:
+        raise ValueError("Unusable proven Settings native row")
+    if not in_viewport(rect,w,h,top):
+        return None
+    # Exact visible wording corroborates the screenshot but the already
+    # proven native id, NOT OCR geometry, identifies the physical row.
+    if ocr_label_box(raw,label,ocr) is None:
+        return None
+    state=switch_pixels(raw,w,h,rect)
+    if ax_value(n) is not None and ax_value(n) is not state:
+        raise ValueError("Known native Settings value conflicts with actual switch pixels")
+    return dict(mode="identified-visual",id=KNOWN_IDS[label],frame=list(rect),
+                state=state,viewport=[w,h],label=label,page=PAGES[label],ocr=ocr)
+
+
+def ocr_label_box(raw,label,ocr):
     if not isinstance(ocr,dict) or ocr.get("sha256")!=hashlib.sha256(raw).hexdigest():
         raise ValueError("OCR receipt is not bound to the same native screenshot")
     observations=ocr.get("observations")
@@ -161,6 +227,15 @@ def visual_target(tree,raw,label,ocr):
     a,b,c,d=found
     if min(c,d)<=0 or min(a,b)<0 or a+c>1.001 or b+d>1.001:
         raise ValueError("Invalid normalized native OCR rect")
+    return a,b,c,d
+
+
+def visual_target(tree,raw,label,ocr):
+    candidates,w,h=group_candidates(tree,label)
+    found=ocr_label_box(raw,label,ocr)
+    if found is None:
+        return None
+    a,b,c,d=found
     lx,ly,lw,lh=a*w,b*h,c*w,d*h
     # Exact visible label must be within one enabled Group, in its text
     # half, never over or to the right of the actual switch track.
@@ -182,29 +257,65 @@ def same_target(a,b):
     return all(a.get(k)==b.get(k) for k in ("mode","id","frame","viewport","label","page"))
 
 
+def capture_name(record,label):
+    prefix="native-settings-"+label.lower().replace(" ","-")+"-capture-"
+    value=record.get("capture_prefix") if isinstance(record,dict) else None
+    if (not isinstance(value,str) or re.fullmatch(re.escape(prefix)+r"[0-9]{3}",value) is None
+            or int(value[-3:])<1):
+        raise ValueError("Invalid native Settings capture identity")
+    return value
+
+
+def reconstruct_record(label,tree,raw,record):
+    capture=capture_name(record,label)
+    digest=hashlib.sha256(raw).hexdigest()
+    if record.get("screenshot_sha256")!=digest:
+        raise ValueError("Native toggle receipt screenshot mismatch")
+    _,w,h,_=context(tree,label)
+    png_scale(raw,w,h)
+    SRGBPNG(raw,1)
+    if record.get("mode")=="AX":
+        actual=valued_target(tree,label)
+    elif record.get("mode")=="identified-visual":
+        if valued_target(tree,label) is not None:
+            raise ValueError("Visual branch cannot replace readable native AX state")
+        actual=known_visual_target(tree,raw,label,record.get("ocr"))
+    elif record.get("mode")=="visual":
+        if valued_target(tree,label) is not None or label in KNOWN_IDS:
+            raise ValueError("Unknown-id visual branch cannot replace readable or proven native identity")
+        actual=visual_target(tree,raw,label,record.get("ocr"))
+    else:
+        raise ValueError("Unknown native system toggle evidence kind")
+    if actual is None or {**actual,"screenshot_sha256":digest,"capture_prefix":capture}!=record:
+        raise ValueError("Native system toggle state/geometry mismatch")
+    return actual
+
+
+def verify_original_capture(label,tree_before,tree_after,raw,record,status,final_tree,final_png,ocr=None,ocr_raw=None):
+    # The successful exported checkpoint must be copied from the exact
+    # retained native screenshot and the second of its two AX observations.
+    if tree_after!=final_tree or raw!=final_png:
+        raise ValueError("Native Settings checkpoint differs from its original capture")
+    first=reconstruct_record(label,tree_before,raw,record)
+    last=reconstruct_record(label,tree_after,raw,record)
+    if not same_target(first,last) or first["state"]!=last["state"] or status!={"result":"matched","target":last}:
+        raise ValueError("Original native Settings observation was not matched/settled")
+    if record.get("mode")!="AX":
+        if ocr!=record.get("ocr") or ocr_raw!=ocr["observations"]:
+            raise ValueError("Native Settings original OCR observations mismatch")
+
+
 def verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,receipt):
-    if not isinstance(receipt,dict) or set(receipt)!={"before","after","taps"} or type(receipt["taps"]) is not int:
+    if not isinstance(receipt,dict) or set(receipt)!={"preceding","before","after","taps"} or type(receipt["taps"]) is not int:
         raise ValueError("Missing Native Settings state/tap receipt")
-    verified=[]
-    for phase,tree,raw in (("before",before_tree,before_png),("after",after_tree,after_png)):
-        record=receipt[phase]
-        if not isinstance(record,dict) or record.get("screenshot_sha256")!=hashlib.sha256(raw).hexdigest():
-            raise ValueError("Native toggle receipt screenshot mismatch")
-        _,w,h,_=context(tree,label)
-        png_scale(raw,w,h)
-        # Even a valued AX control must have a real decodable native image.
-        SRGBPNG(raw,1)
-        if record.get("mode")=="AX":
-            actual=valued_target(tree,label)
-        elif record.get("mode")=="visual":
-            if valued_target(tree,label) is not None:
-                raise ValueError("Visual branch cannot replace readable native AX state")
-            actual=visual_target(tree,raw,label,record.get("ocr"))
-        else:
-            raise ValueError("Unknown native system toggle evidence kind")
-        if actual is None or {**actual,"screenshot_sha256":hashlib.sha256(raw).hexdigest()}!=record:
-            raise ValueError("Native system toggle state/geometry mismatch")
-        verified.append(actual)
-    before,after=verified
-    if not same_target(before,after) or after["state"] is not True or receipt["taps"]!=int(not before["state"]):
+    before=reconstruct_record(label,before_tree,before_png,receipt["before"])
+    after=reconstruct_record(label,after_tree,after_png,receipt["after"])
+    prior=receipt["preceding"]
+    preceding_id=capture_name(prior,label)
+    before_id=capture_name(receipt["before"],label)
+    if (not same_target(prior,before) or prior.get("state") is not before["state"]
+            or int(preceding_id[-3:])+1!=int(before_id[-3:])):
+        raise ValueError("Missing consecutive native Settings pre-input settled observations")
+    if (not same_target(before,after) or after["state"] is not True or receipt["taps"]!=int(not before["state"])
+            or before_id>=capture_name(receipt["after"],label)):
         raise ValueError("Native system toggle not enabled by one conditional physical tap")

@@ -2918,7 +2918,7 @@ def signature_system_toggle(sim,label):
     verifier_dir=Path(__file__).resolve().parents[1]/"Tests"/"IndependentRelease"
     if str(verifier_dir) not in sys.path:
         sys.path.insert(0,str(verifier_dir))
-    from system_settings_toggle import context,valued_target,visual_target,same_target,png_scale
+    from system_settings_toggle import context,valued_target,visual_target,known_visual_target,KNOWN_IDS,same_target,png_scale
     if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
         raise AssertionError("System accessibility controls require a disposable QA device")
     stem=sim.output/("native-settings-"+label.lower().replace(" ","-"))
@@ -2929,6 +2929,10 @@ def signature_system_toggle(sim,label):
 
         def capture(deadline=None):
             nonlocal sequence
+            sequence+=1
+            trace=stem.with_name(f"{stem.name}-capture-{sequence:03d}")
+            def record(suffix,value):
+                trace.with_suffix(suffix).write_text(json.dumps(value,ensure_ascii=False),encoding="utf-8")
             def remaining(maximum):
                 if deadline is None:
                     return maximum
@@ -2936,57 +2940,112 @@ def signature_system_toggle(sim,label):
                 if seconds<=0:
                     raise TimeoutError("Native Settings evidence deadline reached")
                 return min(maximum,seconds)
-            tree=sim.screen(timeout=remaining(30))
-            _,width,height,_=context(tree,label)
-            sequence+=1
-            path=work/f"screen-{sequence}.png"
-            sim.simctl("io","screenshot",str(path),timeout=remaining(30))
-            raw=path.read_bytes()
-            png_scale(raw,width,height)
-            target=valued_target(tree,label)
-            ocr=None
-            if target is None:
-                if not ocr_binary.exists():
-                    source=Path(__file__).with_name("signature_settings_ocr.swift")
-                    sim.run(["xcrun","swiftc",str(source),"-o",str(ocr_binary)],timeout=remaining(30))
-                observed=json.loads(sim.run([str(ocr_binary),str(path)],timeout=remaining(10)))
-                ocr=dict(sha256=hashlib.sha256(raw).hexdigest(),observations=observed)
-                target=visual_target(tree,raw,label,ocr)
-            settled_tree=sim.screen(timeout=remaining(30))
-            context(settled_tree,label)
-            settled=valued_target(settled_tree,label) if target and target["mode"]=="AX" else (
-                visual_target(settled_tree,raw,label,ocr) if ocr is not None else None)
-            if target is None and settled is None:
-                return None,width,height,False
-            if target is None or settled is None or not same_target(target,settled) or target["state"]!=settled["state"]:
-                return None,width,height,True
-            return (settled,settled_tree,raw),width,height,False
+            width=height=0
+            try:
+                # Preserve every actual capture BEFORE label/row matching.
+                # A navigation transition can expose a heading before the
+                # accessibility rows and screenshot reach the same frame.
+                tree=sim.screen(timeout=remaining(30))
+                record(".ax-before.json",tree)
+                path=trace.with_suffix(".png")
+                sim.simctl("io","screenshot",str(path),timeout=remaining(30))
+                raw=path.read_bytes()
+                _,width,height,_=context(tree,label)
+                png_scale(raw,width,height)
+                first_valued=valued_target(tree,label)
+                ocr=None
+                if first_valued is None:
+                    if not ocr_binary.exists():
+                        source=Path(__file__).with_name("signature_settings_ocr.swift")
+                        sim.run(["xcrun","swiftc",str(source),"-o",str(ocr_binary)],timeout=remaining(30))
+                    observed_raw=sim.run([str(ocr_binary),str(path)],timeout=remaining(10))
+                    trace.with_suffix(".ocr.raw.txt").write_text(observed_raw,encoding="utf-8")
+                    observed=json.loads(observed_raw)
+                    ocr=dict(sha256=hashlib.sha256(raw).hexdigest(),observations=observed)
+                    record(".ocr.json",ocr)
+                settled_tree=sim.screen(timeout=remaining(30))
+                record(".ax-after.json",settled_tree)
+                context(settled_tree,label)
+                second_valued=valued_target(settled_tree,label)
+                if first_valued is not None or second_valued is not None:
+                    target,settled=first_valued,second_valued
+                elif ocr is not None:
+                    resolve=known_visual_target if label in KNOWN_IDS else visual_target
+                    target=resolve(tree,raw,label,ocr)
+                    settled=resolve(settled_tree,raw,label,ocr)
+                else:
+                    target=settled=None
+                if target is None and settled is None:
+                    # A known Motion row or unmatched visible exact label
+                    # must settle; never swipe while its mapping is unclear.
+                    moving=label in KNOWN_IDS
+                    record(".status.json",dict(result="unsettled" if moving else "not-visible"))
+                    return None,width,height,moving
+                if target is None or settled is None or not same_target(target,settled) or target["state"]!=settled["state"]:
+                    record(".status.json",dict(result="unsettled"))
+                    return None,width,height,True
+                record(".status.json",dict(result="matched",target=settled))
+                return (settled,settled_tree,raw,trace.name),width,height,False
+            except (ValueError,RuntimeError,subprocess.TimeoutExpired,TimeoutError) as error:
+                record(".status.json",dict(result="error",type=type(error).__name__,error=str(error)))
+                reason=str(error)
+                # Only bounded fresh *observations* recover a transient
+                # page/row/switch mismatch. No swipe or tap on ambiguity.
+                transient=(
+                    reason.startswith("Not the exact native Settings page for ") or
+                    reason in ("Exact Settings label did not map to one enabled AX row",
+                               "Native target text is ambiguous","Duplicate proven Settings native identifier",
+                               "Unusable proven Settings native row","Ambiguous valued Settings toggle",
+                               "Readable Settings label does not match its proven native identifier",
+                               "Known native Settings value conflicts with actual switch pixels",
+                               "Native Settings switch track/thumb state ambiguous",
+                               "Native Settings switch track does not end inside the row"))
+                if transient and (deadline is None or not reason.startswith("Not the exact native Settings page for ")):
+                    return None,width,height,True
+                # Fail as a real scenario, retaining the original error and
+                # actual raw capture, not an unreported ValueError traceback.
+                raise AssertionError("Native Settings observation failed: "+reason) from error
+
+        def captured_receipt(sample):
+            target,_,raw,capture_prefix=sample
+            return {**target,"screenshot_sha256":hashlib.sha256(raw).hexdigest(),"capture_prefix":capture_prefix}
 
         def persist(base,sample):
-            target,tree,raw=sample
+            _,tree,raw,_=sample
             base.with_suffix(".png").write_bytes(raw)
             base.with_suffix(".json").write_text(json.dumps(tree,ensure_ascii=False),encoding="utf-8")
-            return {**target,"screenshot_sha256":hashlib.sha256(raw).hexdigest()}
+            return captured_receipt(sample)
 
+        preceding=None
         before=None
+        missing=False
         for attempt in range(20):
             sample,width,height,moving=capture()
             if sample is not None:
+                missing=False
                 time.sleep(.55)
                 second,_,_,_=capture()
                 if second is not None and same_target(sample[0],second[0]) and sample[0]["state"]==second[0]["state"]:
+                    preceding=sample
                     before=second
                     break
                 time.sleep(.55)
                 continue
             if moving:
+                missing=False
                 time.sleep(.55)
                 continue
+            if not missing:
+                missing=True
+                time.sleep(.55)
+                continue
+            missing=False
             y1,y2=(height*.73,height*.36) if attempt<10 else (height*.36,height*.73)
             signature_swipe(sim,width*.70,y1,y2)
             time.sleep(.65)
-        if before is None:
+        if before is None or preceding is None:
             raise AssertionError(label+" did not become fully visible and settled on actual Settings page")
+        prior=captured_receipt(preceding)
         first=persist(stem.with_name(stem.name+"-before"),before)
         tapped=not first["state"]
         if tapped:
@@ -2999,15 +3058,7 @@ def signature_system_toggle(sim,label):
         time.sleep(.55)
         after=None
         while time.monotonic()<deadline:
-            try:
-                sample,_,_,moving=capture(deadline)
-            except (TimeoutError,subprocess.TimeoutExpired):
-                break
-            except ValueError as error:
-                if str(error) not in ("Native Settings switch track/thumb state ambiguous",
-                                      "Native Settings switch track does not end inside the row"):
-                    raise
-                sample=None
+            sample,_,_,moving=capture(deadline)
             if sample is not None:
                 if not same_target(first,sample[0]):
                     raise AssertionError("Native system toggle changed target")
@@ -3018,7 +3069,7 @@ def signature_system_toggle(sim,label):
         if after is None:
             raise AssertionError("OS enabled "+label+" did not appear in fresh native evidence")
         last=persist(stem,after)
-        stem.with_suffix(".state.json").write_text(json.dumps(dict(before=first,after=last,taps=int(tapped)),ensure_ascii=False),encoding="utf-8")
+        stem.with_suffix(".state.json").write_text(json.dumps(dict(preceding=prior,before=first,after=last,taps=int(tapped)),ensure_ascii=False),encoding="utf-8")
 
 
 def signature_enable_reduced_traits(sim):

@@ -10,7 +10,7 @@ from shard_evidence import inspect_shards, PHASES, EvidenceArchive, sha256, HEX6
 from evidence import png
 from profile_photo_contrast import inspect_profile_contrast
 from static_capture_guard import inspect_static_guard
-from system_settings_toggle import verify_toggle_evidence
+from system_settings_toggle import verify_toggle_evidence, verify_original_capture, capture_name
 # Recheck the immutable archived native trees, not the interaction PASS marker.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from signature_profile_accessibility import verify_gallery_scope, verify_profile_surface
@@ -253,9 +253,24 @@ def inspect_signature(paths, commit, sums, ids):
                     setting=prefix+"interactions/native-settings-"+label.lower().replace(" ","-")
                     for name in (setting+"-before",setting):
                         shot(name+".png");ax(name+".json")
-                    verify_toggle_evidence(label,report(setting+"-before.json"),read(setting+"-before.png",32*1024*1024),
-                                           report(setting+".json"),read(setting+".png",32*1024*1024),
-                                           report(setting+".state.json"))
+                    receipt=report(setting+".state.json")
+                    before_tree=report(setting+"-before.json")
+                    before_png=read(setting+"-before.png",32*1024*1024)
+                    after_tree=report(setting+".json")
+                    after_png=read(setting+".png",32*1024*1024)
+                    verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,receipt)
+                    for stage,tree,raw in (("preceding",None,None),("before",before_tree,before_png),("after",after_tree,after_png)):
+                        record=receipt[stage]
+                        capture=prefix+"interactions/"+capture_name(record,label)
+                        visual=record["mode"]!="AX"
+                        original_first=report(capture+".ax-before.json")
+                        original_last=report(capture+".ax-after.json")
+                        original_png=read(capture+".png",32*1024*1024)
+                        verify_original_capture(label,original_first,original_last,original_png,
+                            record,report(capture+".status.json"),tree if tree is not None else original_last,
+                            raw if raw is not None else original_png,
+                            report(capture+".ocr.json") if visual else None,
+                            report(capture+".ocr.raw.txt") if visual else None)
                 traits=report(prefix+"interactions/layout-traits.json")
                 if (not isinstance(traits,dict) or traits.get("screen")!="customization" or traits.get("largestText") is not True or traits.get("highContrast") is not True or traits.get("reduceMotion") is not True or traits.get("reduceTransparency") is not True
                     or type(traits.get("width")) not in (float,int) or type(traits.get("height")) not in (float,int)
