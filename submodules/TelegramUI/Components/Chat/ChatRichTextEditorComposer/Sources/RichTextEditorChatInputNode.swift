@@ -855,6 +855,16 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         set { self.editorView.frame = newValue }
     }
     public var inputView: UIView { self.editorView }
+
+    public var inputAccessibilityView: UIView {
+        if let editor = self.editorView as? RichTextEditorView {
+            return editor.inputAccessibilityView
+        } else if let editor = self.editorView as? RichTextEngineEditorView {
+            return editor.inputAccessibilityView
+        }
+        // Both current backends are explicit above.
+        return self.editorView
+    }
     /// **The panel's vertical insets are a SYMMETRIC pair, and this must not break them.**
     ///
     /// The field's total vertical inset is the node's frame inset plus this one:

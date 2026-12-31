@@ -303,6 +303,9 @@ public protocol ChatRichTextInputNode: AnyObject {
     /// agnostic: a direct backend returns its own content view (== `asNode.view` there).
     var inputView: UIView { get }
 
+    /// The actual editable native text area, not a layout or gesture wrapper.
+    var inputAccessibilityView: UIView { get }
+
     /// The caret/selection tint. Distinct from `inputTintColor` (the node-level tint):
     /// this is the inner editor's caret color, toggled to hide the caret during snapshots.
     var inputCaretColor: UIColor { get set }
@@ -1067,6 +1070,10 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
 
     var inputView: UIView {
         return self.textInputNodeImpl.view
+    }
+
+    var inputAccessibilityView: UIView {
+        return self.textInputNodeImpl.textView
     }
 
     var inputCaretColor: UIColor {

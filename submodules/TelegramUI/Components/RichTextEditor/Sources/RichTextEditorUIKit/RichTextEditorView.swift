@@ -41,6 +41,9 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     private let scrollView = GripYieldingScrollView()
     let canvas: DocumentCanvasView
 
+    /// The real UITextInput surface exposed to VoiceOver, rather than its scroll wrapper.
+    public var inputAccessibilityView: UIView { self.canvas }
+
     /// Floor for the content height returned by `update(...)`/`performLayout`. Defaults to 44pt (a document
     /// editor wants a tappable minimum body). A compact host (e.g. the chat composer) sets it to 0 so the
     /// measured height hugs the actual text and the host owns the minimum field height.

@@ -53,7 +53,21 @@ assert "component.compactGlass ? 10.0 : 14.0" in title and "height: 44.0" in tit
 assert 'self.accessibilityIdentifier = "chat.title"' in title
 composer = (ROOT / "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift").read_text()
 assert "compact: interfaceState.preferredGlassType == .compact" in composer
-assert 'accessibilityInputView.accessibilityIdentifier = "chat.input"' in composer
+assert 'input.accessibilityIdentifier = "chat.input"' in composer
+assert "let input = node.inputAccessibilityView" in composer
+assert "input.isAccessibilityElement = true" in composer and "input.accessibilityLabel = label" in composer
+assert composer.count("configureChatInputAccessibility(richTextInputNode, label:") >= 2
+legacy = (ROOT / "submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift").read_text()
+native = (ROOT / "submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift").read_text()
+canvas = (ROOT / "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/RichTextEditorView.swift").read_text()
+engine = (ROOT / "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView.swift").read_text()
+assert "var inputAccessibilityView: UIView {\n        return self.textInputNodeImpl.textView" in legacy
+assert "return editor.inputAccessibilityView" in native
+assert "public var inputAccessibilityView: UIView { self.canvas }" in canvas
+assert "public var inputAccessibilityView: UIView { self.engine }" in engine
+assert "aiButton.button.isHidden = !isAIButtonVisible" in composer
+assert "aiButton.button.accessibilityElementsHidden = !isAIButtonVisible" in composer
+assert 'aiButton.button.accessibilityIdentifier = isAIButtonVisible ? "chat.ai-editor" : nil' in composer
 glass = (ROOT / "submodules/TelegramUI/Components/GlassBackgroundComponent/Sources/GlassBackgroundComponent.swift").read_text()
 assert "opaqueColor.withAlphaComponent(0.96)" in glass
 assert "UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled" in glass

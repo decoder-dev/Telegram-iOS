@@ -871,6 +871,9 @@ public final class RichTextEngineEditorView: UIView {
         set { engine.accessibilityLabel = newValue }
     }
 
+    /// The actual engine text area, not this layout wrapper.
+    public var inputAccessibilityView: UIView { self.engine }
+
     /// The host's localized name for a medium of each kind, which is what VoiceOver reads for a
     /// media atom (`RichTextEngineEditorView+Accessibility.swift`). nil — the package has no strings —
     /// reads a medium as nothing rather than as an attachment character.

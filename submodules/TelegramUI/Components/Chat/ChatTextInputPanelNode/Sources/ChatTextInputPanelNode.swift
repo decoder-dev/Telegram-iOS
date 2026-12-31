@@ -77,23 +77,15 @@ public let chatTextInputMinFontSize: CGFloat = 5.0
 
 private let minInputFontSize = chatTextInputMinFontSize
 
-/// The view VoiceOver should treat as the text field.
-///
-/// The composer's input is several nested views deep and the outer one is not a `UITextInput`, so
-/// VoiceOver landed on a container that could not be typed into.
-private func accessibilityTextInputView(in view: UIView) -> UIView {
-    if view is UITextInput {
-        return view
-    }
-    for subview in view.subviews {
-        if !subview.isHidden && subview.alpha > 0.0 {
-            let result = accessibilityTextInputView(in: subview)
-            if result is UITextInput {
-                return result
-            }
-        }
-    }
-    return view
+/// Configure the real editable input (UIKit UITextView or the native editor's
+/// UITextInput surface) regardless of when the lazy editor was created.
+/// No proxy element or duplicate wrapper is introduced.
+private func configureChatInputAccessibility(_ node: ChatRichTextInputNode, label: String) {
+    let input = node.inputAccessibilityView
+    input.isAccessibilityElement = true
+    input.accessibilityIdentifier = "chat.input"
+    input.accessibilityLabel = label
+    input.accessibilityRespondsToUserInteraction = node.inputIsUserInteractionEnabled
 }
 
 private func calclulateTextFieldMinHeight(_ presentationInterfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
@@ -1762,6 +1754,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.touchDownGestureRecognizer = recognizer
         
         self.richTextInputNode?.inputAccessibilityHint = self.textPlaceholderNode.attributedText?.string
+        configureChatInputAccessibility(richTextInputNode, label: self.presentationInterfaceState?.strings.Conversation_InputTextPlaceholder ?? defaultPresentationStrings.Conversation_InputTextPlaceholder)
     }
 
     /// The live card's second field has landed in the field: the corner's expand button comes into focus in its corner.
@@ -3961,11 +3954,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // `.immediate` because the panel is already animating that height — animating the offset
             // inside it would animate the text twice.
             richTextInputNode.updateLayout(size: textFieldFrame.size, caretReveal: .ifNeeded(.immediate))
-            let accessibilityInputView = accessibilityTextInputView(in: richTextInputNode.inputView)
-            // UIKit tracks the native text input as the keyboard moves the panel.
-            // Keep the expanded touch area in inputHitTestSlop, independent of VoiceOver.
-            accessibilityInputView.accessibilityIdentifier = "chat.input"
-            accessibilityInputView.accessibilityRespondsToUserInteraction = true
+            // UIKit tracks the real text input as the keyboard moves the panel.
+            // Keep the expanded physical hit area in inputHitTestSlop.
+            configureChatInputAccessibility(richTextInputNode, label: interfaceState.strings.Conversation_InputTextPlaceholder)
             self.updateInputField(textInputFrame: textFieldFrame, transition: ComponentTransition(transition))
             if shouldUpdateLayout {
                 richTextInputNode.layoutInputField()
@@ -4525,9 +4516,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.attachmentButtonBackground.contentView.addSubview(aiButton.button)
             }
             aiButton.button.isAccessibilityElement = isAIButtonVisible
+            aiButton.button.accessibilityElementsHidden = !isAIButtonVisible
+            // UIKit's native control may otherwise expose an AX button despite
+            // a transparent presentation layer, over the real attachment.
+            aiButton.button.isHidden = !isAIButtonVisible
             aiButton.button.accessibilityTraits = .button
-            aiButton.button.accessibilityIdentifier = "chat.ai-editor"
-            aiButton.button.accessibilityLabel = interfaceState.strings.TextProcessing_TitleEdit
+            aiButton.button.accessibilityIdentifier = isAIButtonVisible ? "chat.ai-editor" : nil
+            aiButton.button.accessibilityLabel = isAIButtonVisible ? interfaceState.strings.TextProcessing_TitleEdit : nil
             aiButton.icon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
             let aiSlot = CGRect(origin: CGPoint(), size: attachmentSlotSize)
             transition.updateFrame(view: aiButton.button, frame: aiSlot)

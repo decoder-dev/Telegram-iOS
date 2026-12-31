@@ -76,6 +76,9 @@ final class HarnessAccessibilityTests: XCTestCase {
         driver.arrange(HarnessContent.plainText("First paragraph."))
         XCTAssertEqual(driver.editor.accessibilityHint, "Message", "precondition: the panel did not set its hint on the engine editor")
         XCTAssertEqual(driver.view.accessibilityHint, "Message", "the engine's text area (the element VoiceOver focuses) has no \"Message\" hint")
+        XCTAssertTrue(driver.node.inputAccessibilityView === driver.view)
+        XCTAssertEqual(driver.view.accessibilityIdentifier, "chat.input")
+        XCTAssertEqual(driver.view.accessibilityLabel, "Message")
     }
 
     /// Control: the legacy composer's text view carries it.
@@ -84,7 +87,10 @@ final class HarnessAccessibilityTests: XCTestCase {
         root.setBackend(.legacy)
         defer { root.setBackend(.engine) }
         HarnessEngine.settle(root)
-        XCTAssertEqual(try Self.legacyTextView(root).accessibilityHint, "Message")
+        let view = try Self.legacyTextView(root)
+        XCTAssertEqual(view.accessibilityHint, "Message")
+        XCTAssertEqual(view.accessibilityIdentifier, "chat.input")
+        XCTAssertEqual(view.accessibilityLabel, "Message")
     }
 
     private static func emojiContent() -> ChatInputContent {
