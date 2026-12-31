@@ -1778,13 +1778,13 @@ private struct BananaStudioEntry: ItemListNodeEntry {
         case let .theme(reference, title):
             return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, icon: reference.flatMap { defaultSwatchImages[$0] }, title: title, style: .right, checked: draft.theme == reference, accessibilityIdentifier: "studio.theme.\(stableId)" + (draft.theme == reference ? ".selected" : ""), zeroSeparatorInsets: false, sectionId: section, action: { update { $0.theme = reference } })
         case .automatic:
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_TextSize_Automatic, value: draft.systemFont, sectionId: section, style: .blocks, updated: { value in update { $0.systemFont = value } })
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_TextSize_Automatic, value: draft.systemFont, sectionId: section, style: .blocks, updated: { value in update { $0.systemFont = value } }, rowWideToggle: true)
         case .size:
             return ThemeSettingsFontSizeItem(theme: data.theme, fontSize: draft.systemFont ? PresentationFontSize(systemFontSize: UIFont.preferredFont(forTextStyle: .body).pointSize) : draft.fontSize, enabled: !draft.systemFont, sectionId: section, updated: { value in update { $0.fontSize = value } }, accessibilityLabel: strings.Appearance_TextSizeSetting, accessibilitySizeUnits: "pt")
         case .corners:
             return BubbleSettingsRadiusItem(theme: data.theme, accessibilityLabel: strings.Appearance_BubbleCornersSetting, listFontSize: data.listsFontSize.baseDisplaySize, value: draft.radius, enabled: true, sectionId: section, updated: { value in update { $0.radius = max(4, min(30, value)) } })
         case .merge:
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_BubbleCorners_AdjustAdjacent, value: draft.merge, sectionId: section, style: .blocks, updated: { value in update { $0.merge = value } })
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_BubbleCorners_AdjustAdjacent, value: draft.merge, sectionId: section, style: .blocks, updated: { value in update { $0.merge = value } }, rowWideToggle: true)
         case .icons:
             return ThemeSettingsAppIconItem(theme: data.theme, strings: strings, listFontSize: data.listsFontSize.baseDisplaySize, systemStyle: .glass, sectionId: section, icons: icons, isPremium: true, currentIconName: draft.iconName, updated: { icon in update { $0.iconName = icon.name } }, tag: nil)
         case .viewPreview:

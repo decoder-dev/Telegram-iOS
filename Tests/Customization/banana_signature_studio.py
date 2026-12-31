@@ -104,3 +104,8 @@ for text, backgrounds in [
         assert f"0x{text}" in palette and f"0x{bg}" in palette
         assert contrast(text,bg)>=4.5,(text,bg,contrast(text,bg))
 print("Studio production draft isolation, field-scoped apply, reset and clamping; Cream/Graphite declared text/accent contrast passed (UIKit rendering not verified).")
+
+
+assert "update { $0.systemFont = value } }, rowWideToggle: true" in source
+assert "update { $0.merge = value } }, rowWideToggle: true" in source
+print("Banana Studio real System and adjacent-corners row-wide switches wired.")
