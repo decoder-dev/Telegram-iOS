@@ -43,7 +43,7 @@ def reveal_log():
         "target=Settings RadioButton frame=(289, 793, 88, 56)\n"
         "steps=10 cache=perBatch native_tap_style=simulator\n"
         "step=tap --label Settings --element-type RadioButton --tap-style simulator --post-delay 0.08\n" +
-        "".join(f"{0.1+i*0.14:.3f} HID event performed successfully.\n" for i in range(10)) +
+        "".join(f"{0.04+i*0.14:.3f} Performing HID event...\n{0.1+i*0.14:.3f} HID event performed successfully.\n" for i in range(10)) +
         "1.400 ✓ Batch completed successfully (10 steps)\n"
         "host_receipt_gaps_seconds=" + ",".join(["0.140"]*9)+"\n"
     )
@@ -176,6 +176,77 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
         disabled[0]["children"][-1]["enabled"]=False
         with self.assertRaises(ValueError):
             self.inspect({**self.fixture(),key:json.dumps(disabled)})
+
+    def test_timing_invalid_recovery_requires_complete_honest_same_target_evidence(self):
+        path="interactions/dark-archive-containment-saved-reveal-input"
+        trace=path+"-timing-invalid"
+        base=reveal_log()
+        # Shift all later starts/receipts by 0.60s, proving a real >0.4
+        # idle interval from receipt 4 to the next actual HID dispatch.
+        lines=base.splitlines()
+        shifted=[]
+        for line in lines:
+            parts=line.split(" ",1)
+            try: time=float(parts[0])
+            except ValueError: shifted.append(line);continue
+            shifted.append(f"{time+(0.6 if time>=0.6 else 0):.3f} {parts[1]}")
+        shifted[-1]="host_receipt_gaps_seconds="+",".join(["0.140"]*3+["0.740"]+["0.140"]*5)
+        stalled="\n".join(shifted)+"\n"
+        fixtures=self.fixture()
+        waited=dict(reason="revealed actual Saved Messages Settings row did not appear",
+                    elapsed_ms=15100,hidden_reads=7,other_reads=0)
+        additions={trace+".log":stalled,trace+".ax.json":fixtures[path+".ax.json"],
+                   trace+".after.ax.json":fixtures[path+".ax.json"],trace+".wait.json":json.dumps(waited)}
+        self.assertEqual(self.inspect({**fixtures,**additions})["native_interactions"],5)
+        for invalid in (
+                {trace+".log":base}, # valid timing can't justify new input
+                {trace+".log":base.replace("0.140,0.140","0.740,0.140",1)}, # forged footer
+                {trace+".log":stalled.replace("1.200 Performing HID event...", "0.600 Performing HID event...")}, # slow event, not idle
+                {trace+".log":stalled.replace("Performing HID event...","missing native dispatch",1)},
+                {trace+".log":stalled.replace("0.100 HID event performed successfully.\n","",1)},
+                {trace+".after.ax.json":json.dumps(settings_tree(node("Devices"),node(SAVED)))},
+                {trace+".after.ax.json":json.dumps(settings_tree(node("Devices"),node("",SAVED_SECRETS[0])))},
+                {trace+".log":stalled.replace("(289, 793, 88, 56)","(280, 793, 88, 56)")},
+                {path+".log":stalled}, # second input invalid even though fixture claims semantic success
+                {trace+".wait.json":json.dumps({**waited,"elapsed_ms":14999})},
+                {trace+".wait.json":json.dumps({**waited,"hidden_reads":0})},
+                {trace+".wait.json":json.dumps({**waited,"other_reads":1})},
+                {trace+".wait.json":json.dumps({**waited,"reason":waited["reason"]+": AX timeout"})},
+                {trace+".unexpected.log":stalled}):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                self.inspect({**fixtures,**additions,**invalid})
+        # At the 402ms rounding margin the first trial is not classified
+        # invalid. Shift later starts/receipts by .322 instead of .600.
+        edge=[]
+        for line in base.splitlines():
+            parts=line.split(" ",1)
+            try: timestamp=float(parts[0])
+            except ValueError: edge.append(line);continue
+            edge.append(f"{timestamp+(.322 if timestamp>=.6 else 0):.3f} {parts[1]}")
+        edge[-1]="host_receipt_gaps_seconds="+",".join(["0.140"]*3+["0.462"]+["0.140"]*5)
+        with self.assertRaises(ValueError):
+            self.inspect({**fixtures,**additions,trace+".log":"\n".join(edge)+"\n"})
+        # A subpixel discrepancy might still match the rounded transcript
+        # header tolerance, but the actual same-target AX geometry must match.
+        changed=json.loads(additions[trace+".after.ax.json"])
+        changed[0]["children"][-1]["frame"]["x"]+=0.125
+        changed_ax=json.dumps(changed)
+        with self.assertRaises(ValueError):
+            self.inspect({**fixtures,**additions,trace+".after.ax.json":changed_ax,
+                          path+".ax.json":changed_ax})
+        for missing in additions:
+            bad={**fixtures,**additions}
+            del bad[missing]
+            with self.assertRaises((KeyError,ValueError)):
+                self.inspect(bad)
+        bad={**fixtures,**additions}
+        results=json.loads(bad["interactions/results.json"])
+        for result in results:
+            if result["scenario"]=="dark-archive-scope-containment":
+                result.update(passed=False,failure="second real trial failed")
+        bad["interactions/results.json"]=json.dumps(results)
+        with self.assertRaises(ValueError):
+            self.inspect(bad)
 
     def test_real_reset_password_target_required_on_every_lock(self):
         # Simulated checker fixtures only. A native run must supply the real AX.

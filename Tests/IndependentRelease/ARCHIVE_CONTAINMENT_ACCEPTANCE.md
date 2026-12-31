@@ -15,9 +15,18 @@ layout interactions, or four exact Signature native Bazel XCTest methods.
    The Archive scenario uses the production password creation prompt, cold
    launch with persisted lock, ten genuine Settings taps using pinned AXe with
    the cached exact enabled native Settings RadioButton target (no semantic
-   activation or retry). Retain the fresh pre-input native AX tree proving that
+   activation or blind retry). Retain the fresh pre-input native AX tree proving that
    Saved Messages is hidden on Settings, the ten HID completion receipts and
-   one batch completion receipt with consistent host receipt cadence. Then
+   one batch completion receipt with consistent host receipt cadence. Only
+   a fully completed first ten-contact attempt with a measured HID idle
+   (>402 archived integer milliseconds from prior receipt to next actual
+   dispatch), no visible row after a clean real 15s wait observing the same
+   hidden Settings target (no empty, wrong-page or failed AX reads), and a
+   fresh unchanged hidden Settings AX target may trigger one new ten-contact
+   trial. Archive its original failed input log, clean timeout receipt and
+   before/after AX along with the final trial and continuous native movie.
+   Partial, malformed, valid-timing semantic, or second failures remain
+   terminal; the production 0.4s gesture detector is unchanged. Then
    require title-only Archive row, cancel both tap and preview
    unlock, real unlock and exit/relock, and separate native Saved Messages
    unlock/cancel/relock. Every actual lock snapshot proving owner reset is

@@ -115,7 +115,7 @@ def verify_reveal_input(log, settings_tree):
     label(settings_tree,"Devices")
     if any(n.get("AXLabel")==SAVED for n in visible(settings_tree)):
         raise ValueError("Saved Messages already visible before native reveal input")
-    forbid(settings_tree,SAVED_SECRETS)
+    forbid(settings_tree,ARCHIVE_SECRETS+SAVED_SECRETS)
     observed=tuple(float(g) for g in frame_match.groups())
     def geometry(node):
         f=node["frame"]
@@ -130,6 +130,7 @@ def verify_reveal_input(log, settings_tree):
             or min(w,h,observed[2],observed[3])<44 or ax>x or ay>y
             or x+w>ax+aw or y+h>ay+ah or y+h/2<ay+ah*0.75):
         raise ValueError("Rapid reveal target does not match native bottom Settings tab")
+    starts=[]
     receipts=[]
     completed=[]
     prev=-1.0
@@ -137,27 +138,34 @@ def verify_reveal_input(log, settings_tree):
         entry=re.fullmatch(r"([0-9]+\.[0-9]{3}) (.*)",item)
         if entry is None:
             raise ValueError("Invalid native reveal transcript timestamp")
-        elapsed=float(entry[1])
-        if not math.isfinite(elapsed) or elapsed<prev:
+        elapsed=int(entry[1].replace(".",""))
+        if elapsed<prev:
             raise ValueError("Non-monotonic native reveal transcript")
         prev=elapsed
+        if "Performing HID event..." in entry[2]:
+            if completed or len(starts)!=len(receipts) or entry[2].count("Performing HID event...")!=1:
+                raise ValueError("Out-of-order or duplicated native reveal dispatch")
+            starts.append(elapsed)
         if "HID event performed successfully." in entry[2]:
-            if completed or entry[2].count("HID event performed successfully.")!=1:
+            if completed or len(starts)!=len(receipts)+1 or entry[2].count("HID event performed successfully.")!=1:
                 raise ValueError("Out-of-order or duplicated native reveal receipt")
             receipts.append(elapsed)
         if entry[2].strip()=="✓ Batch completed successfully (10 steps)":
-            if len(receipts)!=10 or completed:
+            if len(starts)!=10 or len(receipts)!=10 or completed:
                 raise ValueError("Out-of-order or duplicated native reveal batch completion")
             completed.append(elapsed)
-    if len(receipts)!=10 or len(completed)!=1 or completed[0]<receipts[-1]:
+    if len(starts)!=10 or len(receipts)!=10 or len(completed)!=1 or completed[0]<receipts[-1]:
         raise ValueError("Incomplete, duplicate or invalid native reveal receipts")
     gap_match=re.fullmatch(r"host_receipt_gaps_seconds=([0-9]+\.[0-9]{3}(?:,[0-9]+\.[0-9]{3}){8})",lines[-1])
     if gap_match is None:
         raise ValueError("Missing exact native reveal driver cadence")
-    gaps=[float(value) for value in gap_match[1].split(",")]
+    gaps=[int(value.replace(".","")) for value in gap_match[1].split(",")]
     # Receipt timestamps and gaps were independently rounded to milliseconds.
-    if any(not math.isfinite(g) or abs(g-(b-a))>0.002 for g,a,b in zip(gaps,receipts,receipts[1:])):
+    if any(abs(g-(b-a))>2 for g,a,b in zip(gaps,receipts,receipts[1:])):
         raise ValueError("Native reveal driver cadence does not match counted receipts")
+    # Only the elapsed interval after a complete HID submission and before
+    # the next true dispatch is a conservative driver-idle witness.
+    return (x,y,w,h),max(start-end for end,start in zip(receipts,starts[1:]))
 
 
 def verify_archive(trees):
@@ -308,7 +316,27 @@ def verify(artifact,digest,commit,build_id):
             archive_trees={k:ax(f"interactions/{appearance}-archive-containment-{k}") for k in ARCHIVE_CHECKPOINTS}
             for checkpoint in ("archive","saved","management"):
                 trace=f"interactions/{appearance}-archive-containment-{checkpoint}-reveal-input"
-                verify_reveal_input(read(trace+".log").decode(),obj(trace+".ax.json"))
+                fresh_frame,fresh_idle=verify_reveal_input(read(trace+".log").decode(),obj(trace+".ax.json"))
+                stalled=trace+"-timing-invalid"
+                preserved={name for name in z.namelist() if name.startswith(stalled)}
+                if preserved:
+                    required={stalled+".log",stalled+".ax.json",stalled+".after.ax.json",stalled+".wait.json"}
+                    if preserved!=required:
+                        raise ValueError("Incomplete or repeated timing-invalid native trial evidence")
+                    failed_wait=obj(stalled+".wait.json")
+                    if (not isinstance(failed_wait,dict)
+                            or set(failed_wait)!={"reason","elapsed_ms","hidden_reads","other_reads"}
+                            or failed_wait["reason"]!="revealed actual Saved Messages Settings row did not appear"
+                            or type(failed_wait["elapsed_ms"]) is not int or failed_wait["elapsed_ms"]<15000
+                            or type(failed_wait["hidden_reads"]) is not int or failed_wait["hidden_reads"]<1
+                            or type(failed_wait["other_reads"]) is not int or failed_wait["other_reads"]!=0):
+                        raise ValueError("Missing complete clean hidden-row wait evidence")
+                    failed_log=read(stalled+".log").decode()
+                    failed_frame,idle=verify_reveal_input(failed_log,obj(stalled+".ax.json"))
+                    after_frame,_=verify_reveal_input(failed_log,obj(stalled+".after.ax.json"))
+                    if (idle<=402 or fresh_idle>402 or failed_frame!=after_frame or failed_frame!=fresh_frame
+                            or obj(stalled+".after.ax.json")!=obj(trace+".ax.json")):
+                        raise ValueError("Invalid recovery: no proven driver stall on the same hidden Settings target")
             verify_archive(archive_trees)
             verify_individual({k:ax(f"interactions/{appearance}-individual-containment-{k}") for k in INDIVIDUAL_CHECKPOINTS})
         layout="layouts/tablet/"

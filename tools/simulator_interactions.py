@@ -227,14 +227,17 @@ class Simulator:
     def screen(self, timeout=30):
         return json.loads(self.input("describe-ui", "--minimal-keys", timeout=timeout))
 
-    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40, required=None):
+    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40, required=None, observe_read=None):
         deadline = time.monotonic() + timeout
         last_error = None
         while True:
             try:
                 # A nonempty tree distinguishes disappearance from a failed accessibility read.
                 remaining = max(1.0, deadline - time.monotonic())
-                nodes = list(descendants(self.screen(timeout=min(30.0, remaining))))
+                tree = self.screen(timeout=min(30.0, remaining))
+                if observe_read is not None:
+                    observe_read(tree)
+                nodes = list(descendants(tree))
                 candidates = [node for node in nodes if predicate(node) and frame(node)[2] > 0 and frame(node)[3] > 0]
                 if not absent and candidates:
                     return max(candidates, key=lambda node: frame(node)[1]) if bottom else candidates[0]
@@ -2603,12 +2606,52 @@ def containment_reveal_batch(sim, target, log):
     # Host-time HID completion receipts are diagnostics, not proof of iOS
     # recognition. Require the complete receipt and ten real HID submissions,
     # then still require the actual Settings row and gated app flows below.
-    receipts = [elapsed for elapsed,line in lines if "HID event performed successfully." in line]
-    completed = [line for _,line in lines if line.strip()=="✓ Batch completed successfully (10 steps)"]
-    if status != 0 or len(completed)!=1 or len(receipts)!=10:
+    if status != 0:
         raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+    receipts, idle = containment_reveal_dispatches(lines)
     with log.open("a",encoding="utf-8") as stream:
-        stream.write("host_receipt_gaps_seconds="+",".join(f"{b-a:.3f}" for a,b in zip(receipts,receipts[1:]))+"\n")
+        stream.write("host_receipt_gaps_seconds="+",".join(f"{(b-a)/1000:.3f}" for a,b in zip(receipts,receipts[1:]))+"\n")
+    # A previous submit-to-next-start idle gap is stronger evidence than a
+    # completion-to-completion gap (which includes HID execution). Compare
+    # rounded values with a 2ms margin so independently archived logs agree.
+    return max(idle)>402
+
+
+def containment_reveal_dispatches(lines):
+    starts=[]
+    receipts=[]
+    completed=False
+    for elapsed,line in lines:
+        # Use the same exact millisecond representation archived in the log.
+        elapsed=int(f"{elapsed:.3f}".replace(".",""))
+        if "Performing HID event..." in line:
+            if completed or len(starts)!=len(receipts) or line.count("Performing HID event...")!=1:
+                raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+            starts.append(elapsed)
+        if "HID event performed successfully." in line:
+            if completed or len(starts)!=len(receipts)+1 or line.count("HID event performed successfully.")!=1:
+                raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+            receipts.append(elapsed)
+        if line.strip()=="✓ Batch completed successfully (10 steps)":
+            if completed or len(starts)!=10 or len(receipts)!=10:
+                raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+            completed=True
+    if not completed or len(starts)!=10 or len(receipts)!=10:
+        raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+    return receipts,[start-end for end,start in zip(receipts,starts[1:])]
+
+
+def containment_reveal_hidden_settings(tree):
+    target=containment_reveal_target(tree)
+    nodes=list(descendants(tree))
+    secrets=("Заметки о поездке","Robin","Фотографии с поездки — в альбоме.","Offline search fixture",
+             "https://example.com/design","Эскиз интерфейса","Список чатов: системная типографика")
+    if (not any(has_label("Devices")(n) and min(frame(n)[2:])>0 for n in nodes)
+            or any(has_label("Saved Messages")(n) and min(frame(n)[2:])>0 for n in nodes)
+            or any(secret in str(n.get(k) or "") for n in nodes for secret in secrets
+                   for k in ("AXLabel","AXValue","title","AXHint"))):
+        raise AssertionError("Saved Messages was not hidden on the actual Settings page before the reveal")
+    return target
 
 
 def containment_reveal_settings(sim,checkpoint):
@@ -2616,19 +2659,59 @@ def containment_reveal_settings(sim,checkpoint):
     sim.wait("real Settings page",has_label("Devices"))
     settings = sim.wait("actual bottom Settings tab",lambda n: has_label("Settings")(n) and n.get("type")=="RadioButton",bottom=True)
     tree = sim.screen()
-    target = containment_reveal_target(tree)
+    target = containment_reveal_hidden_settings(tree)
     if frame(settings)!=frame(target):
         raise AssertionError("Native Settings tab did not settle")
-    # Each reveal is a fresh production interaction; a row already visible
-    # cannot stand in for the gesture. A real password is still required.
-    nodes = list(descendants(tree))
-    if (not any(has_label("Devices")(n) and min(frame(n)[2:])>0 for n in nodes)
-            or any(has_label("Saved Messages")(n) and min(frame(n)[2:])>0 for n in nodes)):
-        raise AssertionError("Saved Messages was not hidden on the actual Settings page before the reveal")
     trace=sim.output/f"{sim.appearance}-archive-containment-{checkpoint}-reveal-input"
     trace.with_suffix(".ax.json").write_text(json.dumps(tree,ensure_ascii=False),encoding="utf-8")
-    containment_reveal_batch(sim,target,trace.with_suffix(".log"))
+    invalid_timing=containment_reveal_batch(sim,target,trace.with_suffix(".log"))
+    hidden_reads=0
+    other_reads=0
+    def observe_read(tree):
+        nonlocal hidden_reads,other_reads
+        try:
+            observed=containment_reveal_hidden_settings(tree)
+            if frame(observed)!=frame(target):
+                raise AssertionError("Settings tab changed during reveal wait")
+            hidden_reads+=1
+        except AssertionError:
+            other_reads+=1
+    wait_started=time.monotonic_ns()
+    try:
+        sim.wait("revealed actual Saved Messages Settings row",has_label("Saved Messages"),timeout=15,
+                 observe_read=observe_read)
+        return
+    except AssertionError as error:
+        reason=str(error)
+        elapsed_ms=(time.monotonic_ns()-wait_started)//1_000_000
+        if (not invalid_timing or reason!="revealed actual Saved Messages Settings row did not appear"
+                or elapsed_ms<15000 or hidden_reads<1 or other_reads!=0):
+            raise
+    # Exactly one fresh physical trial is allowed, not an app-level retry:
+    # ten paired HID starts/receipts completed but a measured driver idle
+    # interval exceeded the product's unchanged 0.4s window. A valid-timing
+    # semantic failure or partial batch is terminal. Prove no reveal and no
+    # protected content on the same real Settings target before any new input.
+    after=sim.screen()
+    fresh=containment_reveal_hidden_settings(after)
+    if frame(fresh)!=frame(target):
+        raise AssertionError("Settings tab changed after timing-invalid input")
+    stalled=trace.with_name(trace.name+"-timing-invalid")
+    if any(path.exists() for path in (stalled.with_suffix(".log"),stalled.with_suffix(".ax.json"),
+                                      stalled.with_suffix(".after.ax.json"),stalled.with_suffix(".wait.json"))):
+        raise AssertionError("A timing-invalid trial was already recorded")
+    trace.with_suffix(".log").rename(stalled.with_suffix(".log"))
+    trace.with_suffix(".ax.json").rename(stalled.with_suffix(".ax.json"))
+    stalled.with_suffix(".after.ax.json").write_text(json.dumps(after,ensure_ascii=False),encoding="utf-8")
+    stalled.with_suffix(".wait.json").write_text(json.dumps(dict(
+        reason=reason,elapsed_ms=elapsed_ms,hidden_reads=hidden_reads,other_reads=other_reads)),encoding="utf-8")
+    trace.with_suffix(".ax.json").write_text(json.dumps(after,ensure_ascii=False),encoding="utf-8")
+    # The batch itself retains the real 0.45s inter-trial reset and exactly ten
+    # new native touches. The second outcome is terminal, even if stalled.
+    invalid_again=containment_reveal_batch(sim,fresh,trace.with_suffix(".log"))
     sim.wait("revealed actual Saved Messages Settings row",has_label("Saved Messages"),timeout=15)
+    if invalid_again:
+        raise AssertionError("Second native reveal trial also had invalid driver timing")
 
 
 def archive_scope_containment(sim):
