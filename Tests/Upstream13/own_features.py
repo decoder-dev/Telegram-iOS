@@ -1390,26 +1390,44 @@ func exercise() {
     precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == nil)
     ForkLastChatListFilter.setStoredId(0, accountPeerId: c, defaults: defaults)
     precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: defaults) == 0)
-    // Exercise both extremes through both real lookup paths, not a copy of
-    // the conversion expression.
-    for (value, expected) in [(Int.max, Int32.max), (Int.min, Int32.min)] {
-        defaults.set(value, forKey: legacyKey + ".1001")
-        precondition(defaults.integer(forKey: legacyKey + ".1001") == value)
-        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == expected)
+    // UserDefaults on Linux can normalize a machine-word extreme instead
+    // of returning the exact input (Int.max was observed at that boundary).
+    // The nearby out-of-Int32 values are exact overflow witnesses on both
+    // platforms. Machine-word cases separately check the Int that Foundation
+    // actually returns, not an unsupported full-width persistence assumption.
+    func expected(_ actual: Int, fixed: Int32?) -> Int32 {
+        if let fixed {
+            precondition(fixed == Int32.max ? actual > Int(Int32.max) : actual < Int(Int32.min),
+                         "Foundation must deliver a genuine out-of-Int32 value for the clamp witness")
+            return fixed
+        }
+        return Int32(clamping: actual)
+    }
+    let cases: [(Int, Int32?)] = [
+        (Int(Int32.max) + 1, Int32.max), (Int(Int32.min) - 1, Int32.min),
+        (Int.max, nil), (Int.min, nil)
+    ]
+    for (value, fixed) in cases {
+        let scopedKey = legacyKey + ".1001"
+        defaults.set(value, forKey: scopedKey)
+        precondition(defaults.object(forKey: scopedKey) != nil)
+        let scoped = expected(defaults.integer(forKey: scopedKey), fixed: fixed)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == scoped)
         defaults.removeObject(forKey: legacyKey + ".1002")
         defaults.set(value, forKey: legacyKey)
-        precondition(defaults.integer(forKey: legacyKey) == value)
-        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == expected)
         precondition(defaults.object(forKey: legacyKey) != nil)
-        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: defaults) == expected)
-        precondition(defaults.integer(forKey: legacyKey + ".1002") == Int(expected))
+        let legacy = expected(defaults.integer(forKey: legacyKey), fixed: fixed)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == scoped)
+        precondition(defaults.object(forKey: legacyKey) != nil)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: defaults) == legacy)
+        precondition(defaults.integer(forKey: legacyKey + ".1002") == Int(legacy))
         precondition(defaults.object(forKey: legacyKey) == nil)
         precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: untouched, defaults: defaults) == nil)
         precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: defaults) == 0)
     }
 }
 exercise()
-print("Actual folder storage: clamped scoped/legacy Int limits, isolated migration and explicit zero passed")
+print("Actual folder storage: proven Int32 overflow clamps, Foundation-normalized Int limits, isolated migration and explicit zero passed")
 '''
             self.run_swift_fixture(fixture)
 
