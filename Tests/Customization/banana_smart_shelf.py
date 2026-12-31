@@ -158,3 +158,52 @@ assert "Array(all.prefix(BananaFocusFilter.maxSourceChats))" in bookmarks_ui
 assert "recentOnly ? bananaFocusRestrictedPeerIds(engine:" in bookmarks_ui
 assert "checkedIdentities.contains(bookmark.identity)" in bookmarks_ui
 print("Shared local cached restriction flags (known/unknown/both), simulated transition of actual production projection, canonical Dynamic Type font and bounded native destination routes passed. Native Postbox updates are not executed by this host test.")
+
+# This used to be the missing production call: without a first authorized
+# account's latch the factory returned the legacy screen, leaving the shelf
+# unreachable even with correct metadata and privacy policy.
+application = (ROOT / "submodules/TelegramUI/Sources/ApplicationContext.swift").read_text()
+root_controller = (ROOT / "submodules/TelegramUI/Sources/TelegramRootController.swift").read_text()
+shared = (ROOT / "submodules/TelegramUI/Sources/SharedAccountContext.swift").read_text()
+latch_call = "context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)"
+assert application.count(latch_call) == 1
+assert application.index(latch_call) < application.index("self.rootController = TelegramRootController(context: context)")
+assert "self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root)" in root_controller
+assert "if self.chatListV2Enabled == true" in shared and "return ChatListV2Screen(context: context" in shared
+assert "return ChatListControllerImpl(context: context" in shared
+assert "self.immediateExperimentalUISettings.chatListLegacy" in shared
+assert "ChatListV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil" in shared
+assert "ChatListV2SwitchMemory().remembered(accountId: accountId.int64)" in shared
+policy = ROOT / "submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Switch.swift"
+cases = r"""
+import Foundation
+let suite = "SignatureChatListRoute." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+let memory = ChatListV2SwitchMemory(defaults: defaults)
+let account: Int64 = 77
+let rawDefault = ChatListV2Switch.serverKillswitch(hasServerConfiguration: false, appConfigurationValue: { _ in nil })
+precondition(rawDefault == nil)
+precondition(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: rawDefault, rememberedKillswitch: memory.remembered(accountId: account)))
+precondition(!ChatListV2Switch.opensV2(debugOptOut: true, serverKillswitch: rawDefault, rememberedKillswitch: nil))
+let serverDisabled = ChatListV2Switch.serverKillswitch(hasServerConfiguration: true, appConfigurationValue: { _ in false })
+precondition(serverDisabled == true)
+precondition(!ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: serverDisabled, rememberedKillswitch: false))
+memory.remember(true, accountId: account)
+memory.remember(false, accountId: 78)
+precondition(!ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: rawDefault, rememberedKillswitch: memory.remembered(accountId: account)))
+precondition(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: false, rememberedKillswitch: true))
+let latch = ChatListV2Latch()
+precondition(latch.decision == nil)
+precondition(latch.decide { true })
+var recomputed = false
+precondition(latch.decide { recomputed = true; return false })
+precondition(!recomputed)
+print("Chat list default, opt-out, server/remembered override and process latch passed.")
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    main = Path(tmp) / "main.swift"
+    main.write_text(cases)
+    out = Path(tmp) / "route"
+    subprocess.run(["swiftc", str(policy), str(main), "-o", str(out)], check=True)
+    subprocess.run([str(out)], check=True)

@@ -184,6 +184,11 @@ final class AuthorizedApplicationContext {
         self.showCallsTab = showCallsTab
         self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
         
+        // The primary authorized account decides the chat-list implementation
+        // once, before its root's factory can run. The existing latch honors
+        // the stored server/remembered killswitch and the device's legacy
+        // opt-out; later accounts do not replace the process decision.
+        let _ = context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
         self.notificationController = NotificationContainerController(context: context)
         
         self.rootController = TelegramRootController(context: context)
