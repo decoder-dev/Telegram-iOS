@@ -13,8 +13,12 @@ layout interactions, or four exact Signature native Bazel XCTest methods.
    light/dark interactions plus a real iPad master/detail re-selection (five
    total), actual root V2 route markers, native AX, before/after PNG and MP4.
    The Archive scenario uses the production password creation prompt, cold
-   launch with persisted lock, ten genuine Settings taps using pinned AXe
-   rapid batch if supported, title-only Archive row, cancel both tap and preview
+   launch with persisted lock, ten genuine Settings taps using pinned AXe with
+   the cached exact enabled native Settings RadioButton target (no semantic
+   activation or retry). Retain the fresh pre-input native AX tree proving that
+   Saved Messages is hidden on Settings, the ten HID completion receipts and
+   one batch completion receipt with consistent host receipt cadence. Then
+   require title-only Archive row, cancel both tap and preview
    unlock, real unlock and exit/relock, and separate native Saved Messages
    unlock/cancel/relock. It also positively removes the disposable Archive
    password through the authenticated preview after waiting longer than the

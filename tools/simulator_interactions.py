@@ -2543,29 +2543,91 @@ def containment_unlock(sim,title):
     sim.tap_at(x+w/2,y+h/2)
 
 
+def containment_reveal_target(tree):
+    # Match the exact type used by the pinned tool's label filter. The same
+    # cached element must remain the Settings tab for all ten native contacts.
+    candidates = [n for n in descendants(tree)
+                  if has_label("Settings")(n) and n.get("type") == "RadioButton"]
+    if len(candidates) != 1 or candidates[0].get("enabled") is not True:
+        raise AssertionError("Settings tab target not unique or enabled")
+    x,y,w,h = frame(candidates[0])
+    applications = [n for n in descendants(tree) if n.get("type") == "Application"]
+    if len(applications) != 1:
+        raise AssertionError("Settings tab application frame not unique")
+    ax,ay,aw,ah = frame(applications[0])
+    if (min(w,h)<44 or ax>x or ay>y or x+w>ax+aw or y+h>ay+ah
+            or y+h/2<ay+ah*0.75):
+        raise AssertionError("Settings tab target outside the native bottom bar or below 44pt")
+    return candidates[0]
+
+
+def containment_reveal_batch(sim, target, log):
+    # AXe 2.2.0 translates a coordinate tap by fetching the AX tree again.
+    # A single process with ten coordinate steps still has ten slow reads.
+    # The label/type route passes the cached roots into that translation;
+    # the explicitly simulator-style event is native HID DOWN/UP (not AX
+    # semantic activation). A brief post-release delay separates contacts.
+    batch_help = sim.run([sim.axe,"batch","--help"])
+    tap_help = sim.run([sim.axe,"tap","--help"])
+    if (not all(flag in batch_help for flag in ("--step","--ax-cache","--wait-timeout","--verbose"))
+            or not all(flag in tap_help for flag in ("--label","--element-type","--tap-style","--post-delay"))):
+        raise AssertionError("Pinned AXe lacks verified cached native batch support")
+    step = "tap --label Settings --element-type RadioButton --tap-style simulator --post-delay 0.08"
+    command = [sim.axe,"batch","--udid",sim.udid,"--ax-cache","perBatch","--wait-timeout","0","--verbose"]
+    for _ in range(10):
+        command.extend(("--step",step))
+    # Separate the navigation tap (if any) from the production rapid-tap
+    # detector. This changes neither its timing nor its required tap count.
+    time.sleep(0.45)
+    started = time.monotonic()
+    lines = []
+    def capture(stream):
+        for line in stream:
+            lines.append((time.monotonic()-started,line.rstrip()))
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", bufsize=1) as process:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            recorded = pool.submit(capture, process.stdout)
+            try:
+                status = process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            finally:
+                recorded.result()
+                log.write_text(
+                    f"target=Settings RadioButton frame={frame(target)}\nsteps=10 cache=perBatch native_tap_style=simulator\nstep={step}\n"
+                    + "\n".join(f"{elapsed:.3f} {line}" for elapsed,line in lines)+"\n",
+                    encoding="utf-8")
+    # Host-time HID completion receipts are diagnostics, not proof of iOS
+    # recognition. Require the complete receipt and ten real HID submissions,
+    # then still require the actual Settings row and gated app flows below.
+    receipts = [elapsed for elapsed,line in lines if "HID event performed successfully." in line]
+    completed = [line for _,line in lines if line.strip()=="✓ Batch completed successfully (10 steps)"]
+    if status != 0 or len(completed)!=1 or len(receipts)!=10:
+        raise AssertionError("Pinned AXe did not confirm ten complete native tap submissions")
+    with log.open("a",encoding="utf-8") as stream:
+        stream.write("host_receipt_gaps_seconds="+",".join(f"{b-a:.3f}" for a,b in zip(receipts,receipts[1:]))+"\n")
+
+
 def containment_reveal_settings(sim,checkpoint):
     sim.tap("Settings tab",has_label("Settings"),bottom=True)
     sim.wait("real Settings page",has_label("Devices"))
-    settings=sim.wait("actual bottom Settings tab",has_label("Settings"),bottom=True)
-    x,y,w,h=frame(settings)
-    if min(w,h)<44:
-        raise AssertionError("Settings tab target below 44pt")
-    # The production detector allows at most 0.4s between taps. Ten
-    # process launches are not reliable. Use the installed pinned AXe binary's
-    # real batch support, verified from its own help before any touch.
-    try:
-        help_output=sim.run([sim.axe,"batch","--help"])
-    except RuntimeError as error:
-        raise AssertionError("Pinned AXe lacks verified rapid physical batch support") from error
-    if "--step" not in help_output:
-        raise AssertionError("Pinned AXe lacks verified batch --step")
-    step=f"tap -x {round(x+w/2)} -y {round(y+h/2)} --tap-style simulator"
-    command=[sim.axe,"batch","--udid",sim.udid]
-    for _ in range(10):
-        command.extend(("--step",step))
-    output=sim.run(command)
-    (sim.output/f"{sim.appearance}-archive-containment-{checkpoint}-reveal-input.log").write_text(output,encoding="utf-8")
-    # No fixture call, retry of partial input, or changed app gesture timer.
+    settings = sim.wait("actual bottom Settings tab",lambda n: has_label("Settings")(n) and n.get("type")=="RadioButton",bottom=True)
+    tree = sim.screen()
+    target = containment_reveal_target(tree)
+    if frame(settings)!=frame(target):
+        raise AssertionError("Native Settings tab did not settle")
+    # Each reveal is a fresh production interaction; a row already visible
+    # cannot stand in for the gesture. A real password is still required.
+    nodes = list(descendants(tree))
+    if (not any(has_label("Devices")(n) and min(frame(n)[2:])>0 for n in nodes)
+            or any(has_label("Saved Messages")(n) and min(frame(n)[2:])>0 for n in nodes)):
+        raise AssertionError("Saved Messages was not hidden on the actual Settings page before the reveal")
+    trace=sim.output/f"{sim.appearance}-archive-containment-{checkpoint}-reveal-input"
+    trace.with_suffix(".ax.json").write_text(json.dumps(tree,ensure_ascii=False),encoding="utf-8")
+    containment_reveal_batch(sim,target,trace.with_suffix(".log"))
     sim.wait("revealed actual Saved Messages Settings row",has_label("Saved Messages"),timeout=15)
 
 

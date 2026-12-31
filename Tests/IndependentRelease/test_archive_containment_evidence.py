@@ -26,17 +26,38 @@ def locked(heading):
             node("Unlock",ident="archive.unlock.submit"),node("Close",ident="archive.unlock.close")]
 
 
+def settings_tree(*rows):
+    app=node("BananaGram",kind="Application",x=0,w=402)
+    app["frame"].update(y=0,height=874)
+    settings=node("Settings",kind="RadioButton",x=289,w=88)
+    settings["frame"].update(y=793,height=56)
+    app["children"]=[*rows,settings]
+    return [app]
+
+
+def reveal_log():
+    # Synthetic fixture for checker rejection tests, not native input evidence.
+    return (
+        "target=Settings RadioButton frame=(289, 793, 88, 56)\n"
+        "steps=10 cache=perBatch native_tap_style=simulator\n"
+        "step=tap --label Settings --element-type RadioButton --tap-style simulator --post-delay 0.08\n" +
+        "".join(f"{0.1+i*0.14:.3f} HID event performed successfully.\n" for i in range(10)) +
+        "1.400 ✓ Batch completed successfully (10 steps)\n"
+        "host_receipt_gaps_seconds=" + ",".join(["0.140"]*9)+"\n"
+    )
+
+
 def archive_trees():
     trees={
         "before":[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])],
         "ordinary-archive":[node(ARCHIVED)],
         "cold-hidden":[node(PEER)],"relocked":[node(PEER)],
-        "settings-hidden":[node("Devices")],"saved-relocked":[node("Devices")],
+        "settings-hidden":settings_tree(node("Devices")),"saved-relocked":settings_tree(node("Devices")),
         "settings-revealed":[node("Devices"),node(SAVED)],
         "revealed":[node(ARCHIVE)],"tap-cancelled":[node(ARCHIVE)],"preview-cancelled":[node(ARCHIVE)],
         "tap-locked":locked("Archive Is Locked"),"preview-locked":locked("Archive Is Locked"),
         "unlocked":[node(ARCHIVED)],"saved-locked":locked("Saved Messages Are Protected"),
-        "saved-cancelled":[node("Devices")],"saved-unlocked":[node("Links")],
+        "saved-cancelled":settings_tree(node("Devices")),"saved-unlocked":[node("Links")],
         "management-menu":[node("Remove Archive Password")],
         "management-prompt":[node("Remove Archive Password",kind="StaticText"),node("Password",kind="SecureTextField",ident="archive.password.input")],
         "management-removed":[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])],
@@ -85,7 +106,9 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
                 for stage in stages:
                     members[f"interactions/{a}-{stem}-{stage}-route.json"]=json.dumps(route())
             for c in ("archive","saved","management"):
-                members[f"interactions/{a}-archive-containment-{c}-reveal-input.log"]="Batch completed successfully (10 steps)"
+                stem=f"interactions/{a}-archive-containment-{c}-reveal-input"
+                members[stem+".log"]=reveal_log()
+                members[stem+".ax.json"]=json.dumps(settings_tree(node("Devices")))
             for stem,trees in (("archive-containment",archive_trees()),("individual-containment",individual_trees())):
                 for k,v in trees.items():
                     shot(f"interactions/{a}-{stem}-{k}",v)
@@ -117,6 +140,40 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
             del bad[missing]
             with self.assertRaises((KeyError,ValueError)):
                 self.inspect(bad)
+
+    def test_reveal_exact_target_dispatch_and_cadence_binding(self):
+        path="interactions/dark-archive-containment-saved-reveal-input.log"
+        good=reveal_log()
+        for invalid in (
+                "✓ Batch completed successfully (10 steps)",
+                good.replace("RadioButton frame","Button frame"),
+                good.replace("(289, 793, 88, 56)","(201, 793, 88, 56)"),
+                good.replace("native_tap_style=simulator","native_tap_style=physical"),
+                good.replace("--post-delay 0.08","--post-delay 0.18"),
+                good.replace("0.100 HID event performed successfully.\n",""),
+                good.replace("0.100 HID event performed successfully.\n","0.100 HID event performed successfully.\n"*2),
+                good.replace("✓ Batch completed successfully (10 steps)","✓ Batch completed successfully (11 steps)"),
+                good.replace("1.400 ✓","0.200 ✓"),
+                good.replace("1.360 HID event performed successfully.\n1.400 ✓ Batch completed successfully (10 steps)\n",
+                             "1.360 ✓ Batch completed successfully (10 steps)\n1.360 HID event performed successfully.\n"),
+                good.replace("0.140,0.140","0.240,0.140",1),
+                good.replace("0.140,0.140","0.140",1),
+                good.replace("0.240 HID","0.010 HID",1)):
+            with self.subTest(log=invalid),self.assertRaises(ValueError):
+                self.inspect({**self.fixture(),path:invalid})
+        key="interactions/dark-archive-containment-saved-reveal-input.ax.json"
+        bad=self.fixture()
+        del bad[key]
+        with self.assertRaises((KeyError,ValueError)):
+            self.inspect(bad)
+        for invalid_tree in ([node("Devices")],settings_tree(node("Devices"),node(SAVED)),
+                             settings_tree(node("Another page")),settings_tree(node("Devices"),node("",SAVED_SECRETS[0]))):
+            with self.subTest(tree=invalid_tree),self.assertRaises(ValueError):
+                self.inspect({**self.fixture(),key:json.dumps(invalid_tree)})
+        disabled=settings_tree(node("Devices"))
+        disabled[0]["children"][-1]["enabled"]=False
+        with self.assertRaises(ValueError):
+            self.inspect({**self.fixture(),key:json.dumps(disabled)})
 
     def test_wrong_renderer_and_old_visible_content_fail(self):
         bad=copy.deepcopy(route())

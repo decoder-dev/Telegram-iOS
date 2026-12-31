@@ -87,6 +87,71 @@ def password_screen(tree, heading):
     control(tree,"archive.unlock.close",("Button",))
 
 
+def verify_reveal_input(log, settings_tree):
+    """Bind the native UI checkpoint to ten counted physical input receipts.
+
+    Host receipt timing measures the driver, not in-app recognition: the full
+    native revealed-row/password/cancel/relock checkpoints remain mandatory.
+    """
+    lines=log.splitlines()
+    number=r"[0-9]+(?:\.[0-9]+)?"
+    frame_match=re.fullmatch(r"target=Settings RadioButton frame=\(("+number+r"), ("+number+r"), ("+number+r"), ("+number+r")\)",lines[0] if lines else "")
+    if (len(lines)<15 or frame_match is None
+            or lines[1]!="steps=10 cache=perBatch native_tap_style=simulator"
+            or lines[2]!="step=tap --label Settings --element-type RadioButton --tap-style simulator --post-delay 0.08"):
+        raise ValueError("Incorrect native rapid reveal target or command")
+    selected=[n for n in visible(settings_tree) if n.get("AXLabel")=="Settings" and n.get("type")=="RadioButton"]
+    apps=[n for n in visible(settings_tree) if n.get("type")=="Application"]
+    if len(selected)!=1 or selected[0].get("enabled") is not True or len(apps)!=1:
+        raise ValueError("Missing enabled exact native Settings tab or application frame")
+    label(settings_tree,"Devices")
+    if any(n.get("AXLabel")==SAVED for n in visible(settings_tree)):
+        raise ValueError("Saved Messages already visible before native reveal input")
+    forbid(settings_tree,SAVED_SECRETS)
+    observed=tuple(float(g) for g in frame_match.groups())
+    def geometry(node):
+        f=node["frame"]
+        coords=tuple(f.get(k) for k in ("x","y","width","height"))
+        if any(type(c) not in (int,float) or not math.isfinite(c) for c in coords):
+            raise ValueError("Invalid Settings geometry in native AX")
+        return coords
+    x,y,w,h=geometry(selected[0])
+    ax,ay,aw,ah=geometry(apps[0])
+    if (any(not math.isfinite(c) for c in observed)
+            or any(abs(a-b)>0.5 for a,b in zip(observed,(x,y,w,h)))
+            or min(w,h,observed[2],observed[3])<44 or ax>x or ay>y
+            or x+w>ax+aw or y+h>ay+ah or y+h/2<ay+ah*0.75):
+        raise ValueError("Rapid reveal target does not match native bottom Settings tab")
+    receipts=[]
+    completed=[]
+    prev=-1.0
+    for item in lines[3:-1]:
+        entry=re.fullmatch(r"([0-9]+\.[0-9]{3}) (.*)",item)
+        if entry is None:
+            raise ValueError("Invalid native reveal transcript timestamp")
+        elapsed=float(entry[1])
+        if not math.isfinite(elapsed) or elapsed<prev:
+            raise ValueError("Non-monotonic native reveal transcript")
+        prev=elapsed
+        if "HID event performed successfully." in entry[2]:
+            if completed or entry[2].count("HID event performed successfully.")!=1:
+                raise ValueError("Out-of-order or duplicated native reveal receipt")
+            receipts.append(elapsed)
+        if entry[2].strip()=="✓ Batch completed successfully (10 steps)":
+            if len(receipts)!=10 or completed:
+                raise ValueError("Out-of-order or duplicated native reveal batch completion")
+            completed.append(elapsed)
+    if len(receipts)!=10 or len(completed)!=1 or completed[0]<receipts[-1]:
+        raise ValueError("Incomplete, duplicate or invalid native reveal receipts")
+    gap_match=re.fullmatch(r"host_receipt_gaps_seconds=([0-9]+\.[0-9]{3}(?:,[0-9]+\.[0-9]{3}){8})",lines[-1])
+    if gap_match is None:
+        raise ValueError("Missing exact native reveal driver cadence")
+    gaps=[float(value) for value in gap_match[1].split(",")]
+    # Receipt timestamps and gaps were independently rounded to milliseconds.
+    if any(not math.isfinite(g) or abs(g-(b-a))>0.002 for g,a,b in zip(gaps,receipts,receipts[1:])):
+        raise ValueError("Native reveal driver cadence does not match counted receipts")
+
+
 def verify_archive(trees):
     before=trees["before"]
     if ARCHIVED not in text(row(before,ARCHIVE)) or SAVED_SECRETS[0] not in text(row(before,SAVED)):
@@ -232,10 +297,11 @@ def verify(artifact,digest,commit,build_id):
                 for stage in stages:
                     route=obj(f"interactions/{appearance}-{stem}-{stage}-route.json")
                     verify_route(route)
+            archive_trees={k:ax(f"interactions/{appearance}-archive-containment-{k}") for k in ARCHIVE_CHECKPOINTS}
             for checkpoint in ("archive","saved","management"):
-                if not read(f"interactions/{appearance}-archive-containment-{checkpoint}-reveal-input.log").strip():
-                    raise ValueError("Missing actual rapid physical reveal dispatch")
-            verify_archive({k:ax(f"interactions/{appearance}-archive-containment-{k}") for k in ARCHIVE_CHECKPOINTS})
+                trace=f"interactions/{appearance}-archive-containment-{checkpoint}-reveal-input"
+                verify_reveal_input(read(trace+".log").decode(),obj(trace+".ax.json"))
+            verify_archive(archive_trees)
             verify_individual({k:ax(f"interactions/{appearance}-individual-containment-{k}") for k in INDIVIDUAL_CHECKPOINTS})
         layout="layouts/tablet/"
         if not any(re.fullmatch(r"archive-containment tablet com\.apple\.CoreSimulator\.SimDeviceType\.iPad[^ ]* [0-9A-Fa-f-]{36}",line) for line in read("environment.txt").decode().splitlines()):
