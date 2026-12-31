@@ -51,6 +51,7 @@ extension ChatListV2Screen {
                     self.isActivatingSearch = false
                 }
             }
+            @MainActor
             func isCurrentSearch() -> Bool {
                 return self.searchActivationId == activation && !self.scopeContentBlocked && self.effectiveLocation == requestedLocation && ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation
             }
