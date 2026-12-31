@@ -1713,6 +1713,16 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
     }
     
     public private(set) var item: ChatListItem?
+
+    /// The anchor supplied by a row gesture, pointer or VoiceOver More is the row's
+    /// own source node, not the row. A detached source or another child is not valid.
+    public static func currentPreviewItem(for source: ASDisplayNode?, context: AccountContext) -> ChatListItem? {
+        guard let source, let row = source.supernode as? ChatListItemNode,
+              row.contextContainer === source, let item = row.item, item.context === context else {
+            return nil
+        }
+        return item
+    }
     
     private let backgroundNode: ASDisplayNode
     // With avatar glow on, a pinned row's opaque background would cover the glow its neighbours spill

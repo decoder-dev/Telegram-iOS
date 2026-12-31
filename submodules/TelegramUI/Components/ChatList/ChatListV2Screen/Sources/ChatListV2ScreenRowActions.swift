@@ -465,7 +465,8 @@ extension ChatListV2Screen {
             }
         }
         host.activateChatPreview = { [weak self] item, threadId, node, gesture, location in
-            guard let strongSelf = self, let action = strongSelf.beginArchiveRowAction() else {
+            guard let strongSelf = self, ChatListItemNode.currentPreviewItem(for: node, context: strongSelf.context) === item,
+                  let action = strongSelf.beginArchiveRowAction() else {
                 gesture?.cancel()
                 return
             }
@@ -485,10 +486,19 @@ extension ChatListV2Screen {
             case let .groupReference(groupReference):
                 let context = strongSelf.context
                 let navigationController = strongSelf.navigationController
+                // Unlock can refresh the Archive item. Keep the original physical source,
+                // account and group, rather than requiring the previous immutable item.
+                func isCurrentGroupSource(_ source: ASDisplayNode?) -> Bool {
+                    guard let current = ChatListItemNode.currentPreviewItem(for: source, context: context),
+                          case let .groupReference(group) = current.content else {
+                        return false
+                    }
+                    return group.groupId == groupReference.groupId
+                }
                 ensureArchiveUnlocked(context: context, expectedGeneration: action.generation, present: { [weak strongSelf] controller in
                     strongSelf?.present(controller, in: .window(.root))
                 }, completion: { [weak strongSelf, weak node] result in
-                    guard let strongSelf, let node, strongSelf.archiveRowActionIsCurrent(action), let current = (node as? ChatListItemNode)?.item, case let .groupReference(currentGroup) = current.content, currentGroup.groupId == groupReference.groupId else {
+                    guard let strongSelf, let node, strongSelf.archiveRowActionIsCurrent(action), isCurrentGroupSource(node) else {
                         gesture?.cancel()
                         if case .unlocked = result {
                             relockArchiveSessionAfterPreview(context: context, navigationController: navigationController, expectedGeneration: action.generation)
@@ -512,7 +522,7 @@ extension ChatListV2Screen {
                     var presented = false
                     strongSelf.previewLockDisposable.set((archiveFolderLockSignal(context: context)
                     |> deliverOnMainQueue).startStrict(next: { [weak strongSelf, weak node] currentlyProtected in
-                        guard let strongSelf, let node, strongSelf.archiveRowActionIsCurrent(action) else {
+                        guard let strongSelf, let node, strongSelf.archiveRowActionIsCurrent(action), isCurrentGroupSource(node) else {
                             if let strongSelf {
                                 strongSelf.cancelArchivePreview(action, gesture: gesture)
                             }
@@ -567,7 +577,8 @@ extension ChatListV2Screen {
                 var initialPreviewWasUnprotected = false
                 strongSelf.previewLockDisposable.set((archivePeerLockStatusSignal(context: strongSelf.context, peerId: accessPeerId)
                 |> deliverOnMainQueue).startStrict(next: { [weak strongSelf, weak node] protection in
-                    guard let strongSelf, strongSelf.archiveRowActionIsCurrent(action) else {
+                    guard let strongSelf, let node, strongSelf.archiveRowActionIsCurrent(action),
+                          ChatListItemNode.currentPreviewItem(for: node, context: strongSelf.context) === item else {
                         strongSelf?.cancelArchivePreview(action, gesture: gesture)
                         return
                     }
@@ -581,10 +592,6 @@ extension ChatListV2Screen {
                         return
                     }
                     didProcessInitialStatus = true
-                    guard let node, (node as? ChatListItemNode)?.item === item else {
-                        strongSelf.cancelArchivePreview(action, gesture: gesture)
-                        return
-                    }
                     switch protection {
                     case .protected:
                         // Never instantiate history or topics for a protected row's long press.
@@ -650,7 +657,7 @@ extension ChatListV2Screen {
                                 let context = strongSelf.context
                                 Task { @MainActor [weak strongSelf] in
                                     let peerInfoController = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil)
-                                    guard let strongSelf, let peerInfoController, strongSelf.archiveRowActionIsCurrent(action), (node as? ChatListItemNode)?.item === item else {
+                                    guard let strongSelf, let peerInfoController, strongSelf.archiveRowActionIsCurrent(action), ChatListItemNode.currentPreviewItem(for: node, context: strongSelf.context) === item else {
                                         strongSelf?.cancelArchivePreview(action, gesture: gesture)
                                         return
                                     }

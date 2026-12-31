@@ -6,10 +6,32 @@ import unittest
 from zipfile import ZipFile
 
 from Tests.IndependentRelease.signature_unit_evidence import verify
-from Tests.IndependentRelease.archive_lock_unit_evidence import METHODS
+from Tests.IndependentRelease.archive_lock_unit_evidence import METHODS, verify_archive_lock_log
 
 
 class SignatureUnitEvidenceTest(unittest.TestCase):
+    def test_row_source_cases_are_mandatory_and_unique(self):
+        # Synthetic method logs test only the evidence checker. A plausible
+        # summary cannot compensate for an omitted, duplicated or extra case.
+        new_cases = (
+            "RowPreviewSourceTests/testRecognizesOnlyTheExactSourceAndItsCurrentAccount",
+            "RowPreviewSourceTests/testReuseDoesNotKeepTheOldChatOrFollowAnotherRowsSource",
+        )
+        def log(cases):
+            return "".join(
+                f"Test Case '-[ArchiveSessionTests.{suite} {method}]' passed (0.01 seconds).\n"
+                for suite, method in (case.split("/") for case in cases)
+            ) + "Executed 28 tests, with 0 failures (0 unexpected)\n"
+        self.assertEqual(len(METHODS), 28)
+        for case in new_cases:
+            with self.subTest(case=case):
+                self.assertEqual(METHODS.count(case), 1)
+                without = [other for other in METHODS if other != case]
+                for invalid in (without, [*without, without[0]], [*METHODS, case],
+                                [*without, "RowPreviewSourceTests/testUnexpected"]):
+                    with self.assertRaises(ValueError):
+                        verify_archive_lock_log(log(invalid))
+
     def test_native_archive_binding(self):
         sha = "a" * 40
         files = {
@@ -49,7 +71,7 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
             digest = archive(files)
             result = verify(path, digest, sha, "native-id")
             self.assertEqual(result["tests"], 4)
-            self.assertEqual(result["archive_lock_tests"], 26)
+            self.assertEqual(result["archive_lock_tests"], 28)
             for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log","photo-contrast-bazel-testlogs/test.log","photo-contrast-unit.log","legacy-photo-bazel-testlogs/test.log","legacy-photo-unit.log","archive-lock-unit.log","archive-password-flow.log","archive-wiring.log"):
                 digest = archive({**files, changed: "invalid"})
                 with self.assertRaises(ValueError):

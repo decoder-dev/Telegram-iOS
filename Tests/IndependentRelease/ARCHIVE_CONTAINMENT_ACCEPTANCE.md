@@ -7,7 +7,7 @@ layout interactions, or four exact Signature native Bazel XCTest methods.
 1. Run `bananagram-signature-native-unit` on the immutable candidate. The original
    four distinct Bazel cases remain mandatory. The separate macOS
    `Tests/ArchiveLock/run.py` production-session/settings harness must execute all
-   26 exact XCTest methods with zero failures. The extracted password flow and
+   28 exact XCTest methods with zero failures (the original 26 plus two row-source ownership cases). The extracted password flow and
    structural regression checks must also pass; neither is an app-hosted test.
 2. Run `bananagram-sim-qa-archive-containment` on the same SHA. Require four actual
    light/dark interactions plus a real iPad master/detail re-selection (five

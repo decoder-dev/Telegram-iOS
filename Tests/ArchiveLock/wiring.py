@@ -200,6 +200,23 @@ v2 = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/Ch
 v2_group = v2[v2.index("host.groupSelected ="):v2.index("host.deletePeerChat =")]
 assert "ensureArchiveUnlocked(" in v2_group and "expectedGeneration: action.generation" in v2_group and "ChatListControllerImpl(" in v2_group
 v2_preview = v2[v2.index("host.activateChatPreview ="):v2.index("host.openStories =")]
+# Each physical/accessible entry point passes the row's source child; checking that
+# child as if it were the row used to unconditionally cancel the ordinary menu.
+row_source = read("submodules/ChatListUI/Sources/Node/ChatListItem.swift")
+assert "self.addSubnode(self.contextContainer)" in row_source
+for dispatch in (
+    "activateChatPreview?(item, threadId, strongSelf.contextContainer, gesture, nil)",
+    "activateChatPreview?(item, nil, self.contextContainer, nil, point)",
+    "activateChatPreview(item, nil, strongSelf.contextContainer, nil, nil)",
+):
+    assert dispatch in row_source
+forwarding = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageInteractionHost.swift")
+assert "activateChatPreview(item, threadId, node, gesture, location)" in forwarding
+assert "(node as? ChatListItemNode)" not in v2_preview
+assert v2_preview.count("ChatListItemNode.currentPreviewItem(for: node, context: strongSelf.context) === item") == 3
+assert "return group.groupId == groupReference.groupId" in v2_preview
+assert v2_preview.count("isCurrentGroupSource(node)") == 2
+assert "sourceNode: node" in v2_preview
 assert "ensureArchiveUnlocked(" in v2_preview and "relockArchiveSessionAfterPreview(" in v2_preview
 assert "archivePeerLockStatusSignal(" in v2_preview and "previewLockDisposable.set(" in v2_preview
 assert "source: .reference(ChatListV2LockedRowReferenceContentSource" in v2_preview

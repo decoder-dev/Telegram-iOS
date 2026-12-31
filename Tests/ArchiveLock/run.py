@@ -39,4 +39,11 @@ enum DuressPasscodeKeychain { static var storedRevealBlocked = false; static fun
     (tests / 'SessionTests.swift').write_text((root / 'Tests/ArchiveLock/SessionTests.swift').read_text())
     (tests / 'SettingsTests.swift').write_text((root / 'Tests/ArchiveLock/SettingsTests.swift').read_text())
     (tests / 'HiddenAccountsTests.swift').write_text((root / 'Tests/ArchiveLock/HiddenAccountsTests.swift').read_text())
+    # Compile the real row source resolver with only the node/account types stubbed.
+    row = (root / 'submodules/ChatListUI/Sources/Node/ChatListItem.swift').read_text()
+    start = row.index('    public static func currentPreviewItem(')
+    end = row.index('\n    }', start) + len('\n    }')
+    fixture = (root / 'Tests/ArchiveLock/RowPreviewSourceTests.swift').read_text()
+    assert fixture.count('    // INSERT_PRODUCTION_RESOLVER') == 1
+    (tests / 'RowPreviewSourceTests.swift').write_text(fixture.replace('    // INSERT_PRODUCTION_RESOLVER', row[start:end]))
     subprocess.run(['swift', 'test', '--package-path', directory], check=True)

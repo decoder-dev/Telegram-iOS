@@ -34,6 +34,8 @@ METHODS = (
     'ArchiveSettingsTests/testLockTargetsDefaultToBothAndSurviveEveryOtherWrite',
     'ArchiveSettingsTests/testAtLeastOneTargetStaysLockedAndNothingIsLockedWithoutAPassword',
     'ArchiveSettingsTests/testIndividualChatLockPreservesItsScopeAndRoundTrips',
+    'RowPreviewSourceTests/testRecognizesOnlyTheExactSourceAndItsCurrentAccount',
+    'RowPreviewSourceTests/testReuseDoesNotKeepTheOldChatOrFollowAnotherRowsSource',
 )
 CASE_PASS = re.compile(r"Test Case ['\"]-?\[?(?:[\w.]+\.)?(\w+)[. ](test\w+)\]?['\"] passed")
 
