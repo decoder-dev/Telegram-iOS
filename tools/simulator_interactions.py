@@ -1639,7 +1639,17 @@ def ux_next_reminder_roundtrip(sim, row):
 def reply_later_preserves_draft(sim):
     # Registry owns this first, pre-mutation launch so an independent recording
     # and screenshot failure can be classified as a simulator interruption.
+    sim.reply_later_first_bookmarks_launch = False
+    restore = getattr(sim, "reply_later_restore_preference", None)
+    if type(restore) is bool:
+        # A full infrastructure retry may retain the interrupted fixture's
+        # persisted preference. Restore the original via its actual UI before
+        # taking new evidence, then exercise both real transitions again.
+        ux_next_toggle(sim,"Message Bookmarks with Tags",restore,hit="control")
     before = ux_next_toggle(sim,"Message Bookmarks with Tags")
+    if type(restore) is bool and before != restore:
+        raise AssertionError("Original bookmark preference was not restored before complete retry")
+    sim.reply_later_original_preference = before
     sim.snapshot(f"{sim.appearance}-reply-later-setting-before")
     if before:
         # A reseeded disposable fixture may have retained this preference.
@@ -1671,7 +1681,11 @@ def reply_later_preserves_draft(sim):
         ux_next_open_message_menu(sim,snippet)
     ux_next_menu_action(sim,"Reply Later")
     ux_next_require_exact_draft(sim,draft)
+    # This is the only post-mutation marker eligible for the narrowly scoped
+    # QA171 recovery: no bookmark reminder has been selected or scheduled.
+    sim.reply_later_first_bookmarks_launch = True
     sim.launch_screen("bookmarks", sim.appearance)
+    sim.reply_later_first_bookmarks_launch = False
     status = has_label("Status")
     sim.tap("bookmark status", status)
     sim.tap("select Later", has_label("Later"))
@@ -2817,6 +2831,45 @@ def simulator_stopped(failure):
     )))
 
 
+def reply_later_checkpoint_state(path):
+    try:
+        tree=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError):
+        return None
+    values=[str(n.get("AXValue")).lower() for n in descendants(tree)
+            if n.get("AXLabel")=="Message Bookmarks with Tags" and min(frame(n)[2:])>0]
+    if len(values)!=1 or values[0] not in ("on","off","1","0","true","false"):
+        return None
+    return values[0] in ("on","1","true")
+
+
+def reply_later_first_bookmark_interruption(sim,appearance,failure,movie):
+    # QA171: the first real bookmarks screen marker timed out, final video
+    # was zero bytes and independent simctl screenshot attempts both failed.
+    # Require actual pre-mutation preference capture and real confirmed change,
+    # not merely a marker timeout or a failed app/gesture assertion.
+    if (failure!="ui-test-screen.started did not confirm bookmarks" or
+        getattr(sim,"reply_later_first_bookmarks_launch",False) is not True or
+        os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid or
+        not movie.is_file() or movie.stat().st_size!=0):
+        return None
+    prefix=sim.output/f"{appearance}-reply-later-"
+    try:
+        for stage in ("before","enabled"):
+            with Path(str(prefix)+"setting-"+stage+".png").open("rb") as screenshot:
+                if screenshot.read(8)!=b"\x89PNG\r\n\x1a\n":
+                    return None
+    except OSError:
+        return None
+    before=reply_later_checkpoint_state(Path(str(prefix)+"setting-before.json"))
+    enabled=reply_later_checkpoint_state(Path(str(prefix)+"setting-enabled.json"))
+    if type(before) is not bool or enabled is not True or before is not getattr(sim,"reply_later_original_preference",None):
+        return None
+    if any(sim.output.glob(f"{appearance}-reply-later-bookmark.*")) or any(sim.output.glob(f"{appearance}-reply-later-reminder-*")):
+        return None
+    return before
+
+
 def run_test(sim, test, appearance, screen=None):
     deadline=os.environ.get("BANANA_QA_DEADLINE_EPOCH")
     if deadline and time.time()>=int(deadline):
@@ -2846,6 +2899,7 @@ def run_test(sim, test, appearance, screen=None):
         return {"scenario": name, "passed": False, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
 
     capture_stalled = False
+    reply_later_restore = None
     # Finalize the video before asking CoreSimulator for a still from the same display.
     try:
         sim.snapshot(name)
@@ -2859,13 +2913,18 @@ def run_test(sim, test, appearance, screen=None):
             # A disposable simulator must rerun the entire scenario after reboot.
             capture_stalled = failure is None or (screen is not None and failure == f"ui-test-screen.started did not confirm {screen}")
             if test is reply_later_preserves_draft and failure is not None:
-                # QA96 dark: first marker never appeared; final video was 0B
-                # and both independent screenshots timed out. Never qualify a
-                # later marker/gesture failure after the fixture was mutated.
+                # QA96: the first pre-mutation marker, plus failed video and
+                # both screenshots. QA171: the first bookmarks cold launch
+                # has the same independent capture failure, after only an
+                # unsent draft/bookmark. All later markers/gesture failures
+                # remain hard failures, with no automatic replay.
                 movie=sim.output/f"{name}.mp4"
                 capture_stalled=(failure=="ui-test-screen.started did not confirm extras:messagesMore"
                                  and movie.is_file() and movie.stat().st_size==0
                                  and not scenario_started)
+                if not capture_stalled and scenario_started:
+                    reply_later_restore=reply_later_first_bookmark_interruption(sim,appearance,failure,movie)
+                    capture_stalled=type(reply_later_restore) is bool
             if failure and failure.startswith("ui-test-playback.done did not confirm "):
                 movie = sim.output / f"{name}.mp4"
                 capture_stalled = movie.is_file() and movie.stat().st_size == 0
@@ -2879,6 +2938,8 @@ def run_test(sim, test, appearance, screen=None):
         sim.save_audio_diagnostics(name)
     if capture_stalled:
         result["simulator_capture_stalled"] = True
+    if type(reply_later_restore) is bool:
+        result["reply_later_original_preference"] = reply_later_restore
     return result
 
 
@@ -2903,7 +2964,17 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     name = result["scenario"]
     (output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
     movie = output / f"{name}.mp4"
-    if movie.exists():
+    reply_later_restore=result.get("reply_later_original_preference")
+    if test is reply_later_preserves_draft and type(reply_later_restore) is bool:
+        # Save the complete interrupted attempt separately, including partial
+        # recording data/AX. The ordinary exact checkpoint names must be fresh
+        # for a successful complete replay, never filled by stale artifacts.
+        interrupted=output/"interrupted"/name
+        interrupted.mkdir(parents=True,exist_ok=False)
+        for path in output.glob(f"{appearance}-reply-later-*"):
+            if path.is_file() and path.name!=f"{name}-interruption.json":
+                path.rename(interrupted/path.name)
+    elif movie.exists():
         movie.rename(movie.with_suffix(".interrupted"))
     if test in (profile_music_playback, round_video_playback):
         kind = "profile-music" if test is profile_music_playback else "round-video"
@@ -2931,6 +3002,12 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
         sim.seed(free_news=True)
     else:
         sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures), signature_motion=True) if test in (signature_adaptive_navigation, signature_profile_transitions) else sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures))
+    if test is reply_later_preserves_draft and type(reply_later_restore) is bool:
+        sim.reply_later_restore_preference=reply_later_restore
+        try:
+            return run_test(sim,test,appearance,screen)
+        finally:
+            sim.reply_later_restore_preference=None
     return run_test(sim, test, appearance, screen)
 
 
