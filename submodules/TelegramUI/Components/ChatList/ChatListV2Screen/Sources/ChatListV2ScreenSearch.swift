@@ -222,10 +222,18 @@ extension ChatListV2Screen {
         case .chatList:
             accessPeerId = messageId.peerId
         }
-        ensureArchivedPeerAccessible(context: self.context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
+        let context = self.context
+        let originatingNavigation = self.navigationController
+        ensureArchivedPeerAccessible(context: context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
             self?.present(controller, in: .window(.root))
         }, completion: { [weak self] result in
+            let abandonIfProtected = {
+                if case .unlocked = result {
+                    relockArchiveSessionAfterPreview(context: context, navigationController: originatingNavigation, expectedGeneration: action.generation)
+                }
+            }
             guard let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) else {
+                abandonIfProtected()
                 return
             }
             if case .cancelled = result {
@@ -235,6 +243,7 @@ extension ChatListV2Screen {
                 if deactivateOnAction {
                     strongSelf.deactivateSearch(animated: false)
                 }
+                abandonIfProtected()
                 return
             }
             strongSelf.openMessageFromSearchDisposable.set((strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer)
@@ -259,7 +268,11 @@ extension ChatListV2Screen {
                             }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
                         }
                         strongSelf.clearRowHighlight()
+                    } else {
+                        abandonIfProtected()
                     }
+                } else {
+                    abandonIfProtected()
                 }
             }))
         })
@@ -276,10 +289,18 @@ extension ChatListV2Screen {
         case .chatList:
             accessPeerId = peer.id
         }
-        ensureArchivedPeerAccessible(context: self.context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
+        let context = self.context
+        let originatingNavigation = self.navigationController
+        ensureArchivedPeerAccessible(context: context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
             self?.present(controller, in: .window(.root))
         }, completion: { [weak self] result in
+            let abandonIfProtected = {
+                if case .unlocked = result {
+                    relockArchiveSessionAfterPreview(context: context, navigationController: originatingNavigation, expectedGeneration: action.generation)
+                }
+            }
             guard let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) else {
+                abandonIfProtected()
                 return
             }
             if case .cancelled = result {
@@ -289,6 +310,7 @@ extension ChatListV2Screen {
                 if dismissSearch {
                     strongSelf.deactivateSearch(animated: false)
                 }
+                abandonIfProtected()
                 return
             }
             let storedPeer = strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer) |> map { _ -> Void in return Void() }
@@ -302,7 +324,7 @@ extension ChatListV2Screen {
                             relockArchiveSessionAfterPreview(context: strongSelf.context, navigationController: strongSelf.navigationController, expectedGeneration: action.generation)
                             return
                         }
-                        strongSelf.openCommunityView(communityId: peer.id)
+                        strongSelf.openCommunityView(communityId: peer.id, archiveAction: action)
                         strongSelf.clearRowHighlight()
                         return
                     }
@@ -323,7 +345,11 @@ extension ChatListV2Screen {
                             }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
                         }
                         strongSelf.clearRowHighlight()
+                    } else {
+                        abandonIfProtected()
                     }
+                } else {
+                    abandonIfProtected()
                 }
             }))
         })

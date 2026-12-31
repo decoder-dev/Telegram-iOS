@@ -222,7 +222,7 @@ extension ChatListV2Screen {
                                 self.clearRowHighlight()
                                 return
                             }
-                            self.openCommunityView(communityId: peer.id)
+                            self.openCommunityView(communityId: peer.id, archiveAction: action)
                             self.clearRowHighlight()
                             return
                         }
@@ -758,9 +758,18 @@ extension ChatListV2Screen {
 
     }
 
-    func openCommunityView(communityId: EnginePeer.Id) {
-        let controller = self.makeCommunityViewController(communityId: communityId)
-        self.push(controller)
+    func openCommunityView(communityId: EnginePeer.Id, archiveAction: (action: UInt64, generation: UInt64)) {
+        // The row/search's cached-peer fetch may finish after a sync moves
+        // this community into a protected scope. Recheck at the direct push.
+        let _ = (archivePeerLockStatusSignal(context: self.context, peerId: communityId)
+        |> take(1)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] protection in
+            guard let self, self.archiveRowActionIsCurrent(archiveAction), case .notProtected = protection else {
+                return
+            }
+            let controller = self.makeCommunityViewController(communityId: communityId)
+            self.push(controller)
+        })
     }
 
     func makeCommunityViewController(communityId: EnginePeer.Id, mode: CommunityViewScreenMode = .fullscreen) -> ViewController {
