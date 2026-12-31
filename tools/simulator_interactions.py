@@ -2338,24 +2338,79 @@ def signature_studio_roundtrip(sim):
         raise AssertionError("Applied font/corner/merge choices did not survive cold launch")
 
 
+def signature_password_dialog_controls(node,title,action,identifier):
+    """Actual native alert's single identified secure field and action.
+
+    UIKit reports a secure UIAlertController field as TextField in AXe; its
+    value, not the role's spelling, must prove complete masked entry.
+    """
+    if node.get("type") not in ("Sheet","Alert") or not has_label(title)(node):
+        return None
+    sx,sy,sw,sh=frame(node)
+    if sw<=0 or sh<=0:
+        return None
+    def inside(child):
+        x,y,w,h=frame(child)
+        return w>0 and h>0 and sx-1<=x and sy-1<=y and x+w<=sx+sw+1 and y+h<=sy+sh+1
+    children=list(descendants(node.get("children",[])))
+    headings=[n for n in children if n.get("type")=="StaticText" and has_label(title)(n) and inside(n)]
+    fields=[n for n in children if n.get("type") in ("TextField","SecureTextField") and inside(n)]
+    buttons=[n for n in children if n.get("type")=="Button" and has_label(action)(n) and inside(n)]
+    if len(headings)!=1 or len(fields)!=1 or len(buttons)!=1:
+        return None
+    field,button=fields[0],buttons[0]
+    if not has_id(identifier)(field) or not has_label("Password")(field) or field.get("enabled") is not True or button.get("enabled") is not True:
+        return None
+    return field,button
+
+
+def signature_masked_fixture_password(field):
+    # Never include the raw AXValue in a failure or substitute plaintext.
+    return bool(re.fullmatch(r"[•●*]{4}|4 characters?",str(field.get("AXValue") or "")))
+
+
+def signature_password_field_geometry(sheet,field):
+    sx,sy,_,_=frame(sheet)
+    x,y,w,h=frame(field)
+    return x-sx,y-sy,w,h
+
+
+def signature_enter_shelf_password(sim,title,action,identifier):
+    def empty_dialog(n):
+        controls=signature_password_dialog_controls(n,title,action,identifier)
+        return controls is not None and str(controls[0].get("AXValue") or "") in ("","Password")
+    before=sim.wait("actual "+title+" secure input",empty_dialog)
+    field,_=signature_password_dialog_controls(before,title,action,identifier)
+    expected=signature_password_field_geometry(before,field)
+    x,y,w,h=frame(field)
+    sim.tap_at(x+w/2,y+h/2)
+    # This value exists only in an internally created disposable simulator.
+    # Bypass the generic AXe error logger, which can echo the input command,
+    # and never retry an input that may have been partially delivered.
+    try:
+        sim.run([sim.axe,"type","2584","--udid",sim.udid])
+    except (RuntimeError,subprocess.TimeoutExpired) as error:
+        if "Input stopped. Some input may have been sent" not in str(error):
+            raise AssertionError("Secure fixture input failed") from None
+    def masked_dialog(n):
+        controls=signature_password_dialog_controls(n,title,action,identifier)
+        if controls is None or not signature_masked_fixture_password(controls[0]):
+            return False
+        geometry=signature_password_field_geometry(n,controls[0])
+        return all(abs(a-b)<=2.0 for a,b in zip(expected,geometry))
+    after=sim.wait("actual complete masked fixture password",masked_dialog)
+    _,button=signature_password_dialog_controls(after,title,action,identifier)
+    x,y,w,h=frame(button)
+    sim.tap_at(x+w/2,y+h/2)
+
+
 def signature_lock_shelf_chat(sim):
     chat=sim.wait("draft peer in chat list",MARIA)
     x,y,w,h=frame(chat)
     sim.hold_at(x+w/2,y+h/2,duration=1.35)
     sim.tap("lock metadata-bearing chat",has_label("Lock Chat"))
-    sim.wait("actual setup password screen",has_label("Set Chat Password"))
-    def enter(action):
-        field=lambda n: n.get("type") in ("TextField","SecureTextField") and has_text("Password")(n)
-        sim.tap("secure fixture field",field)
-        sim.input("type","2584")
-        def masked(n):
-            if not field(n): return False
-            return bool(re.fullmatch(r"[•●*]{4}|4 characters?",str(n.get("AXValue") or "")))
-        sim.wait("actual complete masked fixture password",masked)
-        sim.tap("confirm lock",has_label(action))
-    enter("Continue")
-    sim.wait("actual password confirmation",has_label("Confirm Password"))
-    enter("Done")
+    signature_enter_shelf_password(sim,"Set Chat Password","Continue","archive.password.input")
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm")
     sim.wait("redacted locked peer",lambda n: MARIA(n) and not has_text("signature shelf draft")(n))
 
 

@@ -23,10 +23,16 @@ presentArchivePasswordAlert(context: context, title: "Set", message: nil, confir
 var duplicateCancelled = 0
 presentArchivePasswordAlert(context: context, title: "Duplicate", message: nil, confirmTitle: "Next", verifyPassword: false, onSuccess: { preconditionFailure("Duplicate prompt unexpectedly succeeded") }, onCancel: { duplicateCancelled += 1 })
 precondition(duplicateCancelled == 1 && presented.count == 1)
+precondition(presented.last?.textFields?.first?.isSecureTextEntry == true)
+precondition(presented.last?.textFields?.first?.accessibilityLabel == ArchiveLockLocalizedString.passwordPlaceholder)
+precondition(presented.last?.textFields?.first?.accessibilityIdentifier == "archive.password.input")
 weak var firstPrompt = presented.last
 submit("password")
 precondition(firstPrompt == nil, "Password prompt retained by its action")
 Queue.drain()
+precondition(presented.last?.textFields?.first?.isSecureTextEntry == true)
+precondition(presented.last?.textFields?.first?.accessibilityLabel == ArchiveLockLocalizedString.passwordPlaceholder)
+precondition(presented.last?.textFields?.first?.accessibilityIdentifier == "archive.password.confirm")
 weak var firstConfirmation = presented.last
 submit("password")
 precondition(firstConfirmation == nil, "Confirmation retained by its action")

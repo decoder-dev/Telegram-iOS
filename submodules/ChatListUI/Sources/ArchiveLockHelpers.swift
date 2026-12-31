@@ -873,6 +873,10 @@ private func presentArchivePasswordAlert(
         alert.addTextField { field in
             field.isSecureTextEntry = true
             field.placeholder = ArchiveLockLocalizedString.passwordPlaceholder
+            // A placeholder disappears on typing; keep the actual secure field's
+            // localized name available to VoiceOver throughout entry.
+            field.accessibilityLabel = ArchiveLockLocalizedString.passwordPlaceholder
+            field.accessibilityIdentifier = "archive.password.input"
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
             field.returnKeyType = .done
@@ -909,6 +913,8 @@ private func presentArchivePasswordAlert(
                         confirm.addTextField { field in
                             field.isSecureTextEntry = true
                             field.placeholder = ArchiveLockLocalizedString.passwordPlaceholder
+                            field.accessibilityLabel = ArchiveLockLocalizedString.passwordPlaceholder
+                            field.accessibilityIdentifier = "archive.password.confirm"
                             field.autocorrectionType = .no
                             field.autocapitalizationType = .none
                         }

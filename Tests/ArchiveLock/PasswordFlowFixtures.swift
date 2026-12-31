@@ -6,6 +6,8 @@ final class UITextField {
     enum Option { case no, none, done }
     var text: String?
     var placeholder: String?
+    var accessibilityLabel: String?
+    var accessibilityIdentifier: String?
     var isSecureTextEntry = false
     var autocorrectionType: Option = .no
     var autocapitalizationType: Option = .none
