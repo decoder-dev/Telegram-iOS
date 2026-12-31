@@ -427,7 +427,7 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
     guard ArchiveLockSession.shared.isLockActive else {
         return
     }
-    guard ArchiveLockSession.shared.isUnlocked || ArchiveLockSession.shared.isRevealed else {
+    guard ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
         return
     }
     if let chatList = leavingController as? ChatListControllerImpl, chatList.previewing {
@@ -441,7 +441,7 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
         guard ArchiveLockSession.shared.isLockActive else {
             return
         }
-        guard ArchiveLockSession.shared.isUnlocked || ArchiveLockSession.shared.isRevealed else {
+        guard ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
             return
         }
         guard archiveLockShouldDismiss(leavingController, archivedPeerIds: archivedPeerIds) else {
@@ -501,7 +501,7 @@ public func relockArchiveSessionAfterPreview(context: AccountContext, navigation
         guard ArchiveLockSession.shared.isLockActive else {
             return
         }
-        guard ArchiveLockSession.shared.isUnlocked || ArchiveLockSession.shared.isRevealed else {
+        guard ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
             return
         }
         let apply: (Set<EnginePeer.Id>) -> Void = { archivedPeerIds in

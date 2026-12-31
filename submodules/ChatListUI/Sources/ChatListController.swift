@@ -1855,7 +1855,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
                     chatListController.navigationPresentation = .master
                     let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf, expectedGeneration: generation) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
-                    if case .archive = groupReference.groupId {
+                    if case .archive = groupReference.groupId, requiresUnlock {
                         let navigationController = strongSelf.navigationController
                         let context = strongSelf.context
                         contextController.dismissed = {

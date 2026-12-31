@@ -191,6 +191,8 @@ assert "ensureArchiveUnlocked(context: context, forSavedMessages: !settings.lock
 preview_relock = helpers[helpers.index("public func relockArchiveSessionAfterPreview("):]
 preview_relock = preview_relock[:preview_relock.index("\npublic func ")]
 assert "HiddenAccountsSession.shared.relock()" in preview_relock, "Hidden accounts close with the Archive preview"
+assert "isExplicitlyRevealed(accountId:" in preview_relock, "Stock Archive's effective visibility must not relock individual-only management"
+
 print("Lock audit fixes: relock on leave, stale generation, Face ID single-flight, password removal, Saved Messages, previews and hashtag search: passed")
 
 # Modern chat-list routes must not lose the legacy lock lifecycle.
