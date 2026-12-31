@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from signature_evidence import CASES, CHECKPOINTS, inspect_signature
+from signature_evidence import CASES, CHECKPOINTS, inspect_signature, verify_shelf_redaction
 from shard_evidence import sha256
 from test_shard_evidence import bundle_parts
 from test_evidence import SHA, PNG, MOV
@@ -42,6 +42,12 @@ def fixture():
         for name,ids in CHECKPOINTS.items():
             stem="interactions/"+a+"-"+name
             out.update({stem+".png":PNG,stem+".json":buttons(ids)})
+            if name in ("signature-shelf-drafts", "signature-shelf-protected"):
+                nodes = json.loads(out[stem+".json"])
+                nodes.append(dict(type="Button", enabled=True, AXLabel="Мария Козлова",
+                                  AXValue="Draft\nsignature shelf draft" if name.endswith("drafts") else None,
+                                  frame=dict(x=0,y=298,width=402,height=74)))
+                out[stem+".json"] = json.dumps(nodes).encode()
             if name in ("signature-nav-expanded","signature-nav-compact","signature-nav-restored"):
                 nodes=[dict(AXIdentifier="chat.title",frame=dict(x=100,y=56,width=166 if name.endswith("compact") else 174,height=60)),
                        dict(AXIdentifier="chat.input",role="AXTextArea",frame=dict(x=86,y=802,width=230,height=44)),
@@ -102,6 +108,17 @@ class SignatureEvidence(unittest.TestCase):
             parts["signature"][key]=json.dumps(nodes).encode()
             issues,_=self.inspect(parts)
             self.assertTrue(any(reason in issue for issue in issues),issues)
+
+    def test_shelf_rejects_old_and_unidentified_protected_rows(self):
+        parts = fixture()["signature"]
+        before = json.loads(parts["interactions/light-signature-shelf-drafts.json"])
+        after = json.loads(parts["interactions/light-signature-shelf-protected.json"])
+        verify_shelf_redaction(before, after)
+        for corrupt in (before, [], after + after, after + [dict(AXHint="signature shelf draft")]):
+            with self.assertRaises(ValueError):
+                verify_shelf_redaction(before, corrupt)
+        with self.assertRaises(ValueError):
+            verify_shelf_redaction(after, after)
 
     def test_baseline_never_optional(self):
         parts=fixture();del parts["light"]["interactions/light-cold-peer-drafts.png"]

@@ -71,6 +71,26 @@ def verify_search_shelf(tree):
         raise ValueError("Search is not above the live shelf")
 
 
+def verify_shelf_redaction(before, after):
+    # This name and these strings belong only to the disposable simulator fixture.
+    def row(tree):
+        rows = [n for n in descendants(tree) if n.get("type") == "Button"
+                and (n.get("AXLabel") or "").split("\n")[0] == "Мария Козлова"]
+        if len(rows) != 1 or not rows[0].get("enabled"):
+            raise ValueError("Expected one actual enabled draft peer row")
+        rect = rows[0].get("frame") or {}
+        if not all(type(rect.get(k)) in (int, float) and math.isfinite(rect[k]) and rect[k] >= 44 for k in ("width", "height")):
+            raise ValueError("Invalid draft peer row geometry")
+        return rows[0]
+    if "signature shelf draft" not in (row(before).get("AXValue") or ""):
+        raise ValueError("Missing unprotected draft control")
+    row(after)
+    if any(secret in str(n.get(k) or "") for n in descendants(after)
+           for k in ("AXLabel", "AXValue", "title", "AXHint")
+           for secret in ("signature shelf draft", "Как идёт работа над новым дизайном")):
+        raise ValueError("Protected preview exposed in native chat list")
+
+
 def verify_adaptive_geometry(trees):
     def one(nodes,identifier):
         found=[n for n in descendants(nodes) if identifier in (n.get("AXIdentifier"),n.get("AXUniqueId"))]
@@ -184,6 +204,7 @@ def inspect_signature(paths, commit, sums, ids):
                     verify_adaptive_geometry([report(f"interactions/{a}-signature-nav-{stage}.json") for stage in ("expanded","compact","restored")])
                     verify_pin_native(report(f"interactions/{a}-signature-dialogue-pinned.json"))
                     verify_search_shelf(report(f"interactions/{a}-signature-shelf-important.json"))
+                    verify_shelf_redaction(report(f"interactions/{a}-signature-shelf-drafts.json"), report(f"interactions/{a}-signature-shelf-protected.json"))
                 except ValueError as exc:
                     issues.append("Signature actual adaptive proof "+a+": "+str(exc))
                 for stage in ("initial","cold"):

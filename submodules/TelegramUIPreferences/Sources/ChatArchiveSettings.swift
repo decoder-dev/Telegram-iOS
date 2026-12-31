@@ -247,6 +247,13 @@ public final class ArchiveLockSession {
         return self.unlocked && self.passwordBindingAccountPeerId == accountPeerId
     }
     
+    /// A retained list page belongs to a specific login record, even if the peer later logs in again.
+    public func isUnlocked(accountId: Int64, accountPeerId: EnginePeer.Id) -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.unlocked && self.passwordBindingAccountId == accountId && self.passwordBindingAccountPeerId == accountPeerId
+    }
+
     /// Whether the session is bound to this account. A correct password entered while a relock happened in between
     /// (Control Center, the password field's Face ID AutoFill, a banner) still belongs to this account.
     public func isBound(accountPeerId: EnginePeer.Id) -> Bool {

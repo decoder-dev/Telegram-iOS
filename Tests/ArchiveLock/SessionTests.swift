@@ -75,6 +75,24 @@ final class ArchiveSessionTests: XCTestCase {
         XCTAssertFalse(session.isUnlocked(accountPeerId: account), "A rebind forgets the previous account")
     }
 
+    func testVisibleRowUnlockRequiresMatchingRecordAndPeer() {
+        let session = ArchiveLockSession.shared
+        let account = EnginePeer.Id(9001)
+        session.bindPasswordProtection(accountId: 9101, accountPeerId: account, isPasswordConfigured: .single(true))
+        XCTAssertFalse(session.isUnlocked(accountId: 9101, accountPeerId: account))
+        session.unlock()
+        XCTAssertTrue(session.isUnlocked(accountId: 9101, accountPeerId: account))
+        XCTAssertFalse(session.isUnlocked(accountId: 9101, accountPeerId: EnginePeer.Id(9002)))
+        XCTAssertFalse(session.isUnlocked(accountId: 9102, accountPeerId: account))
+        session.bindPasswordProtection(accountId: 9102, accountPeerId: account, isPasswordConfigured: .single(true))
+        XCTAssertFalse(session.isUnlocked(accountId: 9102, accountPeerId: account))
+        session.unlock()
+        XCTAssertFalse(session.isUnlocked(accountId: 9101, accountPeerId: account))
+        XCTAssertTrue(session.isUnlocked(accountId: 9102, accountPeerId: account))
+        session.relock()
+        XCTAssertFalse(session.isUnlocked(accountId: 9102, accountPeerId: account))
+    }
+
     func testAtoBtoADoesNotCarryTheUnlockOfAnIdenticalPeerId() {
         let session = ArchiveLockSession.shared
         let peer = EnginePeer.Id(77001)
