@@ -263,7 +263,8 @@ final class ChatListV2SmartShelfComponent: Component {
             self.state = state
             let background = component.theme.chatList.backgroundColor.withAlphaComponent(1.0)
             self.backgroundColor = background
-            let foreground = component.theme.list.itemAccentColor.readableThemeColor(on: background, minimumRatio: 4.5)
+            // Leave headroom for the navigation shadow over the shelf and 8-bit rendering.
+            let foreground = component.theme.list.itemAccentColor.readableThemeColor(on: background, minimumRatio: 4.7)
             let font = UIFont.systemFont(ofSize: CGFloat(BananaSmartShelfLayout.fontPointSize(appResolvedSize: Double(component.baseFontSize), preferredSubheadlineSize: Double(UIFont.preferredFont(forTextStyle: .subheadline).pointSize))), weight: .semibold)
             let width = availableSize.width
             let count = component.destinations.count

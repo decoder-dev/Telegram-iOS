@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable contract for tinted theme semantic ink and the expanded avatar scrim.
+"""Portable contrast contracts for tinted ink, shelf labels and the expanded avatar scrim.
 Native UIKit colors and rendered contrast are independently covered by LiquidThemeTests and QA.
 """
 from pathlib import Path
@@ -38,6 +38,20 @@ def adjust(ink,alpha,surface,minimum):
         if ratio(mix(ink,endpoint,mid),surface)>=minimum:hi=mid
         else:lo=mid
     return mix(ink,endpoint,hi),1
+# Neutral Light on the simulator: solid Important text reached 4.47:1 over
+# the navigation shadow, despite passing 4.5 on the unshadowed shelf. Check
+# the shelf's actual foreground call against that rendered surface variation.
+shelf = (root / 'submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2SmartShelf.swift').read_text()
+target = re.search(r'let foreground = component\.theme\.list\.itemAccentColor\.readableThemeColor\(on: background, minimumRatio: ([0-9.]+)\)', shelf)
+assert target and 'button.setTitleColor(foreground, for: .normal)' in shelf
+white = (1.,) * 3
+for blue in (238, 239):  # Two measured solid 3x3 glyph samples on #fefefe.
+    ink = (0., 114 / 255, blue / 255)
+    assert ratio(ink, white) >= 4.5 > ratio(ink, (254 / 255,) * 3)
+    adjusted, alpha = adjust(ink, 1., white, float(target.group(1)))
+    rendered = tuple(round(channel * 255) / 255 for channel in adjusted)
+    assert alpha == 1. and ratio(rendered, (253 / 255,) * 3) >= 4.5
+
 def tint(hsv,h,s,v):
     return colorsys.hsv_to_rgb(*(max(0,min(1,x*y)) for x,y in zip(hsv,(h,s,v))))
 for rgb in itertools.product((0,.05,.18,.33,.52,.7,.85,1),repeat=3):
@@ -69,4 +83,4 @@ assert profile.count('expandedTitleScrimNode, alpha: 0.0')==2
 assert ratio((1,1,1),(.17,.17,.17))>=4.5
 assert 1.05/(.17+.05)>=4.5
 assert 1.05/(.12+.05)>=4.5
-print('Tinted dark semantic roles, 512 RGB accent combinations, composited alpha and profile title scrim contracts passed (UIKit/rendering unverified).')
+print('Tinted dark semantic roles, 512 RGB accent combinations, shelf shadow headroom, composited alpha and profile title scrim contracts passed (UIKit/rendering unverified).')
