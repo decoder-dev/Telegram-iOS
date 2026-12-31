@@ -189,6 +189,31 @@ precondition(firstChatLockSuccess && archiveSettings.isPasswordConfigured)
 precondition(archiveSettings.individuallyLockedPeers == [firstChat])
 precondition(!archiveSettings.locksArchive && !archiveSettings.locksSavedMessages)
 print("First chat lock protects only the selected chat: passed")
+
+// Actual extracted confirmation code: a rebind while the second secure prompt
+// is visible cannot overwrite the old verifier or unlock the other account.
+let mockSession = ArchiveLockSession.shared
+let originalPassword = ArchivePasswordKeychain.stored
+let originalUnlockCount = mockSession.unlockCount
+var staleResult: Bool? = nil
+setArchivePassword(context: context, expectedGeneration: mockSession.authorizationGeneration, present: { _ in }, completion: { staleResult = $0 })
+submit("obsolete-password"); Queue.drain()
+mockSession.accountId = 2
+mockSession.authorizationGeneration += 1
+submit("obsolete-password"); Queue.drain()
+precondition(staleResult == false && ArchivePasswordKeychain.stored == originalPassword)
+precondition(mockSession.unlockCount == originalUnlockCount && activePasswordPrompts.isEmpty)
+mockSession.accountId = 1
+mockSession.authorizationGeneration += 1
+
+// Management-mode password replacement authenticates without opening other
+// private chats in the process session.
+var managementResult = false
+setArchivePassword(context: context, expectedGeneration: mockSession.authorizationGeneration, unlockSession: false, present: { _ in }, completion: { managementResult = $0 })
+submit("management-password"); Queue.drain(); submit("management-password"); Queue.drain()
+precondition(managementResult && ArchivePasswordKeychain.stored == "management-password")
+precondition(mockSession.unlockCount == originalUnlockCount)
+print("Obsolete confirmation cannot write/unlock; management-only proof does not open session: passed")
 '''
 with tempfile.TemporaryDirectory(prefix='archive-password-flow-') as tmp:
     path = pathlib.Path(tmp) / 'main.swift'

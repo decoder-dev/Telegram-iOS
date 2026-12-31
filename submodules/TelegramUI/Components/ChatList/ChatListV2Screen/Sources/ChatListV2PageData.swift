@@ -70,11 +70,45 @@ private func chatListV2TopRows(_ displayEntries: [ChatListNodeEntry]) -> [ChatLi
     return rows
 }
 
+/// The same stored targets and scoped unlock drive every V2 row and sub-list.
+private struct ChatListV2ArchiveRows: Equatable {
+    let hidden: Bool
+    let folder: ArchiveFolderPresentation
+    let archiveLocked: Bool
+    let savedMessagesLocked: Bool
+    let lockedPeers: Set<EnginePeer.Id>
+}
+
+private struct ChatListV2ArchiveMembership: Equatable {
+    let candidates: Set<EnginePeer.Id>
+    let archived: Set<EnginePeer.Id>
+}
+
+/// Include alternate row sources and the parent of a topics/side list. One
+/// bounded batched subscription, never individual per-row reads or a full archive scan.
+private func chatListV2ArchiveCandidates(view: EngineChatList, state: ChatListNodeState, location: ChatListControllerLocation) -> Set<EnginePeer.Id> {
+    var peers = Set(view.items.map { $0.renderedPeer.peerId })
+    peers.formUnion(view.additionalItems.map { $0.item.renderedPeer.peerId })
+    peers.formUnion(state.foundPeers.map { $0.0.id })
+    // Protected Archive suppresses contact suggestions altogether. Never
+    // enumerate the account's complete contacts list to compute membership.
+    switch location {
+    case let .forum(peerId), let .savedMessagesChats(peerId):
+        peers.insert(peerId)
+    case .chatList:
+        break
+    }
+    return peers
+}
+
 /// What the animation policy compares between a page's updates, read on the page's queue only.
 private final class ChatListV2AnimationHistory {
     var facts: ChatListV2AnimationFacts<ChatListNodeState.ItemId>?
     var list: EngineChatList?
     var filter: ChatListFilter?
+    var archiveRows: ChatListV2ArchiveRows?
+    var archiveMembership: ChatListV2ArchiveMembership?
+    var scopeBlocked = false
 }
 
 /// A folder's definition change as the transition reads it (Trans:186-199): only its pinned chats, or more.
@@ -209,7 +243,7 @@ final class ChatListV2PageData {
         let accountPeerId = context.account.peerId
         let account = context.account
         // Each view with the request it answers (and so the folder definition it was read with).
-        let views = self.locationRequest.get()
+        let rawViews = self.locationRequest.get()
         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, Request), NoError> in
             var navigationCount = ChatListV2Window.navigationCount
             #if DEBUG
@@ -231,19 +265,35 @@ final class ChatListV2PageData {
             #endif
             return view
         }
+        let views = Promise(initializeOnFirstAccess: rawViews).get()
         // Read lock membership from the same account preference as archive visibility.
         // A page must not emit its first rows with an assumed empty protection set.
         let archiveSettings = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
         |> map { view -> ChatArchiveSettings in
             return view?.get(ChatArchiveSettings.self) ?? .default
         }
-        let archiveRows = combineLatest(archiveSettings, ArchiveLockSession.shared.unlockedSignal)
-        |> map { settings, unlocked -> (hidden: Bool, lockedPeers: Set<EnginePeer.Id>) in
-            // Never apply an unlock belonging to another account or an older login.
-            let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: accountPeerId)
-            return (settings.isHiddenByDefault, settings.isPasswordConfigured && !authorized ? settings.individuallyLockedPeers : [])
+        let fullyHideArchive = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { $0.hideArchive }
+        |> distinctUntilChanged
+        let archiveRowsSignal = combineLatest(archiveSettings, archivePasswordProtectionSignal(context: context), ArchiveLockSession.shared.unlockedSignal, ArchiveLockSession.shared.folderPresentationSignal, ArchiveLockSession.shared.authorizationGenerationSignal, fullyHideArchive)
+        |> map { settings, passwordProtected, unlocked, _, _, fullyHideArchive -> ChatListV2ArchiveRows in
+            let accountId = context.account.id.int64
+            // Never borrow another login's unlock or ten-tap reveal.
+            let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
+            let revealed = ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: accountPeerId)
+            let protected = settings.isPasswordConfigured || passwordProtected
+            let folderProtected = protected && settings.locksArchive
+            let folderPresentation: ArchiveFolderPresentation = folderProtected ? (revealed ? .expanded : .omitted) : (fullyHideArchive ? .omitted : .expanded)
+            return ChatListV2ArchiveRows(
+                hidden: settings.isHiddenByDefault,
+                folder: folderPresentation,
+                archiveLocked: folderProtected && !authorized,
+                savedMessagesLocked: protected && settings.locksSavedMessages && !authorized,
+                lockedPeers: protected && !authorized ? settings.individuallyLockedPeers : []
+            )
         }
-        |> distinctUntilChanged(isEqual: { $0.hidden == $1.hidden && $0.lockedPeers == $1.lockedPeers })
+        |> distinctUntilChanged
+        let archiveRows = Promise(initializeOnFirstAccess: archiveRowsSignal).get()
         // As `ChatListNode` reads them: the folder tags rows show, and whether the account is premium.
         let chatListFilters: Signal<[ChatListFilter]?, NoError> = combineLatest(
             context.engine.peers.updatedChatListFilters(),
@@ -310,7 +360,11 @@ final class ChatListV2PageData {
         // A short root list (under five chats) lists the contacts below its chats, by last seen (CLN:2265-2322).
         let contacts: Signal<[ChatListContactPeer], NoError>
         if case .chatList(groupId: .root) = location, filter == nil, case .chatList = mode, !isSideList {
-            contacts = ApplicationSpecificNotice.displayChatListContacts(accountManager: context.sharedContext.accountManager)
+            contacts = combineLatest(
+                ApplicationSpecificNotice.displayChatListContacts(accountManager: context.sharedContext.accountManager),
+                archiveRows |> map { $0.archiveLocked } |> distinctUntilChanged
+            )
+            |> map { dismissed, locked in dismissed || locked }
             |> distinctUntilChanged
             |> mapToSignal { value -> Signal<[ChatListContactPeer], NoError> in
                 if value {
@@ -361,12 +415,47 @@ final class ChatListV2PageData {
             contacts = .single([])
         }
         let extras = combineLatest(sideListParentPeer, displayArchiveIntro, contacts)
+        let archiveCandidates = combineLatest(views, interactionHost.statePromise.get())
+        |> map { viewAndRequest, state in
+            return chatListV2ArchiveCandidates(view: viewAndRequest.0.list, state: state, location: location)
+        }
+        |> distinctUntilChanged
+        let archiveMembership = archiveRows
+        |> map { $0.archiveLocked }
+        |> distinctUntilChanged
+        |> mapToSignal { locked -> Signal<Set<EnginePeer.Id>, NoError> in
+            return locked ? archiveCandidates : .single([])
+        }
+        |> distinctUntilChanged
+        |> mapToSignal { candidates -> Signal<ChatListV2ArchiveMembership, NoError> in
+            // Explicit cap beyond the normal 50/160-row request window plus
+            // selected/promo rows. An unexpectedly large window remains closed.
+            if candidates.isEmpty || candidates.count > 512 {
+                return .single(ChatListV2ArchiveMembership(candidates: [], archived: []))
+            }
+            return context.engine.data.subscribe(EngineDataMap(candidates.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)))
+            |> map { groups in
+                var archived = Set<EnginePeer.Id>()
+                for peerId in candidates {
+                    guard let group = groups[peerId] else {
+                        // Missing proof is not permission to show a protected chat.
+                        archived.insert(peerId)
+                        continue
+                    }
+                    if group == .archive {
+                        archived.insert(peerId)
+                    }
+                }
+                return ChatListV2ArchiveMembership(candidates: candidates, archived: archived)
+            }
+            |> distinctUntilChanged
+        }
 
         let animationHistory = ChatListV2AnimationHistory()
         let rowRefresh = ChatListV2RowRefresh<ChatListV2RowRefreshInputs>()
         let removingItemId = interactionHost.removingItemId
-        self.disposable = (combineLatest(queue: self.queue, views, archiveRows, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, extras)
-        |> map { [weak interactionHost] viewAndRequest, archiveRows, state, sideInsets, chatListFilters, isPremium, extras -> (ChatListV2PageUpdate, Request)? in
+        self.disposable = (combineLatest(queue: self.queue, views, archiveRows, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, extras, archiveMembership)
+        |> map { [weak interactionHost] viewAndRequest, archiveRows, state, sideInsets, chatListFilters, isPremium, extras, archiveMembership -> (ChatListV2PageUpdate, Request)? in
             let hideArchivedFolderByDefault = archiveRows.hidden
             let (sideListParentPeer, displayArchiveIntro, contacts) = extras
             guard let interaction = interactionHost?.interaction else {
@@ -381,10 +470,41 @@ final class ChatListV2PageData {
                     return nil
                 }
             }
-            var (entries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: nil, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: isMainTab, individuallyLockedPeers: archiveRows.lockedPeers)
-            if isSideList, case .savedMessagesChats = location, let sideListParentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: entries, parentPeer: sideListParentPeer) {
-                entries.append(allThreadsEntry)
-                entries.sort()
+            let candidates = archiveRows.archiveLocked ? chatListV2ArchiveCandidates(view: update.list, state: state, location: location) : []
+            let membershipResolved = candidates == archiveMembership.candidates
+            let archived = archiveRows.archiveLocked ? archiveMembership.archived : []
+            let scopeBlocked: Bool
+            switch location {
+            case .chatList(.archive):
+                scopeBlocked = archiveRows.archiveLocked
+            case .chatList(.root):
+                scopeBlocked = false
+            case let .forum(parentPeerId), let .savedMessagesChats(parentPeerId):
+                scopeBlocked = (parentPeerId == accountPeerId && archiveRows.savedMessagesLocked) || archiveRows.lockedPeers.contains(parentPeerId) || archived.contains(parentPeerId)
+            }
+            var (entries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: nil, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: archiveRows.archiveLocked ? [] : contacts, accountPeerId: accountPeerId, isMainTab: isMainTab, omitArchiveFolder: archiveRows.folder == .omitted, forceArchiveCollapsed: archiveRows.folder == .collapsing, redactArchiveFolderContents: archiveRows.archiveLocked, hideSavedMessages: archiveRows.savedMessagesLocked, individuallyLockedPeers: archiveRows.lockedPeers)
+            if scopeBlocked || !membershipResolved {
+                // While the batched membership result belongs to a previous window, publish
+                // no content at all rather than showing new rows from an unverified window.
+                entries.removeAll()
+                isLoading = !membershipResolved
+            } else {
+                // A custom folder and contact suggestions may otherwise bring an archived
+                // peer back into the root list despite the secret Archive being omitted.
+                entries.removeAll(where: { entry in
+                    switch entry {
+                    case let .PeerEntry(data):
+                        return archived.contains(data.peer.peerId) || (archiveRows.savedMessagesLocked && data.peer.peerId == accountPeerId)
+                    case let .ContactEntry(data):
+                        return archived.contains(data.peer.id) || archiveRows.lockedPeers.contains(data.peer.id) || (archiveRows.savedMessagesLocked && data.peer.id == accountPeerId)
+                    default:
+                        return false
+                    }
+                })
+                if isSideList, case let .savedMessagesChats(parentPeerId) = location, !(parentPeerId == accountPeerId && archiveRows.savedMessagesLocked), let sideListParentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: entries, parentPeer: sideListParentPeer) {
+                    entries.append(allThreadsEntry)
+                    entries.sort()
+                }
             }
             // The entries run bottom to top (ListView's index order); the list's array is top to bottom.
             let displayEntries = Array(entries.reversed())
@@ -414,7 +534,7 @@ final class ChatListV2PageData {
             var preloadItems: [ChatHistoryPreloadItem] = []
             if isMainTab && !update.list.hasLater {
                 for entry in displayEntries {
-                    if case let .PeerEntry(peerEntry) = entry, peerEntry.promoInfo == nil, case let .chatList(index) = peerEntry.index {
+                    if case let .PeerEntry(peerEntry) = entry, !archiveRows.lockedPeers.contains(peerEntry.peer.peerId), peerEntry.promoInfo == nil, case let .chatList(index) = peerEntry.index {
                         var hasUnread = false
                         if let combinedReadState = peerEntry.readState {
                             hasUnread = combinedReadState.count > 0
@@ -432,7 +552,12 @@ final class ChatListV2PageData {
             // interactive; a new view, `.UpdateVisible` and `.FillHole` are not.
             let facts = chatListV2AnimationFacts(entries: entries, isLoading: isLoading, state: state, location: location, hidesArchiveByDefault: hideArchivedFolderByDefault)
             let isInteractive = animationHistory.list === update.list || update.type == .Generic
-            let isAnimated = chatListV2AnimatesUpdate(previous: animationHistory.facts, current: facts, removing: removingItemId.with { $0 }, isInteractive: isInteractive, folderChange: animationHistory.facts == nil ? .same : chatListV2FolderChange(from: animationHistory.filter, to: viewFilter))
+            let privacyChanged = (animationHistory.archiveRows.map { $0.archiveLocked != archiveRows.archiveLocked || $0.savedMessagesLocked != archiveRows.savedMessagesLocked || $0.lockedPeers != archiveRows.lockedPeers } ?? false)
+                || animationHistory.archiveMembership != archiveMembership || animationHistory.scopeBlocked != scopeBlocked
+            let isAnimated = !privacyChanged && chatListV2AnimatesUpdate(previous: animationHistory.facts, current: facts, removing: removingItemId.with { $0 }, isInteractive: isInteractive, folderChange: animationHistory.facts == nil ? .same : chatListV2FolderChange(from: animationHistory.filter, to: viewFilter))
+            animationHistory.archiveRows = archiveRows
+            animationHistory.archiveMembership = archiveMembership
+            animationHistory.scopeBlocked = scopeBlocked
             animationHistory.facts = facts
             animationHistory.list = update.list
             animationHistory.filter = viewFilter
@@ -444,7 +569,7 @@ final class ChatListV2PageData {
             }
 
             let smartShelfSource: EngineChatList?
-            if case .chatList(.root) = location, viewFilter == nil, !isSideList, !request.unreadOnly, !update.list.hasLater, !update.list.isLoading {
+            if membershipResolved, !scopeBlocked, case .chatList(.root) = location, viewFilter == nil, !isSideList, !request.unreadOnly, !update.list.hasLater, !update.list.isLoading {
                 smartShelfSource = update.list
             } else {
                 smartShelfSource = nil

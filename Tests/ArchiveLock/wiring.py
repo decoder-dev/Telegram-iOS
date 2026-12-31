@@ -162,7 +162,8 @@ print("Archive lock entry points, recovery, biometrics, cooldown clamp, notifica
 
 # 2026-11-06 lock audit: each of these was a way the lock failed on a real device.
 helpers = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
-assert helpers.count("ArchiveLockSession.shared.isBound(accountPeerId: context.account.peerId)") >= 2, "A correct password or Face ID after a mid-prompt relock must still unlock"
+assert helpers.count("ArchiveLockSession.shared.isBound(accountPeerId: accountPeerId)") >= 2, "Legacy same-account password/Face ID prompt compatibility must remain"
+assert "unlock(accountId: accountId, accountPeerId: accountPeerId, generation: expectedGeneration)" in helpers, "Strict V2 prompt must atomically bind the real login and generation"
 assert "archiveBiometricsInFlight" in helpers, "Face ID must run once at a time per account"
 remove = helpers[helpers.index("public func removeArchivePassword("):]
 remove = remove[:remove.index("\npublic func ")]
@@ -191,3 +192,23 @@ preview_relock = helpers[helpers.index("public func relockArchiveSessionAfterPre
 preview_relock = preview_relock[:preview_relock.index("\npublic func ")]
 assert "HiddenAccountsSession.shared.relock()" in preview_relock, "Hidden accounts close with the Archive preview"
 print("Lock audit fixes: relock on leave, stale generation, Face ID single-flight, password removal, Saved Messages, previews and hashtag search: passed")
+
+# Modern chat-list routes must not lose the legacy lock lifecycle.
+v2 = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift")
+v2_group = v2[v2.index("host.groupSelected ="):v2.index("host.deletePeerChat =")]
+assert "ensureArchiveUnlocked(" in v2_group and "expectedGeneration: action.generation" in v2_group and "ChatListControllerImpl(" in v2_group
+v2_preview = v2[v2.index("host.activateChatPreview ="):v2.index("host.openStories =")]
+assert "ensureArchiveUnlocked(" in v2_preview and "relockArchiveSessionAfterPreview(" in v2_preview
+assert "archivePeerLockStatusSignal(" in v2_preview and "previewLockDisposable.set(" in v2_preview
+assert "source: .reference(ChatListV2LockedRowReferenceContentSource" in v2_preview
+assert "dismissNow()" in v2 and "accessibilityElementsHidden = true" in v2
+v2_rows = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageData.swift")
+for parameter in ("omitArchiveFolder:", "redactArchiveFolderContents:", "hideSavedMessages:", "individuallyLockedPeers:"):
+    assert parameter in v2_rows
+assert "isExplicitlyRevealed(accountId:" in v2_rows and "candidates.count > 512" in v2_rows
+assert "scopeBlocked || !membershipResolved" in v2_rows
+v2_screen = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift")
+assert "authorizationGenerationSignal" in v2_screen and "componentView.accessibilityElementsHidden = self.scopeContentBlocked" in v2_screen
+assert "markArchiveLockProtected(self, isProtected: protected)" in v2_screen
+assert "unlockSession: false" in read("submodules/ChatListUI/Sources/ChatContextMenus.swift")
+print("V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed")

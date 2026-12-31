@@ -41,8 +41,10 @@ final class ArchiveSessionTests: XCTestCase {
         session.bindPasswordProtection(accountId: 3001, isPasswordConfigured: .single(false))
         XCTAssertFalse(session.isPasswordConfigured)
         XCTAssertTrue(session.isRevealed)
+        let before = session.authorizationGeneration
         session.relock()
         XCTAssertTrue(session.isRevealed)
+        XCTAssertNotEqual(session.authorizationGeneration, before, "Even a first-password confirmation must expire on background")
     }
 
     func testLockedPeerCacheIsReplacedOnAccountChange() {
@@ -91,6 +93,41 @@ final class ArchiveSessionTests: XCTestCase {
         XCTAssertTrue(session.isUnlocked(accountId: 9102, accountPeerId: account))
         session.relock()
         XCTAssertFalse(session.isUnlocked(accountId: 9102, accountPeerId: account))
+    }
+
+    func testDeferredAuthorizationCannotUnlockAfterRelockOrSamePeerRebind() {
+        let session = ArchiveLockSession.shared
+        let peer = EnginePeer.Id(9211)
+        session.bindPasswordProtection(accountId: 9212, accountPeerId: peer, isPasswordConfigured: .single(true))
+        let first = session.authorizationGeneration(accountId: 9212, accountPeerId: peer)!
+        var generations: [UInt64] = []
+        let generationDisposable = session.authorizationGenerationSignal.start(next: { generations.append($0) })
+        defer { generationDisposable.dispose() }
+        XCTAssertEqual(generations.last, first)
+        XCTAssertNil(session.authorizationGeneration(accountId: 9212, accountPeerId: EnginePeer.Id(9213)))
+        session.reveal()
+        XCTAssertTrue(session.isExplicitlyRevealed(accountId: 9212, accountPeerId: peer))
+        XCTAssertFalse(session.isExplicitlyRevealed(accountId: 9214, accountPeerId: peer))
+        XCTAssertTrue(session.beginSuppressBackgroundRelock(accountId: 9212, accountPeerId: peer, generation: first))
+        XCTAssertTrue(session.unlock(accountId: 9212, accountPeerId: peer, generation: first))
+        session.relock()
+        XCTAssertFalse(session.unlock(accountId: 9212, accountPeerId: peer, generation: first))
+        XCTAssertFalse(session.isUnlocked)
+        XCTAssertFalse(session.isExplicitlyRevealed(accountId: 9212, accountPeerId: peer))
+        XCTAssertFalse(session.beginSuppressBackgroundRelock(accountId: 9212, accountPeerId: peer, generation: first))
+        let second = session.authorizationGeneration(accountId: 9212, accountPeerId: peer)!
+        XCTAssertEqual(generations.last, second)
+        session.bindPasswordProtection(accountId: 9214, accountPeerId: peer, isPasswordConfigured: .single(true))
+        XCTAssertNil(session.authorizationGeneration(accountId: 9212, accountPeerId: peer))
+        XCTAssertFalse(session.unlock(accountId: 9212, accountPeerId: peer, generation: second))
+        XCTAssertFalse(session.isUnlocked)
+        session.bindPasswordProtection(accountId: 9212, accountPeerId: peer, isPasswordConfigured: .single(true))
+        XCTAssertFalse(session.unlock(accountId: 9212, accountPeerId: peer, generation: second))
+        XCTAssertFalse(session.isUnlocked, "A→B→A must not resume an earlier deferred action")
+        let beforeLockedRelock = session.authorizationGeneration
+        session.relock()
+        XCTAssertNotEqual(generations.last, beforeLockedRelock, "Already-locked relock must invalidate pending callbacks too")
+        XCTAssertEqual(generations.last, session.authorizationGeneration)
     }
 
     func testAtoBtoADoesNotCarryTheUnlockOfAnIdenticalPeerId() {

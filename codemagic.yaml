@@ -118,6 +118,16 @@ workflows:
         CM_CLONE_DEPTH: "1"
         BANANA_QA_PHASE: signature
 
+  # Additive real-native protection tests; no replacement for Signature or baseline.
+  bananagram-sim-qa-archive-containment:
+    <<: *sim_qa
+    name: BananaGram Archive and Saved Messages Protection
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: archive-containment
+
   # Real cached copy-protection XCTest on the Mac, outside screenshot shard budgets.
   bananagram-signature-native-unit:
     <<: *sim_qa

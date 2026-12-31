@@ -13,7 +13,7 @@ export BAZEL_REPO_CACHE_MAX_SIZE="${BAZEL_REPO_CACHE_MAX_SIZE:-700M}"
 export SIM_CONFIGURATION=debug_sim_arm64
 QA_OUT="${QA_OUT:-qa-artifacts}"
 QA_PHASE="${BANANA_QA_PHASE:-full}"
-case "$QA_PHASE" in full|static|light|dark|signature|gift|round-gallery|saved-profile) ;; *) echo "Invalid QA phase" >&2; exit 2 ;; esac
+case "$QA_PHASE" in full|static|light|dark|signature|gift|round-gallery|saved-profile|archive-containment) ;; *) echo "Invalid QA phase" >&2; exit 2 ;; esac
 # Each bounded shard must fail rather than claim success when time runs out.
 # Leave ~20 minutes of script-time headroom for final ZIP/upload; the scheduler's
 # independent 120-minute limit can still interrupt an exceptionally slow build.
@@ -360,6 +360,32 @@ if [ "$QA_PHASE" = gift ]; then
     jq -e 'type == "array" and length == 3 and all(.[]; .passed == true and .failure == null)' "$layout_out/interactions/results.json" >/dev/null
     xcrun simctl shutdown "$UDID"
   done
+  qa_stage=complete
+  exit 0
+fi
+if [ "$QA_PHASE" = archive-containment ]; then
+  export BANANA_QA_SCOPE=archive-containment
+  export BANANA_QA_APPEARANCE=both
+  run_interaction_phase
+  jq -e 'type == "array" and length == 4 and all(.[]; .passed == true and .failure == null)' "$QA_OUT/interactions/results.json" >/dev/null
+  xcrun simctl shutdown "$UDID"
+  check_qa_budget
+  qa_stage=archive-containment-tablet
+  devices="$(echo "$RUNTIMES" | jq -e --arg runtime "$RUNTIME" '.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes')"
+  model="$(echo "$devices" | jq -er '[.[] | select(.productFamily == "iPad" and (.name | startswith("iPad")))] | first | .identifier')"
+  UDID="$(xcrun simctl create "BananaGram-ArchiveContainment-Tablet" "$model" "$RUNTIME")"
+  echo "archive-containment tablet $model $UDID" >> "$QA_OUT/environment.txt"
+  export BANANA_QA_SCOPE=archive-containment-tablet
+  export BANANA_QA_APPEARANCE=light
+  xcrun simctl bootstatus "$UDID" -b
+  apply_status_bar
+  xcrun simctl install "$UDID" "$APP"
+  layout_out="$QA_OUT/layouts/tablet"
+  mkdir -p "$layout_out"
+  cp "$QA_OUT/welcome-light.png" "$layout_out/welcome-light.png"
+  bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$layout_out"
+  jq -e 'type == "array" and length == 1 and all(.[]; .passed == true and .failure == null)' "$layout_out/interactions/results.json" >/dev/null
+  xcrun simctl shutdown "$UDID"
   qa_stage=complete
   exit 0
 fi

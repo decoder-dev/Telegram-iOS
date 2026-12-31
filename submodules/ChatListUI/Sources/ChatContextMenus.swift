@@ -17,9 +17,12 @@ import TelegramStringFormatting
 import ChatTimerScreen
 import NotificationPeerExceptionController
 
-public func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Group, chatListController: ChatListMenuHost?) -> Signal<[ContextMenuItem], NoError> {
+public func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Group, chatListController: ChatListMenuHost?, expectedGeneration: UInt64? = nil) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
+    func isCurrent() -> Bool {
+        return expectedGeneration == nil || ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == expectedGeneration
+    }
     return combineLatest(
         context.engine.messages.unreadChatListPeerIds(groupId: group, filterPredicate: nil),
         context.engine.data.get(
@@ -49,15 +52,19 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
         if isPasswordProtected {
             items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.removePassword, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
                 f(.default)
-                guard let chatListController else {
+                guard let chatListController, isCurrent() else {
                     return
                 }
-                removeArchivePassword(context: context, present: { controller in
+                removeArchivePassword(context: context, expectedGeneration: expectedGeneration, present: { controller in
                     chatListController.present(controller, in: .window(.root))
                 }, completion: { _ in })
             })))
-            if ArchiveLockSession.shared.isUnlocked {
+            if ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
                 items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.lockArchiveAction, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                    guard isCurrent() else {
+                        f(.default)
+                        return
+                    }
                     ArchiveLockSession.shared.relock()
                     HiddenAccountsSession.shared.relock()
                     dismissOpenArchiveControllers(from: chatListController?.navigationController, context: context)
@@ -67,10 +74,10 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
         } else {
             items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.setPassword, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
                 f(.default)
-                guard let chatListController else {
+                guard let chatListController, isCurrent() else {
                     return
                 }
-                setArchivePassword(context: context, present: { controller in
+                setArchivePassword(context: context, expectedGeneration: expectedGeneration, unlockSession: expectedGeneration == nil, present: { controller in
                     chatListController.present(controller, in: .window(.root))
                 }, completion: { _ in })
             })))
@@ -112,32 +119,38 @@ private func chatContextMenuPeerIsMuted(peer: EnginePeer, notificationSettings: 
     }
 }
 
-func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, settings: ChatArchiveSettings, controller: ChatListMenuHost) -> ContextMenuItem {
+public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, settings: ChatArchiveSettings, controller: ChatListMenuHost, expectedGeneration: UInt64? = nil) -> ContextMenuItem {
     let isLocked = settings.locksPeer(peerId)
     return .action(ContextMenuActionItem(text: isLocked ? ArchiveLockLocalizedString.individualChatRemove : ArchiveLockLocalizedString.individualChatAdd, icon: { theme in
         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
     }, action: { [weak controller] _, dismiss in
         dismiss(.default)
-        guard let controller else {
+        guard let controller, let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId), expectedGeneration == nil || expectedGeneration == generation else {
             return
         }
         let present: (ViewController) -> Void = { [weak controller] rootController in
             controller?.present(rootController, in: .window(.root))
         }
         let updateLock: () -> Void = { [weak controller] in
+            guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+                return
+            }
             let _ = (updateChatArchiveSettings(engine: context.engine) { current in
                 current.isPasswordConfigured ? current.withUpdatedIndividualLock(peerId, locked: !isLocked) : current
             }
             |> deliverOnMainQueue).startStandalone(completed: {
                 if !isLocked {
-                    ArchiveLockSession.shared.relock()
                     clearStaleArchiveNotifications(context: context, peerIds: [peerId])
-                    dismissOpenArchiveControllers(from: controller?.navigationController, context: context)
                 }
+                guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+                    return
+                }
+                ArchiveLockSession.shared.relock()
+                dismissOpenArchiveControllers(from: controller?.navigationController, context: context)
             })
         }
         if isLocked {
-            ensureArchivedPeerAccessible(context: context, peerId: peerId, present: present, completion: { result in
+            ensureArchivedPeerAccessible(context: context, peerId: peerId, expectedGeneration: generation, unlockSession: false, present: present, completion: { result in
                 if case .unlocked = result {
                     updateLock()
                 }
@@ -145,8 +158,8 @@ func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, sett
         } else if archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings) {
             updateLock()
         } else {
-            setArchivePassword(context: context, firstLockedPeer: peerId, present: present, completion: { didSet in
-                if didSet {
+            setArchivePassword(context: context, firstLockedPeer: peerId, expectedGeneration: generation, unlockSession: false, present: present, completion: { didSet in
+                if didSet, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation {
                     ArchiveLockSession.shared.relock()
                 }
             })
@@ -154,7 +167,7 @@ func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, sett
     }))
 }
 
-public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListMenuHost?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
+public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListMenuHost?, joined: Bool, expectedGeneration: UInt64? = nil) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
 
@@ -213,7 +226,7 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
 
                     var items: [ContextMenuItem] = []
                     if case .chatList = source, peer.id != context.account.peerId, let chatListController {
-                        items.append(individualChatLockItem(context: context, peerId: peer.id, settings: archivePreference?.get(ChatArchiveSettings.self) ?? .default, controller: chatListController))
+                        items.append(individualChatLockItem(context: context, peerId: peer.id, settings: archivePreference?.get(ChatArchiveSettings.self) ?? .default, controller: chatListController, expectedGeneration: expectedGeneration))
                     }
 
                     if case let .search(search) = source {

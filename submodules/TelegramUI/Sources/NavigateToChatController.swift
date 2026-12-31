@@ -26,30 +26,49 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
     navigateToChatControllerImpl(params, skipArchiveUnlock: false)
 }
 
-private func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams, skipArchiveUnlock: Bool, requireArchiveSessionUnlocked: Bool = false) {
+private func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams, skipArchiveUnlock: Bool, requireArchiveSessionUnlocked: Bool = false, archiveAuthorizationGeneration: UInt64? = nil) {
+    let accountId = params.context.account.id.int64
+    let accountPeerId = params.context.account.peerId
+    func archiveNavigationIsCurrent() -> Bool {
+        if let archiveAuthorizationGeneration, ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) != archiveAuthorizationGeneration {
+            return false
+        }
+        return !requireArchiveSessionUnlocked || ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
+    }
     if !skipArchiveUnlock {
+        // Only the authorized application context binds the session. An
+        // obsolete navigation request cannot bind itself over another login.
+        guard let expectedGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) else {
+            return
+        }
         let peerId = params.chatLocation.peerId
         let presentUnlock: (ViewController) -> Void = { controller in
             if let host = params.navigationController.viewControllers.last as? ViewController {
                 host.present(controller, in: .window(.root))
             }
         }
-        ensureArchivedPeerAccessible(context: params.context, peerId: peerId, present: presentUnlock, completion: { result in
+        ensureArchivedPeerAccessible(context: params.context, peerId: peerId, expectedGeneration: expectedGeneration, present: presentUnlock, completion: { result in
+            guard let currentGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId), expectedGeneration == currentGeneration else {
+                return
+            }
             switch result {
             case .cancelled:
                 return
             case .unlocked:
-                guard ArchiveLockSession.shared.isUnlocked else {
+                guard ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId) else {
                     return
                 }
-                navigateToChatControllerImpl(params, skipArchiveUnlock: true, requireArchiveSessionUnlocked: true)
+                navigateToChatControllerImpl(params, skipArchiveUnlock: true, requireArchiveSessionUnlocked: true, archiveAuthorizationGeneration: currentGeneration)
             case .notProtected:
-                navigateToChatControllerImpl(params, skipArchiveUnlock: true)
+                navigateToChatControllerImpl(params, skipArchiveUnlock: true, archiveAuthorizationGeneration: currentGeneration)
             }
         })
         return
     }
     
+    guard archiveNavigationIsCurrent() else {
+        return
+    }
     if case let .peer(peer) = params.chatLocation {
         let _ = params.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer).startStandalone()
     }
@@ -102,15 +121,15 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
         viewForumAsMessages |> take(1),
         requiresAgeVerification
     ).start(next: { viewForumAsMessages, requiresAgeVerification in
-        if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+        if !archiveNavigationIsCurrent() {
             return
         }
         if requiresAgeVerification, let parentController = params.navigationController.viewControllers.last as? ViewController {
             presentAgeVerification(context: params.context, parentController: parentController, completion: {
-                if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+                if !archiveNavigationIsCurrent() {
                     return
                 }
-                navigateToChatControllerImpl(params.withSkipAgeVerification(true), skipArchiveUnlock: true, requireArchiveSessionUnlocked: requireArchiveSessionUnlocked)
+                navigateToChatControllerImpl(params.withSkipAgeVerification(true), skipArchiveUnlock: true, requireArchiveSessionUnlocked: requireArchiveSessionUnlocked, archiveAuthorizationGeneration: archiveAuthorizationGeneration)
             })
             return
         }
@@ -152,10 +171,13 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
             }
             
             let controller = params.context.sharedContext.makeChatListController(context: params.context, location: chatListLocation, controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
-            
+            if requireArchiveSessionUnlocked {
+                markArchiveLockProtected(controller)
+            }
+
             let activateMessageSearch = params.activateMessageSearch
             let chatListCompletion = params.chatListCompletion
-            if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+            if !archiveNavigationIsCurrent() {
                 return
             }
             params.navigationController.pushViewController(controller, completion: { [weak controller] in
@@ -180,7 +202,16 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
             let navigationController = params.navigationController
             let animated = params.animated
             Task { @MainActor [weak navigationController] in
+                guard archiveNavigationIsCurrent() else {
+                    return
+                }
                 context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { controller in
+                    guard archiveNavigationIsCurrent() else {
+                        return
+                    }
+                    if requireArchiveSessionUnlocked {
+                        markArchiveLockProtected(controller)
+                    }
                     navigationController?.pushViewController(controller, animated: animated, completion: {
                     })
                 })
@@ -333,7 +364,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
             }
         }
         if !found {
-            if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+            if !archiveNavigationIsCurrent() {
                 return
             }
             let controller: ChatControllerImpl
@@ -387,7 +418,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
                 resolvedKeepStack = false
             }
             if resolvedKeepStack {
-                if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+                if !archiveNavigationIsCurrent() {
                     return
                 }
                 if let pushController = params.pushController {
@@ -400,7 +431,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
                     })
                 }
             } else {
-                if requireArchiveSessionUnlocked && !ArchiveLockSession.shared.isUnlocked {
+                if !archiveNavigationIsCurrent() {
                     return
                 }
                 let viewControllers = params.navigationController.viewControllers.filter({ controller in
@@ -521,11 +552,14 @@ public func isOverlayControllerForChatNotificationOverlayPresentation(_ controll
 }
 
 public func navigateToForumThreadImpl(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?, navigationController: NavigationController, activateInput: ChatControllerActivateInput?, scrollToEndIfExists: Bool, keepStack: NavigateToChatKeepStack, animated: Bool) -> Signal<Never, NoError> {
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+        return .complete()
+    }
     Logger.shared.log("ReplyThreadOpen", "forum open start peer=\(peerId.id._internalGetInt64Value()) thread=\(threadId) message=\(String(describing: messageId))")
     return fetchAndPreloadReplyThreadInfo(context: context, subject: .groupMessage(EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: threadId))), atMessageId: messageId, preload: false)
     |> deliverOnMainQueue
     |> beforeNext { [weak context, weak navigationController] result in
-        guard let context = context, let navigationController = navigationController else {
+        guard let context = context, let navigationController = navigationController, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
             return
         }
         
@@ -605,7 +639,32 @@ public func chatControllerForForumThreadImpl(context: AccountContext, peerId: En
 }
 
 public func navigateToForumChannelImpl(context: AccountContext, peerId: EnginePeer.Id, navigationController: NavigationController) {
-    let controller = context.sharedContext.makeChatListController(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
-    controller.navigationPresentation = .master
-    navigationController.pushViewController(controller)
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+        return
+    }
+    ensureArchivedPeerAccessible(context: context, peerId: peerId, expectedGeneration: generation, present: { [weak navigationController] controller in
+        (navigationController?.viewControllers.last as? ViewController)?.present(controller, in: .window(.root))
+    }, completion: { [weak navigationController] result in
+        guard let navigationController, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+            return
+        }
+        let protected: Bool
+        switch result {
+        case .cancelled:
+            return
+        case .unlocked:
+            guard ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+                return
+            }
+            protected = true
+        case .notProtected:
+            protected = false
+        }
+        let controller = context.sharedContext.makeChatListController(context: context, location: .forum(peerId: peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
+        if protected {
+            markArchiveLockProtected(controller)
+        }
+        controller.navigationPresentation = .master
+        navigationController.pushViewController(controller)
+    })
 }

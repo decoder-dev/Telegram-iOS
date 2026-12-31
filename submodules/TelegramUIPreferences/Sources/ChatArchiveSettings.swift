@@ -219,6 +219,7 @@ public final class ArchiveLockSession {
     private var suppressBackgroundRelockCount: Int = 0
     private var collapseGeneration: Int = 0
     private var authorizationGenerationValue: UInt64 = 0
+    private let authorizationGenerationPromise = ValuePromise<UInt64>(0, ignoreRepeated: true)
     private let relockedPipe = ValuePipe<Void>()
     private let revealedPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private let unlockedPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -233,6 +234,11 @@ public final class ArchiveLockSession {
         return self.authorizationGenerationValue
     }
     
+    /// Emits even if an already-locked session changes account or is relocked.
+    public var authorizationGenerationSignal: Signal<UInt64, NoError> {
+        return self.authorizationGenerationPromise.get()
+    }
+
     public var isUnlocked: Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
@@ -252,6 +258,40 @@ public final class ArchiveLockSession {
         self.lock.lock()
         defer { self.lock.unlock() }
         return self.unlocked && self.passwordBindingAccountId == accountId && self.passwordBindingAccountPeerId == accountPeerId
+    }
+
+    /// A deferred UI action may proceed only for the exact live login and still-current
+    /// generation. A retained page must never rebind the global session for itself.
+    public func authorizationGeneration(accountId: Int64, accountPeerId: EnginePeer.Id) -> UInt64? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId else {
+            return nil
+        }
+        return self.authorizationGenerationValue
+    }
+
+    /// Atomically accept authentication for a deferred, account-scoped UI action.
+    /// Call on the main queue with the other session mutations.
+    @discardableResult
+    public func unlock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) -> Bool {
+        self.lock.lock()
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId, self.authorizationGenerationValue == generation else {
+            self.lock.unlock()
+            return false
+        }
+        self.unlocked = true
+        self.lock.unlock()
+        self.unlockedPromise.set(true)
+        return true
+    }
+
+    /// A protected folder's actual reveal, never an earlier account's
+    /// replayed presentation signal. V2 hides immediately when it is revoked.
+    public func isExplicitlyRevealed(accountId: Int64, accountPeerId: EnginePeer.Id) -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.revealed && self.passwordBindingAccountId == accountId && self.passwordBindingAccountPeerId == accountPeerId
     }
 
     /// Whether the session is bound to this account. A correct password entered while a relock happened in between
@@ -374,6 +414,16 @@ public final class ArchiveLockSession {
         let revealedOnly = self.revealed
         self.lock.unlock()
         guard self.isLockActive || revealedOnly else {
+            // No stock Archive visibility/pop side effects, but a new-password
+            // confirmation or an unresolved individual lock can still be pending.
+            // Invalidate deferred authentication even before the first stored
+            // protection update reaches the live peer cache.
+            self.lock.lock()
+            self.authorizationGenerationValue &+= 1
+            let generation = self.authorizationGenerationValue
+            self.suppressBackgroundRelockCount = 0
+            self.lock.unlock()
+            self.authorizationGenerationPromise.set(generation)
             return
         }
         var shouldNotifyRelock = false
@@ -381,6 +431,8 @@ public final class ArchiveLockSession {
         var collapseGeneration = 0
         self.lock.lock()
         self.authorizationGenerationValue &+= 1
+        let authorizationGeneration = self.authorizationGenerationValue
+        self.suppressBackgroundRelockCount = 0
         if self.unlocked {
             self.unlocked = false
             shouldNotifyRelock = true
@@ -392,6 +444,7 @@ public final class ArchiveLockSession {
             collapseGeneration = self.collapseGeneration
         }
         self.lock.unlock()
+        self.authorizationGenerationPromise.set(authorizationGeneration)
         if shouldNotifyReveal {
             self.revealedPromise.set(false)
             self.beginFolderCollapse(generation: collapseGeneration)
@@ -448,12 +501,15 @@ public final class ArchiveLockSession {
         self.passwordDisposable = EmptyDisposable
         self.passwordStateResolved = false
         self.authorizationGenerationValue &+= 1
+        let authorizationGeneration = self.authorizationGenerationValue
+        self.suppressBackgroundRelockCount = 0
         // A session authenticated for another account must never authorize this one.
         self.passwordConfigured = true
         self.unlocked = false
         self.revealed = false
         self.collapseGeneration &+= 1
         self.lock.unlock()
+        self.authorizationGenerationPromise.set(authorizationGeneration)
         self.unlockedPromise.set(false)
         self.revealedPromise.set(false)
         self.folderPresentationPromise.set(.omitted)
@@ -548,18 +604,25 @@ public final class ArchiveLockSession {
         return true
     }
     
-    public func beginSuppressBackgroundRelock() {
+    public func beginSuppressBackgroundRelock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) -> Bool {
         self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId, self.authorizationGenerationValue == generation else {
+            return false
+        }
         self.suppressBackgroundRelockCount += 1
-        self.lock.unlock()
+        return true
     }
-    
-    public func endSuppressBackgroundRelock() {
+
+    public func endSuppressBackgroundRelock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) {
         self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId, self.authorizationGenerationValue == generation else {
+            return
+        }
         self.suppressBackgroundRelockCount = max(0, self.suppressBackgroundRelockCount - 1)
-        self.lock.unlock()
     }
-    
+
     /// App-switcher cover, installed from TelegramUI where `Window1` is available. Invoked on
     /// the main queue immediately before `relock()` so the snapshot still sees `isUnlocked`.
     public var willRelockHandler: (() -> Void)? {

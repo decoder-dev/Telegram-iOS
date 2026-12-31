@@ -10,6 +10,7 @@ import AccountContext
 import ContextUI
 import UndoUI
 import ChatListUI
+import TelegramUIPreferences
 import TelegramNotices
 import ChatListHeaderComponent
 import SearchUI
@@ -34,13 +35,25 @@ extension ChatListV2Screen {
     }
 
     func activateSearch(filter: ChatListSearchFilter, query: String?, searchContentNode: NavigationBarSearchContentNode?) {
+        let requestedLocation = self.effectiveLocation
+        guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) else {
+            return
+        }
         Task { @MainActor [weak self] in
-            guard let self else {
+            guard let self, !self.isActivatingSearch, !self.scopeContentBlocked, self.effectiveLocation == requestedLocation, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else {
                 return
             }
-            guard !self.isActivatingSearch else { return }
+            self.searchActivationId &+= 1
+            let activation = self.searchActivationId
             self.isActivatingSearch = true
-            defer { self.isActivatingSearch = false }
+            defer {
+                if self.searchActivationId == activation {
+                    self.isActivatingSearch = false
+                }
+            }
+            func isCurrentSearch() -> Bool {
+                return self.searchActivationId == activation && !self.scopeContentBlocked && self.effectiveLocation == requestedLocation && ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation
+            }
 
             if let storyTooltip = self.storyTooltip {
                 storyTooltip.dismiss()
@@ -53,13 +66,16 @@ extension ChatListV2Screen {
             if self.v2SearchDisplayController == nil {
                 // The list's first rows (the old screen also waited for a root tail view; the rows are read from it).
                 let _ = await (self.shared.currentPageData.dataReady.get() |> SwiftSignalKit.filter { $0 } |> take(1)).get()
-                guard self.v2SearchDisplayController == nil, let layout = self.currentContainerLayout else {
+                guard isCurrentSearch(), self.v2SearchDisplayController == nil, let layout = self.currentContainerLayout else {
                     return
                 }
                 let displaySearchFilters = !self.isSideList
                 var forumPeer: EnginePeer?
                 if case let .forum(peerId) = self.effectiveLocation {
                     forumPeer = await self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
+                }
+                guard isCurrentSearch() else {
+                    return
                 }
                 var peersFilter: ChatListNodePeersFilter = []
                 if self.isSideList {
@@ -107,6 +123,9 @@ extension ChatListV2Screen {
                     self?.openAdInfo(node: node, adPeer: adPeer)
                 }
                 let searchTips = await ApplicationSpecificNotice.getGlobalPostsSearch(accountManager: self.context.sharedContext.accountManager).get()
+                guard isCurrentSearch() else {
+                    return
+                }
                 contentNode.displayGlobalPostsNewBadge = searchTips < 3
 
                 let placeholderNode = searchContentNode?.placeholderNode
@@ -146,6 +165,8 @@ extension ChatListV2Screen {
     }
 
     public func deactivateSearch(animated: Bool) {
+        self.searchActivationId &+= 1
+        self.isActivatingSearch = false
         let animated = animated && !UIAccessibility.isReduceMotionEnabled
         guard let v2SearchDisplayController = self.v2SearchDisplayController else {
             return
@@ -191,7 +212,25 @@ extension ChatListV2Screen {
     }
 
     func openMessageFromSearch(peer: EnginePeer, threadId: Int64?, messageId: EngineMessage.Id, deactivateOnAction: Bool) {
-        do { let strongSelf = self
+        guard let action = self.beginArchiveRowAction() else {
+            return
+        }
+        let accessPeerId: EnginePeer.Id
+        switch self.effectiveLocation {
+        case let .forum(parent), let .savedMessagesChats(parent):
+            accessPeerId = parent
+        case .chatList:
+            accessPeerId = messageId.peerId
+        }
+        ensureArchivedPeerAccessible(context: self.context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
+            self?.present(controller, in: .window(.root))
+        }, completion: { [weak self] result in
+            guard let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) else {
+                return
+            }
+            if case .cancelled = result {
+                return
+            }
             if strongSelf.interceptsSelection(peer: peer, threadId: threadId, messageId: messageId, isListRow: false) {
                 if deactivateOnAction {
                     strongSelf.deactivateSearch(animated: false)
@@ -200,7 +239,7 @@ extension ChatListV2Screen {
             }
             strongSelf.openMessageFromSearchDisposable.set((strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer)
             |> deliverOnMainQueue).startStrict(next: { [weak self] actualPeer in
-                if let strongSelf = self {
+                if let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) {
                     if let navigationController = strongSelf.navigationController as? NavigationController {
                         var scrollToEndIfExists = false
                         if let layout = strongSelf.currentContainerLayout, case .regular = layout.metrics.widthClass {
@@ -223,11 +262,29 @@ extension ChatListV2Screen {
                     }
                 }
             }))
-        }
+        })
     }
 
     func openPeerFromSearch(peer: EnginePeer, threadId: Int64?, dismissSearch: Bool) {
-        do { let strongSelf = self
+        guard let action = self.beginArchiveRowAction() else {
+            return
+        }
+        let accessPeerId: EnginePeer.Id
+        switch self.effectiveLocation {
+        case let .forum(parent), let .savedMessagesChats(parent):
+            accessPeerId = parent
+        case .chatList:
+            accessPeerId = peer.id
+        }
+        ensureArchivedPeerAccessible(context: self.context, peerId: accessPeerId, expectedGeneration: action.generation, present: { [weak self] controller in
+            self?.present(controller, in: .window(.root))
+        }, completion: { [weak self] result in
+            guard let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) else {
+                return
+            }
+            if case .cancelled = result {
+                return
+            }
             if strongSelf.interceptsSelection(peer: peer, threadId: threadId, messageId: nil, isListRow: false) {
                 if dismissSearch {
                     strongSelf.deactivateSearch(animated: false)
@@ -236,11 +293,15 @@ extension ChatListV2Screen {
             }
             let storedPeer = strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer) |> map { _ -> Void in return Void() }
             strongSelf.openMessageFromSearchDisposable.set((storedPeer |> deliverOnMainQueue).startStrict(completed: { [weak self] in
-                if let strongSelf = self {
+                if let strongSelf = self, strongSelf.archiveRowActionIsCurrent(action) {
                     if dismissSearch {
                         strongSelf.deactivateSearch(animated: true)
                     }
                     if case .community = peer {
+                        guard case .notProtected = result else {
+                            relockArchiveSessionAfterPreview(context: strongSelf.context, navigationController: strongSelf.navigationController, expectedGeneration: action.generation)
+                            return
+                        }
                         strongSelf.openCommunityView(communityId: peer.id)
                         strongSelf.clearRowHighlight()
                         return
@@ -265,9 +326,8 @@ extension ChatListV2Screen {
                     }
                 }
             }))
-        }
+        })
     }
-
     func addContactFromSearch(phoneNumber: String) {
         do { let strongSelf = self
             strongSelf.view.endEditing(true)
@@ -282,14 +342,39 @@ extension ChatListV2Screen {
     }
 
     func searchPeerContextAction(peer: EnginePeer, source: ChatListSearchContextActionSource, node: ASDisplayNode, gesture: ContextGesture?, location: CGPoint?) {
-        let strongSelf = self
+        guard let action = self.beginArchiveRowAction() else {
+            gesture?.cancel()
+            return
+        }
+        let accessPeerId: EnginePeer.Id
+        switch self.effectiveLocation {
+        case let .forum(parent), let .savedMessagesChats(parent):
+            accessPeerId = parent
+        case .chatList:
+            accessPeerId = peer.id
+        }
+        var didPresent = false
+        self.previewLockDisposable.set((archivePeerLockStatusSignal(context: self.context, peerId: accessPeerId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self, weak node] protection in
+            guard let strongSelf = self, let node, strongSelf.archiveRowActionIsCurrent(action) else {
+                self?.cancelArchivePreview(action, gesture: gesture)
+                return
+            }
+            guard case .notProtected = protection else {
+                strongSelf.cancelArchivePreview(action, gesture: gesture)
+                return
+            }
+            guard !didPresent else {
+                return
+            }
+            didPresent = true
 
         if case let .savedMessagesChats(parentPeerId) = strongSelf.location, case let .search(messageId) = source {
             // A search hit in a sub-chat list is the parent's sub-chat with the peer, as its rows are. A hit whose
             // peer is the parent names no sub-chat: a message hit's sub-chat is not always resolved to its peer, so
             // even in Saved Messages it need not be "My Notes"; and the parent's own menu is not the list's.
             if peer.id == parentPeerId {
-                gesture?.cancel()
+                strongSelf.cancelArchivePreview(action, gesture: gesture)
                 return
             }
             let context = strongSelf.context
@@ -303,18 +388,20 @@ extension ChatListV2Screen {
                 let isUnread = threadData.flatMap { $0.incomingUnreadCount != 0 || $0.isMarkedUnread } ?? false
                 return chatListSubChatActions(deletion: deletion, isAllThreadsRow: false, isPinned: pinnedThreadIds.contains(threadId), isUnread: isUnread)?.menu ?? []
             }
-            strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.id, messageId: messageId, actions: actions, node: node, gesture: gesture, location: location)
+            strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.id, messageId: messageId, actions: actions, node: node, gesture: gesture, location: location, archiveAction: action)
             return
         }
 
         if case let .channel(channel) = peer, channel.isForumOrMonoForum {
             let chatListController = strongSelf.context.sharedContext.makeChatListController(context: strongSelf.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
             chatListController.navigationPresentation = .master
-            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ChatListV2ContextControllerContentSource(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ChatListV2ContextControllerContentSource(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false, expectedGeneration: action.generation) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            strongSelf.trackArchivePreview(contextController, action: action)
             strongSelf.presentInGlobalOverlay(contextController)
         } else if case .community = peer {
             let communityController = strongSelf.makeCommunityViewController(communityId: peer.id, mode: .preview)
-            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ChatListV2ContextControllerContentSource(controller: communityController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .controller(ChatListV2ContextControllerContentSource(controller: communityController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false, expectedGeneration: action.generation) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            strongSelf.trackArchivePreview(contextController, action: action)
             strongSelf.presentInGlobalOverlay(contextController)
         } else {
             var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
@@ -330,7 +417,8 @@ extension ChatListV2Screen {
             }
             let contextContentSource: ContextContentSource = .controller(ChatListV2ContextControllerContentSource(controller: chatController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
 
-            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: contextContentSource, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: contextContentSource, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false, expectedGeneration: action.generation) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+            strongSelf.trackArchivePreview(contextController, action: action)
             strongSelf.presentInGlobalOverlay(contextController)
 
             dismissPreviewingImpl = { [weak self, weak contextController] animateIn in
@@ -348,7 +436,8 @@ extension ChatListV2Screen {
                 }
                 return {}
             }
-        }
+                }
+        }))
     }
 
     func openAdInfo(node: ASDisplayNode, adPeer: AdPeer) {

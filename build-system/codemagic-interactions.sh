@@ -38,6 +38,8 @@ case "${BANANA_QA_SCOPE:-release}" in
   release) scope_args=(--skip-round-video) ;;
   gift) scope_args=(--gift) ;;
   signature) scope_args=(--signature) ;;
+  archive-containment) scope_args=(--archive-containment) ;;
+  archive-containment-tablet) scope_args=(--archive-containment-tablet) ;;
   signature-layout) scope_args=(--signature-layout) ;;
   round-video) scope_args=(--scenarios round_video_playback) ;;
   *) echo "Unknown QA scope" >&2; exit 2 ;;

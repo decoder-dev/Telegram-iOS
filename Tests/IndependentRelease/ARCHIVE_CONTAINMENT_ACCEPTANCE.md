@@ -1,0 +1,43 @@
+# V2 protected Archive / Saved / individual rows containment
+
+This is an additive gate on the final exact source SHA. It does not replace the
+existing static 177 captures, 91 baseline interactions, 8 Signature + 2 native
+layout interactions, or four exact Signature native Bazel XCTest methods.
+
+1. Run `bananagram-signature-native-unit` on the immutable candidate. The original
+   four distinct Bazel cases remain mandatory. The separate macOS
+   `Tests/ArchiveLock/run.py` production-session/settings harness must execute all
+   26 exact XCTest methods with zero failures. The extracted password flow and
+   structural regression checks must also pass; neither is an app-hosted test.
+2. Run `bananagram-sim-qa-archive-containment` on the same SHA. Require four actual
+   light/dark interactions plus a real iPad master/detail re-selection (five
+   total), actual root V2 route markers, native AX, before/after PNG and MP4.
+   The Archive scenario uses the production password creation prompt, cold
+   launch with persisted lock, ten genuine Settings taps using pinned AXe
+   rapid batch if supported, title-only Archive row, cancel both tap and preview
+   unlock, real unlock and exit/relock, and separate native Saved Messages
+   unlock/cancel/relock. The individual case uses a real lock, an actual
+   reference-only Remove Chat Lock menu, real cancellation, unlock and relock.
+   No actual credentials/account data are used; only the disposable offline
+   fixture.
+3. Verify the complete native bundle with:
+
+   ```sh
+   python3 Tests/IndependentRelease/archive_containment_evidence.py ARCHIVE.zip \
+       --sha256 ZIP_DIGEST --commit FULL_COMMIT --build-id NATIVE_BUILD_ID
+   python3 Tests/IndependentRelease/signature_unit_evidence.py NATIVE_UNIT.zip \
+       --sha256 ZIP_DIGEST --commit FULL_COMMIT --build-id NATIVE_BUILD_ID
+   ```
+
+   Independent review must also inspect actual protected-state PNGs and
+   playback through unlock/cancel/relock. AX-only checks cannot prove no pixels
+   leaked. Verify native tool-supported rapid tapping; if the pinned binary
+   cannot execute it, the scenario fails rather than changing product timing or
+   injecting a reveal.
+
+The scoped record/peer/generation state and stale reset/confirmation branches
+are covered by the production-session extraction and password-flow harness.
+The present offline native fixture has only one account and no real forum/topic
+membership. Actual two-account switching, device-owner/biometric auth and
+protected forum-inline lifecycle remain separate native QA requirements; do
+not report them as app-hosted or end-to-end verified based on these tests.

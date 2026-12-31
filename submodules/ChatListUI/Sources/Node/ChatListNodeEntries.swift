@@ -1069,6 +1069,52 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
     } else if result.count == 1, case .HoleEntry = result[0] {
         return ([.HeaderEntry], true)
     }
+    // Alternate peer entries (selected/search-found peers and promoted chats)
+    // must obey the same protection as ordinary rows. Keep the ordinary
+    // locked chat's identity and tap target, never its content or activity.
+    if !individuallyLockedPeers.isEmpty {
+        result = result.compactMap { entry in
+            switch entry {
+            case var .PeerEntry(data):
+                guard individuallyLockedPeers.contains(data.peer.peerId) else {
+                    return entry
+                }
+                // A promoted duplicate is not the owner's actual locked row.
+                guard data.promoInfo == nil else {
+                    return nil
+                }
+                data.messages = []
+                data.readState = nil
+                data.draftState = nil
+                data.mediaDraftContentType = nil
+                data.threadInfo = nil
+                data.presence = nil
+                data.hasUnseenMentions = false
+                data.hasUnseenReactions = false
+                data.hasUnseenPollVotes = false
+                data.inputActivities = nil
+                data.hasFailedMessages = false
+                data.forumTopicData = nil
+                data.topForumTopicItems = []
+                data.storyState = nil
+                return .PeerEntry(data)
+            case var .GroupReferenceEntry(data):
+                // An ordinary Archive's aggregate preview must not expose an
+                // individually locked chat that the owner has archived.
+                let containsLocked = data.peers.contains(where: { individuallyLockedPeers.contains($0.peer.peerId) }) || (data.message.map { individuallyLockedPeers.contains($0.id.peerId) } ?? false)
+                if containsLocked {
+                    data.peers = []
+                    data.message = nil
+                    data.unreadCount = 0
+                    data.storyState = nil
+                    data.contentsHidden = true
+                }
+                return .GroupReferenceEntry(data)
+            default:
+                return entry
+            }
+        }
+    }
     return (result, view.isLoading)
 }
 

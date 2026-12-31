@@ -416,6 +416,9 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
     isLeavingNavigation: Bool,
     context: AccountContext
 ) {
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+        return
+    }
     // `isLockActive`: leaving an open Saved Messages relocks it when the password locks it alone.
     guard ArchiveLockSession.shared.isLockActive else {
         return
@@ -428,6 +431,9 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
     }
     
     let apply: (Set<EnginePeer.Id>) -> Void = { archivedPeerIds in
+        guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+            return
+        }
         guard ArchiveLockSession.shared.isLockActive else {
             return
         }
@@ -480,8 +486,14 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
 /// The long-press preview of the Archive row is unlocked like the folder itself, and closing it used to leave the
 /// session unlocked. Once the preview is gone (with a moment for an opened preview to land on the stack) the Archive
 /// relocks unless an Archive surface is on screen.
-public func relockArchiveSessionAfterPreview(context: AccountContext, navigationController: UINavigationController?) {
+public func relockArchiveSessionAfterPreview(context: AccountContext, navigationController: UINavigationController?, expectedGeneration: UInt64? = nil) {
+    guard let generation = expectedGeneration ?? ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+        return
+    }
     Queue.mainQueue().after(0.6) { [weak navigationController] in
+        guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+            return
+        }
         guard ArchiveLockSession.shared.isLockActive else {
             return
         }
@@ -550,16 +562,52 @@ public func ensureArchiveUnlocked(
     context: AccountContext,
     forSavedMessages: Bool = false,
     individuallyLockedPeer: EnginePeer.Id? = nil,
+    expectedGeneration: UInt64? = nil,
+    unlockSession: Bool = true,
     present: @escaping (ViewController) -> Void,
-    completion: @escaping (ArchiveUnlockResult) -> Void
+    completion completionImpl: @escaping (ArchiveUnlockResult) -> Void
 ) {
-    bindArchiveLockSession(context: context)
+    let accountId = context.account.id.int64
+    let accountPeerId = context.account.peerId
+    func isCurrent() -> Bool {
+        return expectedGeneration == nil || ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == expectedGeneration
+    }
+    let completion: (ArchiveUnlockResult) -> Void = { result in
+        completionImpl(isCurrent() ? result : .cancelled)
+    }
+    if expectedGeneration == nil {
+        bindArchiveLockSession(context: context)
+    }
+    guard isCurrent(), unlockSession || expectedGeneration != nil else {
+        completion(.cancelled)
+        return
+    }
     let authorizationGeneration = ArchiveLockSession.shared.authorizationGeneration
+    func acceptAuthentication() -> Bool {
+        if let expectedGeneration {
+            if !unlockSession {
+                // A lock-management mutation needs password proof, not an
+                // open session that would reveal other protected chats.
+                return isCurrent()
+            }
+            return ArchiveLockSession.shared.unlock(accountId: accountId, accountPeerId: accountPeerId, generation: expectedGeneration)
+        }
+        // Legacy prompts tolerate transient same-account inactivity (e.g. password autofill).
+        guard ArchiveLockSession.shared.authorizationGeneration == authorizationGeneration || ArchiveLockSession.shared.isBound(accountPeerId: accountPeerId) else {
+            return false
+        }
+        ArchiveLockSession.shared.unlock()
+        return true
+    }
     
     let _ = (context.engine.data.get(
         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
     )
     |> deliverOnMainQueue).startStandalone(next: { preference in
+        guard isCurrent() else {
+            completion(.cancelled)
+            return
+        }
         let settings = preference?.get(ChatArchiveSettings.self) ?? .default
         guard migrateAndResolvePasswordProtected(context: context, settings: settings) else {
             completion(.notProtected)
@@ -571,7 +619,7 @@ public func ensureArchiveUnlocked(
             completion(.notProtected)
             return
         }
-        if ArchiveLockSession.shared.isUnlocked {
+        if expectedGeneration == nil ? ArchiveLockSession.shared.isUnlocked : ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
             completion(.unlocked)
             return
         }
@@ -580,11 +628,15 @@ public func ensureArchiveUnlocked(
         let peerId = context.account.peerId
         if !ArchivePasswordKeychain.hasPassword(peerId: peerId), (settings.passwordVerifier ?? "").isEmpty, settings.legacyLockPasswordHash == nil {
             Logger.shared.log("ArchiveLock", "password configured but no verifier is readable; offering device-owner reset")
-            presentLostArchivePasswordRecovery(context: context, present: present, completion: completion)
+            presentLostArchivePasswordRecovery(context: context, expectedGeneration: expectedGeneration ?? authorizationGeneration, unlockSession: unlockSession, present: present, completion: completion)
             return
         }
 
         func showPasswordPrompt() {
+            guard isCurrent() else {
+                completion(.cancelled)
+                return
+            }
             let subject: ArchiveUnlockScreen.Subject = isIndividualLock ? .individualChat : (forSavedMessages ? .savedMessages : .archive)
             presentArchivePasswordAlert(
                 context: context,
@@ -595,7 +647,7 @@ public func ensureArchiveUnlocked(
                 onSuccess: {
                     // A relock while the prompt was up bumps the generation. It used to turn the correct password into a
                     // cancel after the screen had closed, so nothing opened; only a switch to another account voids it.
-                    guard ArchiveLockSession.shared.authorizationGeneration == authorizationGeneration || ArchiveLockSession.shared.isBound(accountPeerId: context.account.peerId) else {
+                    guard isCurrent(), expectedGeneration != nil || ArchiveLockSession.shared.authorizationGeneration == authorizationGeneration || ArchiveLockSession.shared.isBound(accountPeerId: accountPeerId) else {
                         completion(.cancelled)
                         return
                     }
@@ -606,14 +658,19 @@ public func ensureArchiveUnlocked(
                             current.withUpdatedBiometricsDomainState(domainState)
                         }.startStandalone()
                     }
-                    ArchiveLockSession.shared.unlock()
+                    guard acceptAuthentication() else {
+                        completion(.cancelled)
+                        return
+                    }
                     completion(.unlocked)
                 },
                 onCancel: {
                     completion(.cancelled)
                 },
                 allowOwnerReset: true,
-                fullScreenSubject: subject
+                fullScreenSubject: subject,
+                expectedGeneration: expectedGeneration,
+                ownerResetUnlockSession: unlockSession
             )
         }
 
@@ -641,19 +698,27 @@ public func ensureArchiveUnlocked(
             // Biometric UI resigns active; suppress Archive background-relock for that window
             // so Face ID does not clear reveal / dismiss the folder mid-unlock. Always end
             // suppress on next *or* completion so a cancelled auth cannot stick the counter.
-            ArchiveLockSession.shared.beginSuppressBackgroundRelock()
+            guard ArchiveLockSession.shared.beginSuppressBackgroundRelock(accountId: accountId, accountPeerId: accountPeerId, generation: authorizationGeneration) else {
+                releaseBiometrics()
+                completion(.cancelled)
+                return
+            }
             var endedSuppress = false
             let endSuppress = {
                 guard !endedSuppress else {
                     return
                 }
                 endedSuppress = true
-                ArchiveLockSession.shared.endSuppressBackgroundRelock()
+                ArchiveLockSession.shared.endSuppressBackgroundRelock(accountId: accountId, accountPeerId: accountPeerId, generation: authorizationGeneration)
             }
             let _ = (LocalAuth.auth(reason: ArchiveLockLocalizedString.biometricReason)
             |> deliverOnMainQueue).start(next: { success, domainState in
                 endSuppress()
                 releaseBiometrics()
+                guard isCurrent() else {
+                    completion(.cancelled)
+                    return
+                }
                 if success, let trusted = settings.biometricsDomainState, let domainState, !domainState.isEmpty, domainState != trusted {
                     // Biometric enrollment changed since Face ID / Touch ID was turned on: fall back to the password and stop
                     // trusting biometrics until the owner turns it on again.
@@ -673,7 +738,7 @@ public func ensureArchiveUnlocked(
                     return
                 }
                 if success {
-                    guard ArchiveLockSession.shared.authorizationGeneration == authorizationGeneration || ArchiveLockSession.shared.isBound(accountPeerId: context.account.peerId) else {
+                    guard isCurrent(), expectedGeneration != nil || ArchiveLockSession.shared.authorizationGeneration == authorizationGeneration || ArchiveLockSession.shared.isBound(accountPeerId: accountPeerId) else {
                         completion(.cancelled)
                         return
                     }
@@ -682,7 +747,10 @@ public func ensureArchiveUnlocked(
                     // only one of the two was clearing it, so unlocking with Face ID left the
                     // cooldown standing and the next password entry could still be refused.
                     ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
-                    ArchiveLockSession.shared.unlock()
+                    guard acceptAuthentication() else {
+                        completion(.cancelled)
+                        return
+                    }
                     completion(.unlocked)
                 } else {
                     showPasswordPrompt()
@@ -697,20 +765,61 @@ public func ensureArchiveUnlocked(
     })
 }
 
+/// Exact peer coverage, independent of the current session's unlock. A V2 row
+/// preview consults this before constructing a preview, even if its row was
+/// just redacted or the legacy locked-peer cache has not caught up.
+public enum ArchivePeerLockStatus {
+    case notProtected
+    case protected
+    case individual(ChatArchiveSettings)
+}
+
+public func archivePeerLockStatusSignal(context: AccountContext, peerId: EnginePeer.Id) -> Signal<ArchivePeerLockStatus, NoError> {
+    return combineLatest(
+        context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.ChatListGroup(id: peerId)),
+        context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
+    )
+    |> map { group, preference -> ArchivePeerLockStatus in
+        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        guard archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings) else {
+            return .notProtected
+        }
+        if settings.individuallyLockedPeers.contains(peerId) {
+            return .individual(settings)
+        }
+        let covered = peerId == context.account.peerId ? settings.locksSavedMessages : (group == .archive && settings.locksArchive)
+        return covered ? .protected : .notProtected
+    }
+}
+
 /// Gate for opening a specific peer that may live in the Archive.
 public func ensureArchivedPeerAccessible(
     context: AccountContext,
     peerId: EnginePeer.Id,
+    expectedGeneration: UInt64? = nil,
+    unlockSession: Bool = true,
     present: @escaping (ViewController) -> Void,
     completion: @escaping (ArchiveUnlockResult) -> Void
 ) {
-    bindArchiveLockSession(context: context)
-    
+    if expectedGeneration == nil {
+        bindArchiveLockSession(context: context)
+    }
+    func isCurrent() -> Bool {
+        return expectedGeneration == nil || ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == expectedGeneration
+    }
+    guard isCurrent(), unlockSession || expectedGeneration != nil else {
+        completion(.cancelled)
+        return
+    }
     let _ = (combineLatest(
         context.engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListGroup(id: peerId)),
         context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
     )
     |> deliverOnMainQueue).startStandalone(next: { group, preference in
+        guard isCurrent() else {
+            completion(.cancelled)
+            return
+        }
         let settings = preference?.get(ChatArchiveSettings.self) ?? .default
         let protected = migrateAndResolvePasswordProtected(context: context, settings: settings)
         let isSavedMessages = peerId == context.account.peerId
@@ -719,11 +828,11 @@ public func ensureArchivedPeerAccessible(
             completion(.notProtected)
             return
         }
-        if ArchiveLockSession.shared.isUnlocked {
+        if expectedGeneration == nil ? ArchiveLockSession.shared.isUnlocked : ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
             completion(.unlocked)
             return
         }
-        ensureArchiveUnlocked(context: context, forSavedMessages: isSavedMessages, individuallyLockedPeer: peerId, present: present, completion: completion)
+        ensureArchiveUnlocked(context: context, forSavedMessages: isSavedMessages, individuallyLockedPeer: peerId, expectedGeneration: expectedGeneration, unlockSession: unlockSession, present: present, completion: completion)
     })
 }
 
@@ -741,8 +850,17 @@ private func presentArchivePasswordAlert(
     capturePassword: ((String) -> Bool)? = nil,
     passwordPeerId: EnginePeer.Id? = nil,
     allowOwnerReset: Bool = false,
-    fullScreenSubject: ArchiveUnlockScreen.Subject? = nil
+    fullScreenSubject: ArchiveUnlockScreen.Subject? = nil,
+    expectedGeneration: UInt64? = nil,
+    ownerResetUnlockSession: Bool = true
 ) {
+    func isCurrent() -> Bool {
+        return expectedGeneration == nil || ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == expectedGeneration
+    }
+    guard isCurrent() else {
+        onCancel()
+        return
+    }
     // The account whose password is asked for: this one, or a hidden account opened from it.
     let peerId = passwordPeerId ?? context.account.peerId
     
@@ -756,7 +874,11 @@ private func presentArchivePasswordAlert(
     
     let wrappedOnSuccess: () -> Void = {
         activePasswordPrompts.remove(peerId)
-        onSuccess()
+        if isCurrent() {
+            onSuccess()
+        } else {
+            onCancel()
+        }
     }
     let wrappedOnCancel: () -> Void = {
         activePasswordPrompts.remove(peerId)
@@ -772,12 +894,24 @@ private func presentArchivePasswordAlert(
     // Owner escape hatch: the password is forgotten or stops matching. Device-owner authentication (device passcode /
     // biometrics) must pass before anything is wiped.
     func runOwnerReset() {
-        let generation = ArchiveLockSession.shared.authorizationGeneration
-        ArchiveLockSession.shared.beginSuppressBackgroundRelock()
+        guard isCurrent(), let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+            wrappedOnCancel()
+            return
+        }
+        guard ArchiveLockSession.shared.beginSuppressBackgroundRelock(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: generation) else {
+            wrappedOnCancel()
+            return
+        }
+        var didReceiveResult = false
+        let endSuppress = {
+            ArchiveLockSession.shared.endSuppressBackgroundRelock(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: generation)
+        }
         let _ = (LocalAuth.authenticateDeviceOwner(reason: ArchiveLockLocalizedString.lostReason)
         |> deliverOnMainQueue).startStandalone(next: { result in
-            ArchiveLockSession.shared.endSuppressBackgroundRelock()
-            guard result == true, ArchiveLockSession.shared.authorizationGeneration == generation else {
+            guard !didReceiveResult else { return }
+            didReceiveResult = true
+            endSuppress()
+            guard result == true, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
                 wrappedOnCancel()
                 return
             }
@@ -785,7 +919,7 @@ private func presentArchivePasswordAlert(
             // entry would make setArchivePassword reject its own prompt as a duplicate.
             activePasswordPrompts.remove(peerId)
             Logger.shared.log("ArchiveLock", "owner-reset requested from the unlock prompt")
-            resetArchivePasswordAfterDeviceOwnerAuth(context: context, present: { _ in
+            resetArchivePasswordAfterDeviceOwnerAuth(context: context, expectedGeneration: generation, unlockSession: ownerResetUnlockSession, present: { _ in
                 // `setArchivePassword` presents its own alerts internally; this hook is
                 // currently unused by that path and exists for signature compatibility.
             }, completion: { unlockResult in
@@ -796,6 +930,12 @@ private func presentArchivePasswordAlert(
                     wrappedOnCancel()
                 }
             })
+        }, completed: {
+            if !didReceiveResult {
+                didReceiveResult = true
+                endSuppress()
+                wrappedOnCancel()
+            }
         })
     }
 
@@ -815,6 +955,12 @@ private func presentArchivePasswordAlert(
         }
         screen.submit = { [weak screen] text in
             guard !finished, let screen else { return }
+            guard isCurrent() else {
+                finished = true
+                screen.close()
+                wrappedOnCancel()
+                return
+            }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let cooldown = ArchivePasswordKeychain.remainingCooldown(peerId: peerId)
             if cooldown > 0 {
@@ -854,6 +1000,10 @@ private func presentArchivePasswordAlert(
     }
 
     func show(messageOverride: String?) {
+        guard isCurrent() else {
+            wrappedOnCancel()
+            return
+        }
         // The failure/cooldown counter is Keychain-backed (ArchivePasswordKeychain), not a
         // local variable, so cancelling and reopening this prompt can't be used to reset an
         // attempt limit — see ArchivePasswordKeychain's brute-force throttling section.
@@ -886,6 +1036,10 @@ private func presentArchivePasswordAlert(
         }))
         alert.addAction(UIAlertAction(title: confirmTitle, style: .default, handler: { [weak alert] _ in
             guard let alert else { return }
+            guard isCurrent() else {
+                wrappedOnCancel()
+                return
+            }
             let trimmed = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if verifyPassword {
                 let matched = ArchivePasswordKeychain.matchesPassword(trimmed, peerId: peerId)
@@ -909,6 +1063,10 @@ private func presentArchivePasswordAlert(
                     wrappedOnCancel()
                 } else {
                     Queue.mainQueue().after(0.2) {
+                        guard isCurrent() else {
+                            wrappedOnCancel()
+                            return
+                        }
                         let confirm = UIAlertController(title: ArchiveLockLocalizedString.confirmTitle, message: ArchiveLockLocalizedString.confirmText, preferredStyle: .alert)
                         confirm.addTextField { field in
                             field.isSecureTextEntry = true
@@ -923,6 +1081,10 @@ private func presentArchivePasswordAlert(
                         }))
                         confirm.addAction(UIAlertAction(title: strings.Common_Done, style: .default, handler: { [weak confirm] _ in
                             guard let confirm else { return }
+                            guard isCurrent() else {
+                                wrappedOnCancel()
+                                return
+                            }
                             let confirmValue = (confirm.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if confirmValue == trimmed {
                                 if capturePassword(trimmed) {
@@ -1022,7 +1184,14 @@ private func presentUIAlert(context: AccountContext, alert: UIAlertController, o
     }
 }
 
-public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, expectedGeneration: UInt64? = nil, unlockSession: Bool = true, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
+          expectedGeneration == nil || expectedGeneration == generation else {
+        completion(false)
+        return
+    }
     presentArchivePasswordAlert(
         context: context,
         title: firstLockedPeer == nil ? ArchiveLockLocalizedString.setTitle : ArchiveLockLocalizedString.individualChatSetupTitle,
@@ -1030,7 +1199,14 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
         confirmTitle: ArchiveLockLocalizedString.continueAction,
         verifyPassword: false,
         onSuccess: {
-            ArchiveLockSession.shared.unlock()
+            guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation else {
+                completion(false)
+                return
+            }
+            if unlockSession, !ArchiveLockSession.shared.unlock(accountId: accountId, accountPeerId: peerId, generation: generation) {
+                completion(false)
+                return
+            }
             alignKeepArchivedUnmutedIfNeeded(context: context)
             clearStaleArchiveNotifications(context: context)
             completion(true)
@@ -1039,7 +1215,9 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
             completion(false)
         },
         capturePassword: { password in
-            guard ArchivePasswordKeychain.store(password: password, peerId: context.account.peerId) else {
+            // The initial/recovery confirmation is an authenticated mutation of
+            // this exact login, never a deferred write from an obsolete screen.
+            guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation, ArchivePasswordKeychain.store(password: password, peerId: context.account.peerId) else {
                 return false
             }
             ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
@@ -1059,7 +1237,8 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
                 return updated
             }.startStandalone()
             return true
-        }
+        },
+        expectedGeneration: generation
     )
 }
 
@@ -1067,8 +1246,8 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
 /// Keep the old protection until the replacement is confirmed and stored: cancellation or a Keychain failure must
 /// never expose the Archive or the owner's hidden accounts. Shared by the no-verifier recovery flow and the explicit
 /// "Forgot password?" reset in the unlock prompt.
-private func resetArchivePasswordAfterDeviceOwnerAuth(context: AccountContext, present: @escaping (ViewController) -> Void, completion: @escaping (ArchiveUnlockResult) -> Void) {
-    setArchivePassword(context: context, present: present, completion: { didSet in
+private func resetArchivePasswordAfterDeviceOwnerAuth(context: AccountContext, expectedGeneration: UInt64, unlockSession: Bool, present: @escaping (ViewController) -> Void, completion: @escaping (ArchiveUnlockResult) -> Void) {
+    setArchivePassword(context: context, expectedGeneration: expectedGeneration, unlockSession: unlockSession, present: present, completion: { didSet in
         if didSet {
             Logger.shared.log("ArchiveLock", "password replaced by device owner")
         }
@@ -1078,25 +1257,51 @@ private func resetArchivePasswordAfterDeviceOwnerAuth(context: AccountContext, p
 
 /// Recovery for a password whose verifier no copy can provide any more (typically a sideload re-signed with another identity
 /// before the backup verifier existed). Requires device-owner authentication (passcode or biometrics), then asks for a new password.
-private func presentLostArchivePasswordRecovery(context: AccountContext, present: @escaping (ViewController) -> Void, completion: @escaping (ArchiveUnlockResult) -> Void) {
+private func presentLostArchivePasswordRecovery(context: AccountContext, expectedGeneration: UInt64, unlockSession: Bool, present: @escaping (ViewController) -> Void, completion: @escaping (ArchiveUnlockResult) -> Void) {
+    func isCurrent() -> Bool {
+        return ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == expectedGeneration
+    }
+    guard isCurrent() else {
+        completion(.cancelled)
+        return
+    }
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
     let alert = UIAlertController(title: ArchiveLockLocalizedString.lostTitle, message: ArchiveLockLocalizedString.lostText, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: strings.Common_Cancel, style: .cancel, handler: { _ in
         completion(.cancelled)
     }))
     alert.addAction(UIAlertAction(title: ArchiveLockLocalizedString.lostReset, style: .destructive, handler: { _ in
-        ArchiveLockSession.shared.beginSuppressBackgroundRelock()
+        guard isCurrent() else {
+            completion(.cancelled)
+            return
+        }
+        guard ArchiveLockSession.shared.beginSuppressBackgroundRelock(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: expectedGeneration) else {
+            completion(.cancelled)
+            return
+        }
+        var didReceiveResult = false
+        let endSuppress = {
+            ArchiveLockSession.shared.endSuppressBackgroundRelock(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: expectedGeneration)
+        }
         let _ = (LocalAuth.authenticateDeviceOwner(reason: ArchiveLockLocalizedString.lostReason)
         |> deliverOnMainQueue).startStandalone(next: { result in
-            ArchiveLockSession.shared.endSuppressBackgroundRelock()
+            guard !didReceiveResult else { return }
+            didReceiveResult = true
+            endSuppress()
             // Only a successful device-owner check may wipe the password. A device without a
             // passcode (`nil`) offers no proof of ownership at all, and resetting there would let
             // anyone holding the phone open the archive.
-            guard result == true else {
+            guard result == true, isCurrent() else {
                 completion(.cancelled)
                 return
             }
-            resetArchivePasswordAfterDeviceOwnerAuth(context: context, present: present, completion: completion)
+            resetArchivePasswordAfterDeviceOwnerAuth(context: context, expectedGeneration: expectedGeneration, unlockSession: unlockSession, present: present, completion: completion)
+        }, completed: {
+            if !didReceiveResult {
+                didReceiveResult = true
+                endSuppress()
+                completion(.cancelled)
+            }
         })
     }))
     presentUIAlert(context: context, alert: alert, onUnavailableHost: {
@@ -1277,11 +1482,22 @@ public func setArchiveLockTargets(context: AccountContext, archive: Bool, savedM
     })
 }
 
-public func removeArchivePassword(context: AccountContext, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+public func removeArchivePassword(context: AccountContext, expectedGeneration: UInt64? = nil, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId), expectedGeneration == nil || expectedGeneration == generation else {
+        completion(false)
+        return
+    }
+    func isCurrent() -> Bool {
+        return ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation
+    }
     let _ = (context.engine.data.get(
         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
     )
     |> deliverOnMainQueue).startStandalone(next: { preference in
+        guard isCurrent() else {
+            completion(false)
+            return
+        }
         let settings = preference?.get(ChatArchiveSettings.self) ?? .default
         guard migrateAndResolvePasswordProtected(context: context, settings: settings) else {
             completion(true)
@@ -1294,6 +1510,10 @@ public func removeArchivePassword(context: AccountContext, present: @escaping (V
             confirmTitle: ArchiveLockLocalizedString.remove,
             verifyPassword: true,
             onSuccess: {
+                guard isCurrent() else {
+                    completion(false)
+                    return
+                }
                 guard ArchivePasswordKeychain.clear(peerId: context.account.peerId) else {
                     completion(false)
                     Queue.mainQueue().after(0.3) {
@@ -1323,7 +1543,8 @@ public func removeArchivePassword(context: AccountContext, present: @escaping (V
             },
             onCancel: {
                 completion(false)
-            }
+            },
+            expectedGeneration: generation
         )
     })
 }
@@ -1393,7 +1614,7 @@ private func overlayMediaPeerId(from stateOrLoading: SharedMediaPlayerItemPlayba
     }
 }
 
-private func stopOverlayMediaForArchivedPeers(context: AccountContext, archivedPeerIds: Set<EnginePeer.Id>) {
+private func stopOverlayMediaForArchivedPeers(context: AccountContext, archivedPeerIds: Set<EnginePeer.Id>, generation: UInt64) {
     guard !archivedPeerIds.isEmpty else {
         return
     }
@@ -1404,6 +1625,9 @@ private func stopOverlayMediaForArchivedPeers(context: AccountContext, archivedP
     )
     |> take(1)
     |> deliverOnMainQueue).startStandalone(next: { globalState, musicState in
+        guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+            return
+        }
         if let (_, stateOrLoading, type) = globalState, let peerId = overlayMediaPeerId(from: stateOrLoading), archivedPeerIds.contains(peerId) {
             mediaManager.setPlaylist(nil, type: type, control: .playback(.pause))
         }
@@ -1417,8 +1641,8 @@ private var archiveLockProtectedControllerKey: UInt8 = 0
 
 /// Marks a screen that only makes sense while the Archive is unlocked (e.g. Archive settings opened from the Archive),
 /// so a relock closes it together with the Archive list.
-public func markArchiveLockProtected(_ controller: UIViewController) {
-    objc_setAssociatedObject(controller, &archiveLockProtectedControllerKey, true as NSNumber, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+public func markArchiveLockProtected(_ controller: UIViewController, isProtected: Bool = true) {
+    objc_setAssociatedObject(controller, &archiveLockProtectedControllerKey, isProtected as NSNumber, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPeerIds: Set<EnginePeer.Id>) -> Bool {
@@ -1506,18 +1730,39 @@ private func dismissPresentedArchiveControllers(from navigationController: UINav
 /// audio surfaces whose peer currently lives in Archive. Also stops overlay media playback for
 /// those peers. Safe to call multiple times; never animates (avoids races with swipe/context completions).
 public func dismissOpenArchiveControllers(from navigationController: UINavigationController?, context: AccountContext? = nil) {
+    let expectedGeneration: UInt64?
+    if let context {
+        guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+            return
+        }
+        expectedGeneration = generation
+    } else {
+        expectedGeneration = nil
+    }
+    func isCurrent() -> Bool {
+        if let context, let expectedGeneration {
+            return ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == expectedGeneration
+        }
+        return true
+    }
     let apply: (Set<EnginePeer.Id>) -> Void = { archivedPeerIds in
         let work = {
+            guard isCurrent() else {
+                return
+            }
             defer {
                 if let context {
                     // Presented controllers can finish dismissing on the next runloop.
                     Queue.mainQueue().async {
+                        guard isCurrent() else {
+                            return
+                        }
                         removeArchiveLockSwitcherCover(context: context)
                     }
                 }
             }
-            if let context {
-                stopOverlayMediaForArchivedPeers(context: context, archivedPeerIds: archivedPeerIds)
+            if let context, let expectedGeneration {
+                stopOverlayMediaForArchivedPeers(context: context, archivedPeerIds: archivedPeerIds, generation: expectedGeneration)
             }
             guard let navigationController else {
                 return

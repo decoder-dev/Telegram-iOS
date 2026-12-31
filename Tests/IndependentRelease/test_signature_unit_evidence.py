@@ -6,6 +6,7 @@ import unittest
 from zipfile import ZipFile
 
 from Tests.IndependentRelease.signature_unit_evidence import verify
+from Tests.IndependentRelease.archive_lock_unit_evidence import METHODS
 
 
 class SignatureUnitEvidenceTest(unittest.TestCase):
@@ -26,6 +27,18 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
             "legacy-photo-unit.log": "Test Case '-[Module.PeerInfoNavigationThemeTests test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys]' passed (0.001 seconds).\n",
             "legacy-photo-bazel-testlogs/test.log": "Test Case '-[Module.PeerInfoNavigationThemeTests test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys]' passed (0.001 seconds).\nExecuted 1 test, with 0 failures (0 unexpected)\n",
         }
+        files["archive-lock-unit.log"] = "".join(
+            f"Test Case '-[ArchiveSessionTests.{suite} {method}]' passed (0.01 seconds).\n"
+            for suite, method in (entry.split("/") for entry in METHODS)
+        ) + f"Executed {len(METHODS)} tests, with 0 failures (0 unexpected)\n"
+        files["archive-password-flow.log"] = "\n".join((
+            "Owner reset: rejected/stale authentication, cancellation, persistence failure/retry and replacement: passed",
+            "Full-screen unlock: wrong password, cooldown, success, close, 20 release cycles, no host and owner reset: passed",
+            "Archive password persistence failure/retry, mismatches and 20 prompt release cycles: passed",
+            "First chat lock protects only the selected chat: passed",
+            "Obsolete confirmation cannot write/unlock; management-only proof does not open session: passed",
+        ))
+        files["archive-wiring.log"] = "V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed"
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "unit.zip"
             def archive(data):
@@ -34,8 +47,10 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
                         zipped.writestr(name, value)
                 return hashlib.sha256(path.read_bytes()).hexdigest()
             digest = archive(files)
-            self.assertEqual(verify(path, digest, sha, "native-id")["tests"], 4)
-            for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log","photo-contrast-bazel-testlogs/test.log","photo-contrast-unit.log","legacy-photo-bazel-testlogs/test.log","legacy-photo-unit.log"):
+            result = verify(path, digest, sha, "native-id")
+            self.assertEqual(result["tests"], 4)
+            self.assertEqual(result["archive_lock_tests"], 26)
+            for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log","photo-contrast-bazel-testlogs/test.log","photo-contrast-unit.log","legacy-photo-bazel-testlogs/test.log","legacy-photo-unit.log","archive-lock-unit.log","archive-password-flow.log","archive-wiring.log"):
                 digest = archive({**files, changed: "invalid"})
                 with self.assertRaises(ValueError):
                     verify(path, digest, sha, "native-id")

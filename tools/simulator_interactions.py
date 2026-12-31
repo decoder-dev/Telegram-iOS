@@ -2414,7 +2414,7 @@ def signature_lock_shelf_chat(sim):
     sim.wait("redacted locked peer",lambda n: MARIA(n) and not has_text("signature shelf draft")(n))
 
 
-def signature_launch_shelf_root(sim,appearance,checkpoint):
+def signature_launch_shelf_root(sim,appearance,checkpoint,stem="signature-shelf"):
     marker=sim.marker("ui-test-shelf-root.json")
     sim.launch_screen("chats",appearance,"--ui-test-shelf-route")
     deadline=time.monotonic()+18
@@ -2424,7 +2424,7 @@ def signature_launch_shelf_root(sim,appearance,checkpoint):
         raise AssertionError("Actual mounted root chat list did not report its native route")
     evidence=json.loads(marker.read_text(encoding="utf-8"))
     # Preserve a real wrong-renderer route on failure as well.
-    (sim.output/f"{appearance}-signature-shelf-{checkpoint}-route.json").write_text(json.dumps(evidence),encoding="utf-8")
+    (sim.output/f"{appearance}-{stem}-{checkpoint}-route.json").write_text(json.dumps(evidence),encoding="utf-8")
     if (evidence.get("screen")!="chats" or evidence.get("accountId")!=777001 or
             evidence.get("controller")!="ChatListV2Screen" or evidence.get("viewAttached") is not True or
             evidence.get("rootTabSelected") is not True or not all(type(evidence.get(k)) in (int,float) and evidence[k]>0 for k in ("width","height"))):
@@ -2498,6 +2498,228 @@ def signature_shelf_routes(sim):
             sim.wait("locked peer excluded from route",MARIA,absent=True,required=required)
             go_back(sim);sim.wait("chat list restored",MARIA)
     sim.snapshot(f"{appearance}-signature-shelf-protected")
+
+
+# Separate native containment shard; no changes to the 91+8+2 baseline.
+# Every credential is the existing disposable fixture password, entered into
+# the actual production password UI; no synthetic authorization/state override.
+def containment_forbid(sim, secret, required):
+    sim.wait("protected fixture content absent", lambda n: any(
+        value in str(n.get(k) or "") for value in secret
+        for k in ("AXLabel","AXValue","title","AXHint")
+    ), absent=True, required=required)
+
+
+def containment_row(label):
+    return lambda n: n.get("type")=="Button" and (n.get("AXLabel") or "").split("\n")[0] == label
+
+
+def containment_hold(sim,label):
+    row = sim.wait("real row "+label, containment_row(label))
+    x,y,w,h=frame(row)
+    if min(w,h)<44:
+        raise AssertionError("Real context-menu source below 44pt")
+    sim.hold_at(x+w/2,y+h/2,duration=1.35)
+
+
+def containment_unlock(sim,title):
+    heading=has_label(title)
+    sim.wait("actual protection screen",heading)
+    field=lambda n: has_id("archive.unlock.password")(n) and n.get("type") in ("TextField","SecureTextField")
+    x,y,w,h=frame(sim.wait("actual secure password field",field))
+    if min(w,h)<44:
+        raise AssertionError("Native password field below 44pt")
+    sim.tap_at(x+w/2,y+h/2)
+    try:
+        sim.run([sim.axe,"type","2584","--udid",sim.udid])
+    except (RuntimeError,subprocess.TimeoutExpired) as error:
+        if "Input stopped. Some input may have been sent" not in str(error):
+            raise AssertionError("Secure fixture input failed") from None
+    sim.wait("complete masked fixture password",lambda n: field(n) and signature_masked_fixture_password(n))
+    button=sim.wait("real Unlock control",lambda n: has_id("archive.unlock.submit")(n) and has_label("Unlock")(n) and n.get("type")=="Button")
+    x,y,w,h=frame(button)
+    if min(w,h)<44:
+        raise AssertionError("Native Unlock control below 44pt")
+    sim.tap_at(x+w/2,y+h/2)
+
+
+def containment_reveal_settings(sim,checkpoint):
+    sim.tap("Settings tab",has_label("Settings"),bottom=True)
+    sim.wait("real Settings page",has_label("Devices"))
+    settings=sim.wait("actual bottom Settings tab",has_label("Settings"),bottom=True)
+    x,y,w,h=frame(settings)
+    if min(w,h)<44:
+        raise AssertionError("Settings tab target below 44pt")
+    # The production detector allows at most 0.4s between taps. Ten
+    # process launches are not reliable. Use the installed pinned AXe binary's
+    # real batch support, verified from its own help before any touch.
+    try:
+        help_output=sim.run([sim.axe,"batch","--help"])
+    except RuntimeError as error:
+        raise AssertionError("Pinned AXe lacks verified rapid physical batch support") from error
+    if "--step" not in help_output:
+        raise AssertionError("Pinned AXe lacks verified batch --step")
+    step=f"tap -x {round(x+w/2)} -y {round(y+h/2)} --tap-style simulator"
+    command=[sim.axe,"batch","--udid",sim.udid]
+    for _ in range(10):
+        command.extend(("--step",step))
+    output=sim.run(command)
+    (sim.output/f"{sim.appearance}-archive-containment-{checkpoint}-reveal-input.log").write_text(output,encoding="utf-8")
+    # No fixture call, retry of partial input, or changed app gesture timer.
+    sim.wait("revealed actual Saved Messages Settings row",has_label("Saved Messages"),timeout=15)
+
+
+def archive_scope_containment(sim):
+    appearance=sim.appearance
+    prefix=f"{appearance}-archive-containment"
+    archive=containment_row("Archived Chats")
+    saved=containment_row("Saved Messages")
+    archived_peer=containment_row("Заметки о поездке")
+    archived_secret=("Заметки о поездке","Фотографии с поездки — в альбоме.","Robin","Offline search fixture")
+    saved_secret=("https://example.com/design","Эскиз интерфейса","Список чатов: системная типографика")
+    signature_launch_shelf_root(sim,appearance,"initial",stem="archive-containment")
+    sim.wait("ordinary visible archive group",archive)
+    sim.wait("ordinary visible Saved Messages row",saved)
+    sim.snapshot(prefix+"-before")
+    sim.tap("open unprotected Archive",archive)
+    intro=has_label("Got it")
+    if intro(sim.wait("unprotected archive contents",lambda n: archived_peer(n) or intro(n))):
+        sim.tap("dismiss initial Archive intro",intro)
+    sim.wait("actual archived fixture row",archived_peer)
+    sim.snapshot(prefix+"-ordinary-archive")
+    go_back(sim)
+    sim.wait("return to ordinary root",archive)
+    containment_hold(sim,"Archived Chats")
+    sim.tap("set actual Archive password from context menu",has_label("Set Archive Password"))
+    signature_enter_shelf_password(sim,"Set Archive Password","Continue","archive.password.input")
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm")
+    sim.wait("native confirmation closed",has_label("Confirm Password"),absent=True,required=MARIA)
+    # Cold launch reads the real persisted lock from the disposable account.
+    signature_launch_shelf_root(sim,appearance,"cold",stem="archive-containment")
+    sim.wait("protected archive and Saved Messages omitted",lambda n: archive(n) or saved(n),absent=True,required=MARIA)
+    containment_forbid(sim,archived_secret+saved_secret,MARIA)
+    sim.snapshot(prefix+"-cold-hidden")
+    sim.tap("ordinary Settings tab",has_label("Settings"),bottom=True)
+    sim.wait("ordinary settings page",has_label("Devices"))
+    sim.wait("protected Saved Messages entry hidden",has_label("Saved Messages"),absent=True,required=has_label("Devices"))
+    sim.snapshot(prefix+"-settings-hidden")
+    containment_reveal_settings(sim,"archive")
+    sim.snapshot(prefix+"-settings-revealed")
+    sim.tap("return to Chats after secret reveal",has_label("Chats"),bottom=True)
+    sim.wait("title-only Archive row",archive)
+    containment_forbid(sim,archived_secret+saved_secret,archive)
+    sim.wait("Saved Messages history still hidden from root",saved,absent=True,required=archive)
+    sim.snapshot(prefix+"-revealed")
+    archive_lock=has_label("Archive Is Locked")
+    for gesture in ("tap","preview"):
+        if gesture=="tap":
+            sim.tap("tap revealed protected Archive",archive)
+        else:
+            containment_hold(sim,"Archived Chats")
+        sim.wait("same genuine protection screen for "+gesture,archive_lock)
+        containment_forbid(sim,archived_secret+saved_secret,archive_lock)
+        sim.snapshot(prefix+"-"+gesture+"-locked")
+        sim.tap("cancel Archive "+gesture+" unlock",has_id("archive.unlock.close"))
+        sim.wait("title-only Archive after cancellation",archive)
+        containment_forbid(sim,archived_secret+saved_secret,archive)
+        sim.snapshot(prefix+"-"+gesture+"-cancelled")
+
+    sim.tap("open revealed Archive with explicit authentication",archive)
+    containment_unlock(sim,"Archive Is Locked")
+    if intro(sim.wait("authenticated Archive contents or native intro",lambda n: archived_peer(n) or intro(n))):
+        sim.tap("dismiss native Archive intro after authentication",intro)
+    sim.wait("actual archived fixture after valid password",archived_peer)
+    sim.snapshot(prefix+"-unlocked")
+    go_back(sim)
+    sim.wait("Archive hidden again after leaving authenticated surface",archive,absent=True,required=MARIA)
+    containment_forbid(sim,archived_secret+saved_secret,MARIA)
+    sim.snapshot(prefix+"-relocked")
+
+    containment_reveal_settings(sim,"saved")
+    sim.tap("revealed Saved Messages settings row",has_label("Saved Messages"))
+    saved_lock=has_label("Saved Messages Are Protected")
+    sim.wait("genuine Saved Messages lock UI",saved_lock)
+    containment_forbid(sim,saved_secret,saved_lock)
+    sim.snapshot(prefix+"-saved-locked")
+    sim.tap("cancel actual Saved Messages unlock",has_id("archive.unlock.close"))
+    sim.wait("returned to settings after cancel",has_label("Devices"))
+    sim.snapshot(prefix+"-saved-cancelled")
+    # The reveal remains metadata-only, while opening saved history requires
+    # the existing password UI and verified masked input.
+    sim.tap("retry Saved Messages from revealed Settings",has_label("Saved Messages"))
+    containment_unlock(sim,"Saved Messages Are Protected")
+    saved_surface=lambda n: (TITLE(n) and has_label("Saved Messages")(n)) or has_label("Links")(n)
+    sim.wait("actual Saved Messages after valid password",saved_surface)
+    sim.snapshot(prefix+"-saved-unlocked")
+    go_back(sim)
+    sim.wait("return to settings from Saved Messages",has_label("Devices"))
+    sim.wait("Saved Messages hidden after leaving",has_label("Saved Messages"),absent=True,required=has_label("Devices"))
+    sim.snapshot(prefix+"-saved-relocked")
+
+
+def individual_preview_containment(sim):
+    appearance=sim.appearance
+    prefix=f"{appearance}-individual-containment"
+    preview=("Жду фотографий с поездки","Как идёт работа над новым дизайном")
+    signature_launch_shelf_root(sim,appearance,"initial",stem="individual-containment")
+    sim.wait("ordinary native preview",lambda n: MARIA(n) and has_text(preview[0])(n))
+    sim.snapshot(prefix+"-before")
+    hold_seeded_chat(sim,has_text(preview[0]))
+    sim.tap("set individual chat lock",has_label("Lock Chat"))
+    signature_enter_shelf_password(sim,"Set Chat Password","Continue","archive.password.input")
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm")
+    sim.wait("protected row still available",MARIA)
+    containment_forbid(sim,preview,MARIA)
+    sim.snapshot(prefix+"-redacted")
+    containment_hold(sim,"Мария Козлова")
+    remove=has_label("Remove Chat Lock")
+    sim.wait("only lock-management context action",remove)
+    containment_forbid(sim,preview,remove)
+    sim.snapshot(prefix+"-reference-menu")
+    sim.tap("open removal authorization from reference-only menu",remove)
+    locked=has_label("Locked Chat")
+    sim.wait("real password before removal",locked)
+    containment_forbid(sim,preview,locked)
+    sim.snapshot(prefix+"-remove-locked")
+    sim.tap("cancel removal",has_id("archive.unlock.close"))
+    sim.wait("original row after cancel",MARIA)
+    containment_forbid(sim,preview,MARIA)
+    sim.snapshot(prefix+"-remove-cancelled")
+    sim.tap("tap locked peer",MARIA)
+    sim.wait("actual Locked Chat page",locked)
+    containment_forbid(sim,preview,locked)
+    sim.tap("cancel opening protected chat",has_id("archive.unlock.close"))
+    sim.wait("original row without revealing history",MARIA)
+    containment_forbid(sim,preview,MARIA)
+    sim.tap("retry actual locked peer",MARIA)
+    containment_unlock(sim,"Locked Chat")
+    sim.wait("real previously protected fixture history",fixture_message)
+    sim.snapshot(prefix+"-unlocked")
+    go_back(sim)
+    sim.wait("protected row after leaving conversation",MARIA)
+    containment_forbid(sim,preview,MARIA)
+    sim.snapshot(prefix+"-relocked")
+
+
+def archive_tablet_master_selection(sim):
+    appearance=sim.appearance
+    signature_launch_shelf_root(sim,appearance,"tablet",stem="archive-containment")
+    open_chat(sim)
+    victor=containment_row("Виктор Кравцов")
+    first=sim.wait("visible master while Maria detail is open",victor)
+    detail=sim.wait("Maria detail title",lambda n: TITLE(n) and has_label("Мария Козлова")(n))
+    x,y,w,h=frame(first)
+    if x+w>frame(detail)[0]+2:
+        raise AssertionError("Actual tablet master/detail side-by-side geometry absent")
+    sim.snapshot("tablet-master-first")
+    sim.tap("second chat from visible master",victor)
+    sim.wait("Victor detail opened by master selection",lambda n: TITLE(n) and has_label("Виктор Кравцов")(n))
+    sim.wait("actual Victor fixture history",lambda n: str(n.get("AXUniqueId") or "").startswith("message.") and has_text("Спасибо, посмотрю вечером")(n))
+    sim.wait("master still visible after changing detail",MARIA)
+    sim.snapshot("tablet-master-second")
+
+
+ARCHIVE_CONTAINMENT_TESTS=((archive_scope_containment,None),(individual_preview_containment,None))
 
 
 def signature_system_toggle(sim,label):
@@ -3114,7 +3336,7 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     if test is phone_entry:
         # launch() starts a fresh signed-out fixture. Never seed chat history here.
         return run_test(sim, test, appearance, screen)
-    if test in (individual_chat_lock,signature_shelf_routes):
+    if test in (individual_chat_lock,signature_shelf_routes,archive_scope_containment,individual_preview_containment):
         sim.reset_test_keychain(appearance)
         sim.seed()
     elif test in (profile_music_playback, round_video_playback):
@@ -3145,6 +3367,8 @@ def main():
     parser.add_argument("--gift", action="store_true", help="Run only the guarded offline gift checkout QA matrix")
     parser.add_argument("--signature-layout", action="store_true", help="Run localized Studio actual-device layout check")
     parser.add_argument("--signature", action="store_true", help="Run only the separate Signature release matrix")
+    parser.add_argument("--archive-containment", action="store_true", help="Run only real protected Archive/Saved and individual-preview interactions")
+    parser.add_argument("--archive-containment-tablet", action="store_true", help="Verify actual tablet master/detail row reselection")
     parser.add_argument("--skip-round-video", action="store_true", help="Run release QA without the separate round playback diagnostic")
     args = parser.parse_args()
     appearances = {
@@ -3154,11 +3378,13 @@ def main():
     disposable = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BANANA_QA_CREATED_UDID") == args.udid
     if args.gift and (os.environ.get("BANANA_QA_CREATED_UDID") != args.udid or args.signature or args.signature_layout):
         parser.error("Gift checkout QA needs its own freshly created disposable simulator scope")
-    signed_in_tests = GIFT_TESTS if args.gift else ((signature_layout,None),) if args.signature_layout else SIGNATURE_TESTS if args.signature else SIGNED_IN_TESTS
+    if (args.archive_containment or args.archive_containment_tablet) and (os.environ.get("BANANA_QA_CREATED_UDID") != args.udid or args.gift or args.signature or args.signature_layout or (args.archive_containment and args.archive_containment_tablet)):
+        parser.error("Archive containment requires its own freshly created disposable simulator scope")
+    signed_in_tests = ((archive_tablet_master_selection,None),) if args.archive_containment_tablet else ARCHIVE_CONTAINMENT_TESTS if args.archive_containment else GIFT_TESTS if args.gift else ((signature_layout,None),) if args.signature_layout else SIGNATURE_TESTS if args.signature else SIGNED_IN_TESTS
     if args.skip_round_video:
         print("Round video playback excluded from release QA. Run --scenarios round_video_playback separately.", flush=True)
         signed_in_tests = tuple(case for case in signed_in_tests if case[0] is not round_video_playback)
-    run_phone_entry = not (args.signature or args.signature_layout or args.gift) and "light" in appearances
+    run_phone_entry = not (args.signature or args.signature_layout or args.gift or args.archive_containment or args.archive_containment_tablet) and "light" in appearances
     if args.scenarios:
         valid_names = {test.__name__ for test, _ in signed_in_tests}
         if run_phone_entry:
@@ -3225,7 +3451,7 @@ def main():
                         sim.seed(free_news=True)
                     elif test in (tab_bar_scroll, archive_gestures):
                         sim.seed(archive_gestures=True)
-                    elif test in (individual_chat_lock,signature_shelf_routes):
+                    elif test in (individual_chat_lock,signature_shelf_routes,archive_scope_containment,individual_preview_containment):
                         # This workflow boots a disposable simulator. The offline fixture keeps the same
                         # account ID across themes, so reset its simulator keychain before first-time setup.
                         if disposable:

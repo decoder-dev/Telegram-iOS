@@ -106,4 +106,13 @@ if not re.search(r"Test Case ['\"].*PeerInfoNavigationThemeTests[ .]test_legacyE
 if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
     raise SystemExit("Missing exact one-test, zero-failure legacy photo theme XCTest summary")
 PYLEGACY
+# Separate production-session/settings harness. Do not count these as the
+# existing four Bazel XCTest methods or as app-hosted interaction evidence.
+stage=archive-lock-unit
+python3 -u Tests/ArchiveLock/run.py 2>&1 | tee "$out/archive-lock-unit.log"
+python3 Tests/IndependentRelease/archive_lock_unit_evidence.py "$out/archive-lock-unit.log"
+stage=archive-password-flow
+python3 -u Tests/ArchiveLock/password_flow.py 2>&1 | tee "$out/archive-password-flow.log"
+stage=archive-wiring
+python3 -u Tests/ArchiveLock/wiring.py 2>&1 | tee "$out/archive-wiring.log"
 stage=complete

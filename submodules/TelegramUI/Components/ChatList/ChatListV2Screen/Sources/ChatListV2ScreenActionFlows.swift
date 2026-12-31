@@ -936,7 +936,11 @@ extension ChatListV2Screen {
     
     /// The long-press menu of a row or a search hit of a sub-chat list, over a preview of the sub-chat
     /// (`parentPeerId`'s thread with `peerId`, at `messageId` for a message hit), which does not read it.
-    func openSubChatContextMenu(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, messageId: EngineMessage.Id?, actions: Signal<[ChatListSubChatAction], NoError>, node: ASDisplayNode, gesture: ContextGesture?, location: CGPoint?) {
+    func openSubChatContextMenu(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, messageId: EngineMessage.Id?, actions: Signal<[ChatListSubChatAction], NoError>, node: ASDisplayNode, gesture: ContextGesture?, location: CGPoint?, archiveAction: (action: UInt64, generation: UInt64)) {
+        guard self.archiveRowActionIsCurrent(archiveAction) else {
+            gesture?.cancel()
+            return
+        }
         let isMonoforum = parentPeerId != self.context.account.peerId
         let threadId = peerId.toInt64()
         
@@ -962,6 +966,7 @@ extension ChatListV2Screen {
             return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, chatListController: self)))
         }
         let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: items, gesture: gesture)
+        self.trackArchivePreview(contextController, action: archiveAction)
         self.presentInGlobalOverlay(contextController)
     }
     

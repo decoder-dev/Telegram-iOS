@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import re
 from zipfile import ZipFile, BadZipFile
+try:
+    from .archive_lock_unit_evidence import verify_archive_lock_log
+except ImportError:
+    from archive_lock_unit_evidence import verify_archive_lock_log
 
 METHOD = re.compile(r"Test Case ['\"].*SmartShelfProtectionTests[ .]testCachedRestrictionTransitionsFailClosed\]?[\"'] passed")
 RENDERER = re.compile(r"Test Case ['\"].*NavigationExpansionRendererTests[ .]testDestinationReturnReportsActualOutcomeAndRestoresViews\]?[\"'] passed")
@@ -50,12 +54,25 @@ def verify(archive, digest, sha, build_id):
         legacy_log=read("legacy-photo-bazel-testlogs/test.log")
         if not LEGACY.search(legacy_log) or not SUMMARY.search(legacy_log) or not LEGACY.search(read("legacy-photo-unit.log")):
             raise ValueError("Missing actual separate legacy photo navigation theme XCTest pass/count/execution")
+        archive_lock_tests = verify_archive_lock_log(read("archive-lock-unit.log"))
+        password_flow = read("archive-password-flow.log")
+        for marker in (
+            "Owner reset: rejected/stale authentication, cancellation, persistence failure/retry and replacement: passed",
+            "Full-screen unlock: wrong password, cooldown, success, close, 20 release cycles, no host and owner reset: passed",
+            "Archive password persistence failure/retry, mismatches and 20 prompt release cycles: passed",
+            "First chat lock protects only the selected chat: passed",
+            "Obsolete confirmation cannot write/unlock; management-only proof does not open session: passed",
+        ):
+            if marker not in password_flow:
+                raise ValueError("Missing extracted password flow regression proof")
+        if "V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed" not in read("archive-wiring.log"):
+            raise ValueError("Missing Archive lock structural regression proof")
     return {"status": "VERIFIED_UNIT", "commit": sha, "build_id": build_id,
             "native_test": "SmartShelfProtectionTests/testCachedRestrictionTransitionsFailClosed",
             "native_tests": ["SmartShelfProtectionTests/testCachedRestrictionTransitionsFailClosed",
                              "NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews",
                              "NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls",
-                             "PeerInfoNavigationThemeTests/test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys"], "tests": 4}
+                             "PeerInfoNavigationThemeTests/test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys"], "tests": 4, "archive_lock_tests": archive_lock_tests}
 
 
 def main():

@@ -132,6 +132,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
         super.viewDidLoad()
 
         self.closeButton.setTitle(ArchiveLockLocalizedString.close, for: .normal)
+        self.closeButton.accessibilityIdentifier = "archive.unlock.close"
         self.closeButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
         self.closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         self.closeButton.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
@@ -189,6 +190,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
         self.passwordField.font = UIFont.preferredFont(forTextStyle: .body)
         self.passwordField.adjustsFontForContentSizeCategory = true
         self.passwordField.accessibilityLabel = ArchiveLockLocalizedString.passwordPlaceholder
+        self.passwordField.accessibilityIdentifier = "archive.unlock.password"
         self.passwordField.delegate = self
         self.passwordField.addTarget(self, action: #selector(self.textChanged), for: .editingChanged)
         self.passwordField.translatesAutoresizingMaskIntoConstraints = false
@@ -206,6 +208,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
         configuration.buttonSize = .large
         configuration.title = self.confirmTitle
         self.unlockButton.configuration = configuration
+        self.unlockButton.accessibilityIdentifier = "archive.unlock.submit"
         self.unlockButton.addTarget(self, action: #selector(self.unlockPressed), for: .touchUpInside)
         self.unlockButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -258,6 +261,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
             self.closeButton.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor, constant: 16.0),
             self.closeButton.topAnchor.constraint(equalTo: safeArea.topAnchor, constant: 6.0),
             self.closeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44.0),
+            self.closeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44.0),
             titleCenter,
             self.navigationTitleLabel.centerYAnchor.constraint(equalTo: self.closeButton.centerYAnchor),
             self.navigationTitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: self.closeButton.trailingAnchor, constant: 8.0),
@@ -281,7 +285,8 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
             self.iconView.centerXAnchor.constraint(equalTo: self.iconBackground.centerXAnchor),
             self.iconView.centerYAnchor.constraint(equalTo: self.iconBackground.centerYAnchor),
 
-            self.fieldBackground.heightAnchor.constraint(greaterThanOrEqualToConstant: 50.0),
+            // The 8pt vertical inset leaves the actual editable target at least 44pt.
+            self.fieldBackground.heightAnchor.constraint(greaterThanOrEqualToConstant: 60.0),
             self.passwordField.leadingAnchor.constraint(equalTo: self.fieldBackground.leadingAnchor, constant: 16.0),
             self.passwordField.trailingAnchor.constraint(equalTo: self.fieldBackground.trailingAnchor, constant: -16.0),
             self.passwordField.topAnchor.constraint(equalTo: self.fieldBackground.topAnchor, constant: 8.0),

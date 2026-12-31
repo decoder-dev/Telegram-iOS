@@ -37,17 +37,36 @@ final class Logger {
 }
 final class ArchiveLockSession {
     static let shared = ArchiveLockSession()
-    var authorizationGeneration = 0
-    func unlock() {}
-    func beginSuppressBackgroundRelock() {}
-    func endSuppressBackgroundRelock() {}
+    var authorizationGeneration: UInt64 = 0
+    var accountId: Int64 = 1
+    var accountPeerId: EnginePeer.Id = 1
+    var unlockCount = 0
+    var suppressCount = 0
+    func authorizationGeneration(accountId: Int64, accountPeerId: EnginePeer.Id) -> UInt64? {
+        return self.accountId == accountId && self.accountPeerId == accountPeerId ? self.authorizationGeneration : nil
+    }
+    func unlock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) -> Bool {
+        guard authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == generation else { return false }
+        unlockCount += 1
+        return true
+    }
+    func beginSuppressBackgroundRelock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) -> Bool {
+        guard authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == generation else { return false }
+        suppressCount += 1
+        return true
+    }
+    func endSuppressBackgroundRelock(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) {
+        if authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == generation {
+            suppressCount = max(0, suppressCount - 1)
+        }
+    }
 }
 public enum ArchiveUnlockResult {
     case unlocked, cancelled, notProtected
 }
 struct Signal<Value, Error> {
     var value: Value? = nil
-    func startStandalone(next: ((Value) -> Void)? = nil) { if let value { next?(value) } }
+    func startStandalone(next: ((Value) -> Void)? = nil, completed: (() -> Void)? = nil) { if let value { next?(value) }; completed?() }
 }
 func deliverOnMainQueue<Value, Error>(_ signal: Signal<Value, Error>) -> Signal<Value, Error> { signal }
 infix operator |>
@@ -81,7 +100,8 @@ struct PresentationValue {
 }
 struct SharedContext { let currentPresentationData = PresentationValue() }
 public enum EnginePeer { public typealias Id = Int64 }
-struct Account { let peerId: EnginePeer.Id = 1 }
+struct AccountRecordId { let int64: Int64 = 1 }
+struct Account { let id = AccountRecordId(); let peerId: EnginePeer.Id = 1 }
 public typealias ViewController = Any
 public final class AccountContext {
     let account = Account()

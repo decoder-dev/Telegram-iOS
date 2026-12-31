@@ -63,6 +63,17 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     let sharedOpenStoryProgressDisposable = MetaDisposable()
     /// The action flows' running operations (`ChatListControllerImpl.actionDisposables`).
     let actionDisposables = DisposableSet()
+    // Delayed preference/auth results belong to a single interaction in this login.
+    var archiveRowActionId: UInt64 = 0
+    let inlineLockDisposable = MetaDisposable()
+    var inlineLockRequestId: UInt64 = 0
+    let scopeLockDisposable = MetaDisposable()
+    weak var archiveProtectedPreview: ContextController?
+    let previewLockDisposable = MetaDisposable()
+    var scopeContentBlocked = false
+    private var scopeIsProtected = false
+    private let archiveRelockDisposable = MetaDisposable()
+
     let joinForumDisposable = MetaDisposable()
 
     // Folders (`ChatListV2ScreenFolders.swift`).
@@ -134,6 +145,7 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     var v2SearchDisplayController: SearchDisplayController?
     var disappearingSearchController: SearchDisplayController?
     var isActivatingSearch = false
+    var searchActivationId: UInt64 = 0
     public internal(set) var isSearchActive: Bool = false
     let openMessageFromSearchDisposable = MetaDisposable()
     private(set) var currentContainerLayout: ContainerViewLayout?
@@ -265,6 +277,7 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
                 self.tabBarItem.animationName = presentationData.reduceMotion ? nil : "TabChats"
             }
         })
+        self.setupArchiveScopeProtection()
         self.setupStories()
         self.setupDownloads()
         self.setupPageHost(shared.rootPageData)
@@ -362,6 +375,10 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     }
 
     deinit {
+        self.inlineLockDisposable.dispose()
+        self.previewLockDisposable.dispose()
+        self.scopeLockDisposable.dispose()
+        self.archiveRelockDisposable.dispose()
         self.presentationDataDisposable?.dispose()
         self.sideListTopicIconsDisposable.dispose()
         self.storySubscriptionsDisposable?.dispose()
@@ -382,10 +399,85 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         self.pendingInlineDisposable.dispose()
     }
 
+    private func setupArchiveScopeProtection() {
+        let protected: Signal<Bool, NoError>
+        switch self.location {
+        case .chatList(.root):
+            protected = .single(false)
+        case .chatList(.archive):
+            self.scopeContentBlocked = true
+            protected = archiveFolderLockSignal(context: self.context)
+        case let .forum(peerId), let .savedMessagesChats(peerId):
+            self.scopeContentBlocked = true
+            protected = archivePeerLockStatusSignal(context: self.context, peerId: peerId)
+            |> map { value -> Bool in
+                if case .notProtected = value {
+                    return false
+                }
+                return true
+            }
+            |> distinctUntilChanged
+        }
+        self.scopeLockDisposable.set((combineLatest(protected, ArchiveLockSession.shared.unlockedSignal, ArchiveLockSession.shared.authorizationGenerationSignal)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] protected, unlocked, _ in
+            guard let self else {
+                return
+            }
+            self.scopeIsProtected = protected
+            markArchiveLockProtected(self, isProtected: protected)
+            self.scopeContentBlocked = protected && !(unlocked && ArchiveLockSession.shared.isUnlocked(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId))
+            self.applyArchiveScopeVisibility()
+            if self.scopeContentBlocked, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) != nil {
+                dismissOpenArchiveControllers(from: self.navigationController, context: self.context)
+            }
+        }))
+        let initialGeneration = ArchiveLockSession.shared.authorizationGeneration
+        self.archiveRelockDisposable.set((ArchiveLockSession.shared.authorizationGenerationSignal
+        |> filter { $0 != initialGeneration }
+        |> deliverOnMainQueue).startStrict(next: { [weak self] generation in
+            guard let self, generation == ArchiveLockSession.shared.authorizationGeneration else {
+                return
+            }
+            // Even locked→locked account changes/relock invalidate delayed previews.
+            self.archiveRowActionId &+= 1
+            self.previewLockDisposable.set(nil)
+            self.dismissArchivePreviewImmediately()
+            let currentAccount = ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) != nil
+            if (ArchiveLockSession.shared.isLockActive || !currentAccount), self.isActivatingSearch || self.isSearchActive {
+                self.deactivateSearch(animated: false)
+            }
+            if self.pendingInlineData != nil || self.inlineData != nil {
+                // Inline is only allowed for unprotected forums; close stale-account pages
+                // on rebind, not ordinary forums during a same-account relock.
+                if ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == nil {
+                    self.setInlineChatList(location: nil, animated: false)
+                }
+            }
+        }))
+    }
+
+    private func applyArchiveScopeVisibility() {
+        if self.scopeContentBlocked, self.isSearchActive || self.isActivatingSearch {
+            self.deactivateSearch(animated: false)
+        }
+        if let componentView = self.componentView {
+            componentView.isHidden = self.scopeContentBlocked
+            componentView.accessibilityElementsHidden = self.scopeContentBlocked
+        }
+    }
+
+    override public func viewWillLeaveNavigation() {
+        super.viewWillLeaveNavigation()
+        if self.scopeIsProtected, !self.isSideList, !self.previewing, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) != nil {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: true, context: self.context)
+        }
+    }
+
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         let wasInVoiceOver = self.currentContainerLayout?.inVoiceOver ?? false
         self.currentContainerLayout = layout
         super.containerLayoutUpdated(layout, transition: transition)
+        self.applyArchiveScopeVisibility()
         // VoiceOver turned on or off: the list goes to its top (CLC:3048-3050).
         if layout.inVoiceOver != wasInVoiceOver {
             self.scrollContentToTop()
@@ -398,6 +490,10 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        self.applyArchiveScopeVisibility()
+        if self.scopeContentBlocked && self.scopeIsProtected, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) != nil {
+            dismissOpenArchiveControllers(from: self.navigationController, context: self.context)
+        }
         // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
         // every open of the side list (CLC:2246-2248).
         self.updateSideListTopicIcons()
@@ -421,6 +517,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         self.componentView?.setIsShown(false)
+        if self.scopeIsProtected, !self.isSideList, !self.previewing, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) != nil {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: false, context: self.context)
+        }
     }
 
     private var didSetupHistoryPreload = false
