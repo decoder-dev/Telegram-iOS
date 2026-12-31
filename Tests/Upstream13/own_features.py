@@ -704,7 +704,115 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
 
     def test_gallery_round_video_sends_from_the_picker(self):
         gallery = read('submodules/MediaPickerUI/Sources/LegacyMediaPickerGallery.swift')
-        self.assertIn('editingContext.setAdjustments(adjustments, for: item.asset)', gallery)
+        # Round video no longer mutates the ordinary gallery's TG adjustments
+        # and sends via its regular completion. Each actual gallery opens the
+        # same explicit preview; the one local encoded MP4 is transferred only
+        # after that preview's own rendered Send control is activated.
+        legacy = gallery.split('var sendAsRoundVideo: (() -> Void)?', 1)[1].split('if let sourceView, let paintStickersContext,', 1)[0]
+        for required in ('!asFile, voiceMessagesAvailable, let roundVideoAction',
+                         'let id = item.asset.uniqueIdentifier, roundVideoAction(id, nil)',
+                         'guard let legacyController, roundVideoAction(id, nil) else { return }',
+                         'videoView.stop()', '_ = roundVideoAction(id, legacyController.view)'):
+            self.assertIn(required, legacy)
+        self.assertNotIn('completed(', legacy)
+        self.assertNotIn('setAdjustments(', legacy)
+        self.assertIn('sendWithTimer, sendAsRoundVideo) == true', gallery)
+
+        picker = read('submodules/MediaPickerUI/Sources/MediaPickerScreen.swift')
+        for begin, end in (('fileprivate func openMedia(', 'fileprivate func openSelectedMedia('),
+                           ('fileprivate func openSelectedMedia(', 'private func roundVideoOwner('),
+                           ('private func openChatMediaGallery(', 'fileprivate func openDraft(')):
+            route = picker.split(begin, 1)[1].split(end, 1)[0]
+            self.assertIn('roundVideoAction: { [weak self] id, host in', route)
+            self.assertIn('return self?.roundVideoAction(id: id, host: host) ?? false', route)
+
+        adapter = read('submodules/TelegramUI/Components/ChatMediaEditorScreen/Sources/ChatMediaEditorLegacyGallery.swift')
+        self.assertIn('roundVideoAction: parameters.roundVideoAction', adapter)
+        editor = read('submodules/TelegramUI/Components/ChatMediaEditorScreen/Sources/ChatMediaEditorScreen.swift')
+        modern = editor.split('var roundVideo: (() -> Void)?', 1)[1].split('let _ = presenter(', 1)[0]
+        self.assertIn('if let action = controller.gallery?.roundVideoAction', modern)
+        self.assertIn('let id = self.pageModel.currentItem.uniqueId', modern)
+        self.assertIn('self.pageModel.currentItem.uniqueId == id, action(id, nil)', modern)
+        self.assertEqual(modern.count('!chatMediaEditorValuesAreEdited('), 2)
+        self.assertEqual(modern.count('!self.entitiesView.entities.contains('), 2)
+        self.assertIn('self.mediaEditor.stop()', modern)
+        self.assertIn('_ = action(id, controller.view)', modern)
+        self.assertNotIn('self.send(', modern)
+        send_menu = editor.split('let _ = presenter(', 1)[1].split('func send(silentPosting:', 1)[0]
+        self.assertIn('roundVideo', send_menu)
+
+        more = picker.split('// A selected local video exposes the same explicit preview', 1)[1].split('if !hasSpoilers && price == nil', 1)[0]
+        self.assertIn('selectionCount == 1', more)
+        self.assertIn('self.controllerNode.roundVideoAction(id: id, host: nil)', more)
+        self.assertIn('selectedItems.count == 1', more)
+        self.assertIn('(selectedItems.first as? TGMediaSelectableItem)?.uniqueIdentifier == id', more)
+        self.assertIn('_ = self.controllerNode.roundVideoAction(id: id, host: host)', more)
+        self.assertNotIn('legacyCompletion', more)
+        self.assertNotIn('preparedCompletion', more)
+
+        action = picker.split('fileprivate func roundVideoAction(id:', 1)[1].split('private func openChatMediaGallery(', 1)[0]
+        for required in ('controller.roundVideoAccountIsCurrent', 'controller.roundVideoCanSend?() == true',
+                         'asset.mediaType == .video', 'interaction.editingState.adjustments(for: item) == nil',
+                         'interaction.editingState.timer(for: item) == nil', 'interaction.editingState.price(for: item) == nil',
+                         '!interaction.editingState.spoiler(for: item)', 'controller.isRoundVideoCaptionEmpty',
+                         'controller.chatMediaEditorItemStore?.isEdited(id) != true',
+                         'guard let host else { return true }', 'controller.roundVideoPreview == nil',
+                         'self.isActiveRoundVideoPreview(host: host)', 'self.roundVideoAction(id: id, host: nil)',
+                         'let accepted = commit(output,', 'if !accepted {', 'preview.attach(to: host, asset: asset)'):
+            self.assertIn(required, action)
+        self.assertLess(action.index('guard let host else { return true }'), action.index('BananaRoundVideoPreview('))
+        self.assertIn('self.roundVideoAccountIsCurrent = value.primary == accountId', picker)
+        self.assertIn('self.roundVideoPreview?.cancelFromGallery()', picker)
+
+        preview = read('submodules/MediaPickerUI/Sources/BananaRoundVideoPreview.swift')
+        self.assertIn('options.isNetworkAccessAllowed = false', preview)
+        self.assertIn('self.layer.cornerRadius = min(self.bounds.width, self.bounds.height) * 0.5', preview)
+        self.assertIn('self.playerView.playerLayer.videoGravity = .resizeAspectFill', preview)
+        self.assertIn('private static let maximumBytes: Int64 = 32 * 1024 * 1024', preview)
+        self.assertIn('let end = min(duration, trimEnd > 0 ? trimEnd : duration, start + 60)', gallery)
+        self.assertIn('rect = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)', gallery)
+        self.assertIn('#selector(self.sendPressed)', preview)
+        send = preview.split('@objc private func sendPressed()', 1)[1].split('private func fail(', 1)[0]
+        for required in ('self.isExplicitSendTargetVisible(in: host), self.validate()', 'bananaRoundVideoGeometry(size: oriented.size, crop: nil',
+                         'trimStart: self.start, trimEnd: self.end', 'layer.setTransform(transform, at: .zero)',
+                         'composition.renderSize = dimensions', 'session.videoComposition = composition', 'session.audioMix = self.audioMix',
+                         'session.timeRange = CMTimeRange(start: CMTime(seconds: trimStart', 'session.outputFileType = .mp4',
+                         'session.metadata = []', 'session.metadataItemFilter = .forSharing()', 'session.fileLengthLimit = Self.maximumBytes',
+                         'session.status == .completed', 'codec == kCMVideoCodecType_H264', 'width == height', 'width <= 480',
+                         'duration <= 60', '!bananaRoundVideoHasPrivateMetadata(output)',
+                         '(!requiresAudio || !output.tracks(withMediaType: .audio).isEmpty)',
+                         'fileSize.int64Value <= Self.maximumBytes', 'guard let self, !self.cancelled else {',
+                         'self.isForegroundVisible(in: host)', 'guard self.validate() else {',
+                         'if let result, self.commit(result)', 'self.committed = true'):
+            self.assertIn(required, send)
+        self.assertEqual(preview.count('self.commit(result)'), 1)
+        self.assertEqual(send.count('session.exportAsynchronously'), 1)
+        self.assertLess(send.index('self.isExplicitSendTargetVisible(in: host), self.validate()'), send.index('session.exportAsynchronously'))
+        self.assertLess(send.index('guard self.validate() else {'), send.index('self.commit(result)'))
+        cancel = preview.split('private func cancel()', 1)[1].split('public override func didMoveToWindow', 1)[0]
+        self.assertIn('self.cancelled = true', cancel)
+        self.assertIn('PHImageManager.default().cancelImageRequest(requestId)', cancel)
+        self.assertIn('self.export?.cancelExport()', cancel)
+        self.assertIn('FileManager.default.removeItem(at: outputURL)', cancel)
+        self.assertNotIn('self.commit(', cancel)
+        self.assertIn('flags: [.instantRoundVideo]', preview)
+
+        attachment = read('submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift')
+        binding = attachment.split('// The round-video preview is an ordinary gallery-only action.', 1)[1].split('controller.openBoost =', 1)[0]
+        for required in ('self.context.account.id == accountId, self.chatLocation == destination',
+                         'state.sendPaidMessageStars == nil', '!state.copyProtectionEnabled, !state.myCopyProtectionEnabled',
+                         'state.interfaceState.replyMessageSubject == reply, state.currentSendAsPeerId == sendAs',
+                         'peer.id.namespace != Namespaces.Peer.SecretChat',
+                         'channel.hasBannedPermission(.banSendInstantVideos) == nil',
+                         'controller.configureRoundVideo(canSend: canSend, commit:',
+                         'guard let self, canSend(), output.duration > 0, output.duration <= 60',
+                         'output.dimensions.width == output.dimensions.height, output.size > 0',
+                         'fromTempPath: output.path', 'let media = output.media(resource: resource, previewRepresentations: previews)',
+                         'mediaReference: .standalone(media: media)', 'isFile: false',
+                         'self.enqueuePreparedMediaMessages(.single([prepared]), count: 1'):
+            self.assertIn(required, binding)
+        self.assertEqual(binding.count('enqueuePreparedMediaMessages('), 1)
+        self.assertLess(binding.index('fromTempPath: output.path'), binding.index('self.enqueuePreparedMediaMessages('))
         recording = read('submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift')
         self.assertIn('func requestVideoRecorder() -> VideoMessageCameraScreen?', recording)
         chat = read('submodules/TelegramUI/Sources/ChatController.swift')
@@ -1235,7 +1343,17 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
     def test_untrusted_numbers_and_names_cannot_trap_or_bloat(self):
         settings = read('submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift')
         self.assertNotIn('Int32(UserDefaults.standard.integer', settings)
-        self.assertEqual(settings.count('Int32(clamping: UserDefaults.standard.integer'), 2)
+        self.assertNotRegex(settings, r'Int32\s*\(\s*(?:defaults|UserDefaults\.standard)\.integer\s*\(')
+        # Folder storage now injects UserDefaults while retaining .standard as
+        # its production default. Both actual reads must still clamp, not trap.
+        start = settings.index('public enum ForkLastChatListFilter {')
+        storage = settings[start:settings.index('\n}', start) + 2]
+        self.assertEqual(storage.count('Int32(clamping: defaults.integer(forKey:'), 2)
+        self.assertIn('defaults: UserDefaults = .standard) -> Int32?', storage)
+        self.assertIn('return Int32(clamping: defaults.integer(forKey: accountKey))', storage)
+        self.assertIn('let migrated = Int32(clamping: defaults.integer(forKey: legacyKey))', storage)
+        self.assertIn('defaults.set(Int(migrated), forKey: accountKey)', storage)
+        self.assertIn('defaults.removeObject(forKey: legacyKey)', storage)
         processor = read('submodules/BananaLinkDownloader/Sources/BananaMediaProcessor.swift')
         self.assertIn('guard width.isFinite, height.isFinite, width >= 1.0, height >= 1.0, width <= 65535.0, height <= 65535.0 else {', processor)
         chat = read('submodules/TelegramUI/Sources/ChatController+BananaLinkDownload.swift')
@@ -1247,6 +1365,53 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
         self.assertIn('private let forkMaximumVoiceSeconds = 3600', audio)
         self.assertIn('totalBytes > forkMaximumVoiceSeconds * 96000', audio)
         self.assertIn('size <= 64 * 1024 * 1024', audio)
+
+        # Run the actual extracted production storage on real Foundation in
+        # portable CI, using a unique disposable suite rather than user data.
+        if shutil.which('swiftc'):
+            fixture = r'''import Foundation
+public enum EnginePeer {
+    public struct Id {
+        let value: Int64
+        public func toInt64() -> Int64 { value }
+    }
+}
+''' + storage + r'''
+func exercise() {
+    let domain = "BananaGramNumericRegression-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: domain)!
+    defer { defaults.removePersistentDomain(forName: domain) }
+    let legacyKey = "ForkExtras.lastChatListFilterId"
+    let a = EnginePeer.Id(value: 1001)
+    let b = EnginePeer.Id(value: 1002)
+    let c = EnginePeer.Id(value: 1003)
+    let untouched = EnginePeer.Id(value: 1004)
+
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == nil)
+    ForkLastChatListFilter.setStoredId(0, accountPeerId: c, defaults: defaults)
+    precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: defaults) == 0)
+    // Exercise both extremes through both real lookup paths, not a copy of
+    // the conversion expression.
+    for (value, expected) in [(Int.max, Int32.max), (Int.min, Int32.min)] {
+        defaults.set(value, forKey: legacyKey + ".1001")
+        precondition(defaults.integer(forKey: legacyKey + ".1001") == value)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == expected)
+        defaults.removeObject(forKey: legacyKey + ".1002")
+        defaults.set(value, forKey: legacyKey)
+        precondition(defaults.integer(forKey: legacyKey) == value)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: a, defaults: defaults) == expected)
+        precondition(defaults.object(forKey: legacyKey) != nil)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: b, defaults: defaults) == expected)
+        precondition(defaults.integer(forKey: legacyKey + ".1002") == Int(expected))
+        precondition(defaults.object(forKey: legacyKey) == nil)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: untouched, defaults: defaults) == nil)
+        precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: c, defaults: defaults) == 0)
+    }
+}
+exercise()
+print("Actual folder storage: clamped scoped/legacy Int limits, isolated migration and explicit zero passed")
+'''
+            self.run_swift_fixture(fixture)
 
 
 if __name__ == '__main__':
