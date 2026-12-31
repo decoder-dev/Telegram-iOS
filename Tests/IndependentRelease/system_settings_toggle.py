@@ -1,7 +1,7 @@
 """Actual Apple Settings toggle evidence from native AX and screenshot pixels.
 
 A non-valued AX Group is admissible through a proven exact native identifier
-(Reduce Motion) or, for an unknown identifier, when on-Mac OCR finds the exact
+(Reduce Motion and Reduce Transparency) or, for an unknown identifier, when on-Mac OCR finds the exact
 visible label in one enabled native row. Its real AX id is retained, never
 synthesized from text. State is bound to the native row's actual switch pixels.
 """
@@ -13,7 +13,7 @@ from statistics import median
 from profile_photo_contrast import SRGBPNG
 
 PAGES = {"Reduce Motion": "Motion", "Reduce Transparency": "Display & Text Size"}
-KNOWN_IDS = {"Reduce Motion": "REDUCE_MOTION"}
+KNOWN_IDS = {"Reduce Motion": "REDUCE_MOTION", "Reduce Transparency": "REDUCE_TRANSPARENCY"}
 
 
 def nodes(tree):
@@ -201,8 +201,17 @@ def known_visual_target(tree,raw,label,ocr):
         return None
     # Exact visible wording corroborates the screenshot but the already
     # proven native id, NOT OCR geometry, identifies the physical row.
-    if ocr_label_box(raw,label,ocr) is None:
+    found=ocr_label_box(raw,label,ocr)
+    if found is None:
         return None
+    if label=="Reduce Transparency":
+        # Unlike Motion, its actual stable native OCR already proved exact
+        # geometric containment. Keep that original stronger relation.
+        a,b,c,d=found
+        lx,ly,lw,lh=a*w,b*h,c*w,d*h
+        x,y,rw,rh=rect
+        if not (x<=lx+.5 and y<=ly+.5 and lx+lw<=x+rw-85 and ly+lh<=y+rh+.5):
+            raise ValueError("Exact Settings label did not map to one enabled AX row")
     state=switch_pixels(raw,w,h,rect)
     if ax_value(n) is not None and ax_value(n) is not state:
         raise ValueError("Known native Settings value conflicts with actual switch pixels")
@@ -319,3 +328,63 @@ def verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,rec
     if (not same_target(before,after) or after["state"] is not True or receipt["taps"]!=int(not before["state"])
             or before_id>=capture_name(receipt["after"],label)):
         raise ValueError("Native system toggle not enabled by one conditional physical tap")
+
+def off_touch_point(label,record,raw):
+    if record.get("label")!=label or record.get("id")!=KNOWN_IDS.get(label) or record.get("state") is not False:
+        raise ValueError("Physical touch requires the exact native OFF control")
+    x,y,w,h=record["frame"]
+    width,height=record["viewport"]
+    if w>=100:
+        # switch_pixels already classifies the exact observed white OFF
+        # thumb patch (right-62). Touch its interior, not the track boundary.
+        if switch_pixels(raw,width,height,(x,y,w,h)) is not False:
+            raise ValueError("Physical touch lacks actual OFF thumb evidence")
+        point=(round(x+w-62),round(y+h/2))
+    else:
+        if record.get("mode")!="AX":
+            raise ValueError("Small physical switch lacks exact readable AX identity")
+        point=(round(x+w/2),round(y+h/2))
+    return list(point)
+
+
+def physical_step(point):
+    return f"tap -x {point[0]} -y {point[1]} --tap-style physical"
+
+
+def physical_transcript(text,udid,point):
+    lines=text.splitlines()
+    start=[i for i,line in enumerate(lines) if "Performing HID event..." in line]
+    # Pinned AXe v2.2.0 flattens the direct physical composite, with details
+    # enabled for this one synthetic Settings touch. Require actual down/up
+    # coordinates, rather than trusting the requested coordinate alone.
+    down=[i for i,line in enumerate(lines) if "Sending Touch down at (" in line]
+    up=[i for i,line in enumerate(lines) if "Sending Touch up at (" in line]
+    delays=[i for i,line in enumerate(lines) if "Delay 0.25s" in line]
+    receipt=[i for i,line in enumerate(lines) if "HID event performed successfully." in line]
+    completion=[i for i,line in enumerate(lines) if line.strip()=="✓ Batch completed successfully (1 steps)"]
+    target=[line for line in lines if "Target (FBSimulator) obtained: " in line]
+    coordinate=f"({point[0]},{point[1]})"
+    if (len(start)!=1 or len(down)!=1 or len(up)!=1 or len(delays)!=1 or len(receipt)!=1 or len(completion)!=1
+            or not start[0]<down[0]<delays[0]<up[0]<receipt[0]<completion[0]
+            or not lines[down[0]].rstrip().endswith("Sending Touch down at "+coordinate)
+            or not lines[up[0]].rstrip().endswith("Sending Touch up at "+coordinate)
+            or lines[start[0]].count("Performing HID event...")!=1
+            or lines[receipt[0]].count("HID event performed successfully.")!=1
+            or len(target)!=1 or not target[0].rstrip().endswith("Target (FBSimulator) obtained: "+udid)):
+        raise ValueError("Missing exact single native physical HID start/receipt/summary")
+
+
+def verify_dispatch(label,record,raw,dispatch,transcript,udid):
+    if not isinstance(dispatch,dict) or dispatch.get("capture_prefix")!=capture_name(record,label) or dispatch.get("screenshot_sha256")!=hashlib.sha256(raw).hexdigest() or dispatch.get("udid")!=udid:
+        raise ValueError("Native physical dispatch not bound to the actual pre-input capture/device")
+    if record["state"] is True:
+        if set(dispatch)!={"mode","capture_prefix","screenshot_sha256","udid"} or dispatch["mode"]!="already-on" or transcript:
+            raise ValueError("Unexpected physical input on already-enabled setting")
+        return
+    point=off_touch_point(label,record,raw)
+    if (set(dispatch)!={"mode","capture_prefix","screenshot_sha256","udid","point","step","returncode","transcript_sha256"}
+            or dispatch["mode"]!="physical" or dispatch["point"]!=point or dispatch["step"]!=physical_step(point)
+            or type(dispatch["returncode"]) is not int or dispatch["returncode"]!=0
+            or dispatch["transcript_sha256"]!=hashlib.sha256(transcript.encode()).hexdigest()):
+        raise ValueError("Native physical dispatch target/receipt mismatch")
+    physical_transcript(transcript,udid,point)

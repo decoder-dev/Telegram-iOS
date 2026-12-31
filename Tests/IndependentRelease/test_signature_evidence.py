@@ -9,7 +9,7 @@ from signature_evidence import CASES, CHECKPOINTS, inspect_signature, verify_she
 from shard_evidence import sha256
 from test_shard_evidence import bundle_parts
 from test_evidence import SHA, PNG, MOV
-from test_system_settings_toggle import fixture_receipt
+from test_system_settings_toggle import fixture_receipt,fixture_dispatch
 
 
 def profile_target(label, *, identifier=None, x=16, y=64, w=44, h=44, kind="Button", value=None):
@@ -86,14 +86,21 @@ def fixture():
                     nodes.append(dict(AXUniqueId="message.1001.0.28",AXValue="Жду фотографий с поездки 🙂",frame=dict(x=8,y=744,width=314,height=41)))
                 out[stem+".json"]=json.dumps(nodes).encode()
     out["interactions/results.json"]=json.dumps(cases).encode()
+    out["settings-preflight/source-commit.txt"]=SHA.encode()
+    out["settings-preflight/axe-archive.sha256"]=b"456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922"
+    out["settings-preflight.log"]=b"synthetic policy fixture only"
     for layout,a in (("narrow","light"),("tablet","dark")):
+        udid="00000000-0000-0000-0000-000000000001" if layout=="narrow" else "00000000-0000-0000-0000-000000000002"
+        model="iPhone-SE" if layout=="narrow" else "iPad-Air"
+        out["environment.txt"]+=f"signature {layout} com.apple.CoreSimulator.SimDeviceType.{model} {udid}\n".encode()
+        out["environment.txt"]+=f"signature-settings {layout} com.apple.CoreSimulator.SimRuntime.iOS-26-5 com.apple.CoreSimulator.SimDeviceType.{model} {udid}\n".encode()
         prefix=f"layouts/{layout}/"
         case=a+"-signature-layout"
         stem=prefix+"interactions/"+case
         out[prefix+"interaction-scope.txt"]=b"--signature-layout"
         out[prefix+"interactions/results.json"]=json.dumps([dict(scenario=case,passed=True,failure=None,seconds=4)]).encode()
         out.update({stem+".png":PNG,stem+".mp4":MOV,stem+".json":ax(["content"]),stem+"-preview.png":PNG,stem+"-preview.json":ax(["content"])})
-        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","observed-native-row")):
+        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","REDUCE_TRANSPARENCY")):
             setting=prefix+"interactions/native-settings-"+label.lower().replace(" ","-")
             before,before_png,after,after_png,receipt=fixture_receipt(label,uid,mode="AX")
             out[setting+"-before.png"]=before_png
@@ -101,6 +108,9 @@ def fixture():
             out[setting+".png"]=after_png
             out[setting+".json"]=json.dumps(after).encode()
             out[setting+".state.json"]=json.dumps(receipt).encode()
+            dispatch,log=fixture_dispatch(label,receipt["before"],before_png,udid)
+            out[setting+".dispatch.json"]=json.dumps(dispatch).encode()
+            out[setting+".dispatch.log"]=log.encode()
             for stage,tree,raw in (("preceding",before,before_png),("before",before,before_png),("after",after,after_png)):
                 record=receipt[stage]
                 capture=prefix+"interactions/"+record["capture_prefix"]
@@ -109,6 +119,25 @@ def fixture():
                 out[capture+".ax-after.json"]=json.dumps(tree).encode()
                 target={k:v for k,v in record.items() if k not in ("capture_prefix","screenshot_sha256")}
                 out[capture+".status.json"]=json.dumps(dict(result="matched",target=target)).encode()
+        prebase=f"settings-preflight/{layout}/"
+        preudid="00000000-0000-0000-0000-000000000003" if layout=="narrow" else "00000000-0000-0000-0000-000000000004"
+        fullmodel="com.apple.CoreSimulator.SimDeviceType."+model
+        out[prebase+"result.json"]=json.dumps(dict(scope="settings-only",layout=layout,appearance=a,
+            udid=preudid,model=fullmodel,runtime="com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+            commit=SHA,buildId="build-signature",passed=True)).encode()
+        out[prebase+"device.json"]=json.dumps(dict(runtime="com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+            device=dict(udid=preudid,deviceTypeIdentifier=fullmodel,state="Booted"))).encode()
+        out[prebase+"cleanup.json"]=json.dumps(dict(udid=preudid,absent=True)).encode()
+        out[prebase+"settings-preflight.mp4"]=MOV
+        for name,data in list(out.items()):
+            if name.startswith(prefix+"interactions/native-settings-"):
+                out[prebase+name.removeprefix(prefix+"interactions/")]=data
+        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","REDUCE_TRANSPARENCY")):
+            setting=prebase+"native-settings-"+label.lower().replace(" ","-")
+            _,before_png,_,_,receipt=fixture_receipt(label,uid,mode="AX")
+            dispatch,log=fixture_dispatch(label,receipt["before"],before_png,preudid)
+            out[setting+".dispatch.json"]=json.dumps(dispatch).encode()
+            out[setting+".dispatch.log"]=log.encode()
         out[prefix+"interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[prefix+"interactions/dialogue-traits.json"]=json.dumps(dict(screen="chat:user:1002",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=buttons(["chat.title","chat.pinned","chat.pinned.dismiss","chat.input"])
@@ -283,6 +312,49 @@ class SignatureEvidence(unittest.TestCase):
                 receipt=json.loads(native[key+".state.json"])
                 receipt["after"]["state"]=False
                 native[key+".state.json"]=json.dumps(receipt).encode()
+            issues,_=self.inspect(parts)
+            self.assertTrue(issues)
+
+    def test_settings_only_preflight_cannot_substitute_or_reuse_final_device(self):
+        pre="settings-preflight/narrow/"
+        for defect in ("missing","same_device","cleanup","wrong_commit","wrong_runtime","no_app_traits"):
+            parts=fixture();native=parts["signature"]
+            if defect=="missing":
+                del native[pre+"native-settings-reduce-motion.dispatch.log"]
+            elif defect=="cleanup":
+                native[pre+"cleanup.json"]=b'{"absent":false}'
+            elif defect=="no_app_traits":
+                del native["layouts/narrow/interactions/layout-traits.json"]
+            else:
+                result=json.loads(native[pre+"result.json"])
+                if defect=="same_device":
+                    result["udid"]="00000000-0000-0000-0000-000000000001"
+                elif defect=="wrong_runtime":
+                    result["runtime"]="com.apple.CoreSimulator.SimRuntime.iOS-25-0"
+                else:
+                    result["commit"]="0"*40
+                native[pre+"result.json"]=json.dumps(result).encode()
+            issues,_=self.inspect(parts)
+            self.assertTrue(issues)
+
+    def test_actual_native_physical_settings_receipt_required(self):
+        key="layouts/narrow/interactions/native-settings-reduce-transparency"
+        for fault in ("missing","wrong_device","wrong_point","wrong_contact"):
+            parts=fixture()
+            native=parts["signature"]
+            if fault=="missing":
+                del native[key+".dispatch.log"]
+            else:
+                receipt=json.loads(native[key+".dispatch.json"])
+                if fault=="wrong_device":
+                    receipt["udid"]="00000000-0000-0000-0000-000000000002"
+                elif fault=="wrong_point":
+                    receipt["point"][0]+=15
+                else:
+                    log=native[key+".dispatch.log"].replace(b"Delay 0.25s",b"Delay 0.01s")
+                    native[key+".dispatch.log"]=log
+                    receipt["transcript_sha256"]=__import__("hashlib").sha256(log).hexdigest()
+                native[key+".dispatch.json"]=json.dumps(receipt).encode()
             issues,_=self.inspect(parts)
             self.assertTrue(issues)
 

@@ -5,7 +5,7 @@ import struct
 import unittest
 import zlib
 from system_settings_toggle import (visual_target,known_visual_target,valued_target,switch_pixels,
-                                    verify_toggle_evidence,verify_original_capture)
+                                    verify_toggle_evidence,verify_original_capture,KNOWN_IDS,off_touch_point,physical_step,verify_dispatch)
 
 def fixture_tree(label,uid,state=None,heading=None,w=375,h=667):
     page=heading or ("Motion" if label=="Reduce Motion" else "Display & Text Size")
@@ -44,7 +44,7 @@ def fixture_receipt(label,uid,before_state=False,mode="visual"):
     if mode=="visual":
         first_tree=fixture_tree(label,uid)
         after_tree=fixture_tree(label,uid)
-        resolver=known_visual_target if label=="Reduce Motion" else visual_target
+        resolver=known_visual_target if label in KNOWN_IDS else visual_target
         first=resolver(first_tree,before,label,fixture_ocr(label,before))
         last=resolver(after_tree,after,label,fixture_ocr(label,after))
     else:
@@ -60,9 +60,24 @@ def fixture_receipt(label,uid,before_state=False,mode="visual"):
     prior={**first,"capture_prefix":prefix+"001"}
     return first_tree,before,after_tree,after,dict(preceding=prior,before=first,after=last,taps=int(not before_state))
 
+def fixture_dispatch(label,before,raw,udid):
+    receipt=dict(mode="already-on" if before["state"] else "physical",
+                 capture_prefix=before["capture_prefix"],screenshot_sha256=hashlib.sha256(raw).hexdigest(),udid=udid)
+    if before["state"]:
+        return receipt,""
+    point=off_touch_point(label,before,raw)
+    transcript=(f"Target (FBSimulator) obtained: {udid}\nPerforming HID event...\n"
+                f"Sending Touch down at ({point[0]},{point[1]})\nDelay 0.25s\n"
+                f"Sending Touch up at ({point[0]},{point[1]})\nHID event performed successfully.\n"
+                "✓ Batch completed successfully (1 steps)\n")
+    receipt.update(point=point,step=physical_step(point),returncode=0,
+                   transcript_sha256=hashlib.sha256(transcript.encode()).hexdigest())
+    return receipt,transcript
+
+
 class SystemSettingsToggleTests(unittest.TestCase):
     def test_known_motion_and_ocr_discovered_transparency(self):
-        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","native-ios-id-discovered-by-ocr")):
+        for label,uid in (("Reduce Motion","REDUCE_MOTION"),("Reduce Transparency","REDUCE_TRANSPARENCY")):
             for mode in ("AX","visual"):
                 for state in (False,True):
                     with self.subTest(label=label,mode=mode,state=state):
@@ -97,9 +112,17 @@ class SystemSettingsToggleTests(unittest.TestCase):
                 known_visual_target(invalid,raw,label,ocr)
         with self.assertRaises(ValueError):
             known_visual_target(tree,raw,label,fixture_ocr(label,fixture_png(True)))
+        self.assertIsNone(known_visual_target(fixture_tree("Reduce Transparency","guessed"),raw,
+                                              "Reduce Transparency",fixture_ocr("Reduce Transparency",raw)))
+
+    def test_known_transparency_keeps_exact_ocr_row_geometry(self):
+        label="Reduce Transparency";raw=fixture_png(False)
+        tree=fixture_tree(label,"REDUCE_TRANSPARENCY")
+        ocr=fixture_ocr(label,raw)
+        self.assertFalse(known_visual_target(tree,raw,label,ocr)["state"])
+        ocr["observations"][0]["box"]=[.1,.12,.27,.015]
         with self.assertRaises(ValueError):
-            known_visual_target(fixture_tree("Reduce Transparency","guessed"),raw,"Reduce Transparency",
-                                fixture_ocr("Reduce Transparency",raw))
+            known_visual_target(tree,raw,label,ocr)
 
     def test_known_readable_value_cannot_bypass_exact_full_tree_id(self):
         label="Reduce Motion"
@@ -173,6 +196,33 @@ class SystemSettingsToggleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_original_capture(label,first,last,pixels,record,what,before,raw,ocr,observations)
 
+    def test_physical_one_touch_measured_off_thumb_and_actual_receipt(self):
+        for label,uid in KNOWN_IDS.items():
+            _,raw,_,_,state=fixture_receipt(label,uid)
+            record=state["before"]
+            receipt,transcript=fixture_dispatch(label,record,raw,"test-device")
+            self.assertEqual(receipt["point"],[297,118])
+            verify_dispatch(label,record,raw,receipt,transcript,"test-device")
+            for defect in ("point","step","device","delay","actual_point","duplicate","order","missing","failed"):
+                bad=copy.deepcopy(receipt);log=transcript
+                if defect=="point":bad["point"][0]+=15
+                elif defect=="step":bad["step"]=bad["step"].replace("physical","simulator")
+                elif defect=="device":bad["udid"]="another-device"
+                elif defect=="delay":log=log.replace("0.25s","0.01s")
+                elif defect=="actual_point":log=log.replace("Touch down at (297,118)","Touch down at (300,118)")
+                elif defect=="duplicate":log=log.replace("Performing HID event...","Performing HID event...\nPerforming HID event...")
+                elif defect=="order":log=log.replace("Delay 0.25s\nSending Touch up at (297,118)","Sending Touch up at (297,118)\nDelay 0.25s")
+                elif defect=="missing":log=log.replace("HID event performed successfully.","")
+                else:bad["returncode"]=1
+                bad["transcript_sha256"]=hashlib.sha256(log.encode()).hexdigest()
+                with self.subTest(label=label,defect=defect),self.assertRaises(ValueError):
+                    verify_dispatch(label,record,raw,bad,log,"test-device")
+            _,on_raw,_,_,on_state=fixture_receipt(label,uid,True)
+            skip,empty=fixture_dispatch(label,on_state["before"],on_raw,"test-device")
+            verify_dispatch(label,on_state["before"],on_raw,skip,empty,"test-device")
+            with self.assertRaises(ValueError):
+                verify_dispatch(label,on_state["before"],on_raw,skip,transcript,"test-device")
+
     def test_preinput_samples_must_be_consecutive_identical_state_and_target(self):
         label="Reduce Motion"
         args=fixture_receipt(label,"REDUCE_MOTION")
@@ -191,7 +241,7 @@ class SystemSettingsToggleTests(unittest.TestCase):
 
     def test_no_fake_final_state_target_or_repeated_taps(self):
         label="Reduce Transparency"
-        original=fixture_receipt(label,"real-discovered-row")
+        original=fixture_receipt(label,"REDUCE_TRANSPARENCY")
         for defect in ("repeat","false-after","other-target","wrong-screenshot","fake-ocr"):
             before,raw,after,after_raw,receipt=copy.deepcopy(original)
             if defect=="repeat":receipt["taps"]=2

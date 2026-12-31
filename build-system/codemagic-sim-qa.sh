@@ -96,6 +96,16 @@ trap finish_qa EXIT
 qa_stage=tests
 bash build-system/codemagic-qa-tests.sh 2>&1 | tee "$QA_OUT/preflight.log"
 
+if [ "$QA_PHASE" = signature ]; then
+  # Same Settings-only physical gates before the expensive app build.
+  # These devices are destroyed; their evidence cannot substitute for the
+  # actual app interactions on the final fresh Signature layout devices.
+  qa_stage=signature-settings-preflight
+  mkdir -p "$QA_OUT/settings-preflight"
+  bash build-system/codemagic-signature-settings-preflight.sh "$QA_OUT/settings-preflight" "$actual_commit"     2>&1 | tee "$QA_OUT/settings-preflight.log"
+  check_qa_budget
+fi
+
 qa_stage=prepare
 bash build-system/codemagic-prepare.sh
 qa_stage=build
@@ -412,6 +422,7 @@ if [ "$QA_PHASE" = signature ]; then
     export BANANA_QA_SIGNATURE_LAYOUT="$layout"
     UDID="$(xcrun simctl create "BananaGram-Signature-$layout" "$model" "$RUNTIME")"
     echo "signature $layout $model $UDID" >> "$QA_OUT/environment.txt"
+    echo "signature-settings $layout $RUNTIME $model $UDID" >> "$QA_OUT/environment.txt"
     xcrun simctl bootstatus "$UDID" -b
     apply_status_bar
     xcrun simctl install "$UDID" "$APP"

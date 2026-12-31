@@ -2918,7 +2918,7 @@ def signature_system_toggle(sim,label):
     verifier_dir=Path(__file__).resolve().parents[1]/"Tests"/"IndependentRelease"
     if str(verifier_dir) not in sys.path:
         sys.path.insert(0,str(verifier_dir))
-    from system_settings_toggle import context,valued_target,visual_target,known_visual_target,KNOWN_IDS,same_target,png_scale
+    from system_settings_toggle import context,valued_target,visual_target,known_visual_target,KNOWN_IDS,same_target,png_scale,off_touch_point,physical_step,physical_transcript
     if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
         raise AssertionError("System accessibility controls require a disposable QA device")
     stem=sim.output/("native-settings-"+label.lower().replace(" ","-"))
@@ -3048,9 +3048,48 @@ def signature_system_toggle(sim,label):
         prior=captured_receipt(preceding)
         first=persist(stem.with_name(stem.name+"-before"),before)
         tapped=not first["state"]
+        dispatch_path=stem.with_suffix(".dispatch.json")
+        log=stem.with_suffix(".dispatch.log")
+        dispatch=dict(mode="physical" if tapped else "already-on",
+                      capture_prefix=first["capture_prefix"],screenshot_sha256=first["screenshot_sha256"],udid=sim.udid)
         if tapped:
-            x,y,w,h=first["frame"]
-            sim.tap_at(x+w/2 if w<100 else x+w-46.5,y+h/2)
+            # The pinned physical style is a real DOWN/UP native contact;
+            # direct Indigo holds 250ms. Send exactly once, never through the
+            # generic retrying coordinate helper, and preserve raw receipts.
+            batch_help=sim.run([sim.axe,"batch","--help"])
+            tap_help=sim.run([sim.axe,"tap","--help"])
+            if not all(flag in batch_help for flag in ("--step","--verbose")) or "--tap-style" not in tap_help:
+                raise AssertionError("Pinned AXe lacks actual native physical batch support")
+            try:
+                point=off_touch_point(label,first,before[2])
+            except ValueError as error:
+                raise AssertionError(str(error)) from error
+            step=physical_step(point)
+            dispatch.update(point=point,step=step)
+            dispatch_path.write_text(json.dumps(dispatch),encoding="utf-8")
+            command=[sim.axe,"batch","--udid",sim.udid,"--verbose","--step",step]
+            try:
+                result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                      text=True,encoding="utf-8",timeout=60,
+                                      env={**os.environ,"FBSIMULATORCONTROL_LOG_HID_DETAILS":"true"})
+            except subprocess.TimeoutExpired as error:
+                partial=error.stdout or ""
+                log.write_text(partial.decode("utf-8","replace") if isinstance(partial,bytes) else partial,encoding="utf-8")
+                raise AssertionError("One native physical input timed out; never replayed") from error
+            transcript=result.stdout
+            log.write_text(transcript,encoding="utf-8")
+            dispatch.update(returncode=result.returncode,transcript_sha256=hashlib.sha256(transcript.encode()).hexdigest())
+            if result.returncode!=0:
+                dispatch_path.write_text(json.dumps(dispatch),encoding="utf-8")
+                raise AssertionError("One native physical input failed; never replayed")
+            try:
+                physical_transcript(transcript,sim.udid,point)
+            except ValueError as error:
+                dispatch_path.write_text(json.dumps(dispatch),encoding="utf-8")
+                raise AssertionError(str(error)) from error
+        else:
+            log.write_text("",encoding="utf-8")
+        dispatch_path.write_text(json.dumps(dispatch),encoding="utf-8")
         # Keep the existing 40s OS-enabled deadline, but never send a second
         # toggle if the actual first tap cannot be proven. Verify even an
         # already-ON control again from a fresh screenshot/AX pair.

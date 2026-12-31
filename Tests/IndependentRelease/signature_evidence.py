@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 import zipfile
@@ -10,7 +11,7 @@ from shard_evidence import inspect_shards, PHASES, EvidenceArchive, sha256, HEX6
 from evidence import png
 from profile_photo_contrast import inspect_profile_contrast
 from static_capture_guard import inspect_static_guard
-from system_settings_toggle import verify_toggle_evidence, verify_original_capture, capture_name
+from system_settings_toggle import verify_toggle_evidence, verify_original_capture, capture_name, verify_dispatch
 # Recheck the immutable archived native trees, not the interaction PASS marker.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from signature_profile_accessibility import verify_gallery_scope, verify_profile_surface
@@ -234,9 +235,69 @@ def inspect_signature(paths, commit, sums, ids):
                     stem=f"interactions/{a}-{checkpoint}"
                     shot(stem+".png")
                     ax(stem+".json",required)
+            if (read("settings-preflight/source-commit.txt").decode().strip()!=commit
+                    or read("settings-preflight/axe-archive.sha256").decode().strip()!="456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922"
+                    or not read("settings-preflight.log",64,True)):
+                raise ValueError("Missing exact pinned Settings-only preflight provenance")
+            def verify_settings_pair(base,device_udid):
+                for label in ("Reduce Motion","Reduce Transparency"):
+                    setting=base+"native-settings-"+label.lower().replace(" ","-")
+                    for name in (setting+"-before",setting):
+                        shot(name+".png");ax(name+".json")
+                    receipt=report(setting+".state.json")
+                    before_tree=report(setting+"-before.json")
+                    before_png=read(setting+"-before.png",32*1024*1024)
+                    after_tree=report(setting+".json")
+                    after_png=read(setting+".png",32*1024*1024)
+                    verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,receipt)
+                    verify_dispatch(label,receipt["before"],before_png,report(setting+".dispatch.json"),
+                                    read(setting+".dispatch.log").decode(),device_udid)
+                    for stage,tree,raw in (("preceding",None,None),("before",before_tree,before_png),("after",after_tree,after_png)):
+                        record=receipt[stage]
+                        capture=base+capture_name(record,label)
+                        visual=record["mode"]!="AX"
+                        original_first=report(capture+".ax-before.json")
+                        original_last=report(capture+".ax-after.json")
+                        original_png=read(capture+".png",32*1024*1024)
+                        verify_original_capture(label,original_first,original_last,original_png,
+                            record,report(capture+".status.json"),tree if tree is not None else original_last,
+                            raw if raw is not None else original_png,
+                            report(capture+".ocr.json") if visual else None,
+                            report(capture+".ocr.raw.txt") if visual else None)
             layouts={}
+            settings_devices=set()
             for layout,appearance in (("narrow","light"),("tablet","dark")):
                 prefix=f"layouts/{layout}/"
+                device_rows=[(m.group(1),m.group(2)) for line in env if (m:=re.fullmatch(
+                    r"signature "+layout+r" (com\.apple\.CoreSimulator\.SimDeviceType\.[^ ]+) ([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})",line))]
+                if len(device_rows)!=1:
+                    raise ValueError("Missing exact native Signature layout device identity")
+                layout_model,layout_udid=device_rows[0]
+                runtime_rows=[m.group(1) for line in env if (m:=re.fullmatch(
+                    r"signature-settings "+layout+r" (com\.apple\.CoreSimulator\.SimRuntime\.iOS-[^ ]+) "
+                    +re.escape(layout_model)+" "+re.escape(layout_udid),line))]
+                if len(runtime_rows)!=1:
+                    raise ValueError("Missing exact native Signature layout runtime")
+                layout_runtime=runtime_rows[0]
+                prebase=f"settings-preflight/{layout}/"
+                pre=report(prebase+"result.json")
+                actual_pre=report(prebase+"device.json")
+                actual_pre_device=actual_pre.get("device",{}) if isinstance(actual_pre,dict) else {}
+                if (not isinstance(pre,dict) or pre.get("scope")!="settings-only" or pre.get("layout")!=layout
+                        or pre.get("appearance")!=appearance or pre.get("passed") is not True
+                        or pre.get("commit")!=commit or pre.get("buildId")!=ids["signature"] or pre.get("model")!=layout_model
+                        or not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",str(pre.get("udid")))
+                        or pre["udid"].casefold()==layout_udid.casefold() or pre["udid"].casefold() in settings_devices or layout_udid.casefold() in settings_devices
+                        or actual_pre_device.get("udid")!=pre["udid"]
+                        or actual_pre_device.get("deviceTypeIdentifier")!=layout_model or actual_pre_device.get("state")!="Booted"
+                        or report(prebase+"cleanup.json")!={"udid":pre["udid"],"absent":True}
+                        or pre.get("runtime")!=layout_runtime or actual_pre.get("runtime")!=layout_runtime):
+                    raise ValueError("Missing distinct genuine Settings-only preflight provenance")
+                settings_devices.update((pre["udid"].casefold(),layout_udid.casefold()))
+                pre_movie=read(prebase+"settings-preflight.mp4",32,True)
+                if len(pre_movie)<12 or pre_movie[4:8]!=b"ftyp":
+                    raise ValueError("Missing Settings-only preflight native recording")
+                verify_settings_pair(prebase,pre["udid"])
                 if read(prefix+"interaction-scope.txt").strip()!=b"--signature-layout":
                     issues.append("signature wrong layout scope "+layout)
                 rr=report(prefix+"interactions/results.json")
@@ -249,28 +310,7 @@ def inspect_signature(paths, commit, sums, ids):
                 if len(movie)<12 or movie[4:8]!=b"ftyp":
                     issues.append("signature invalid layout video "+layout)
                 shot(stem+"-preview.png");ax(stem+"-preview.json")
-                for label in ("Reduce Motion","Reduce Transparency"):
-                    setting=prefix+"interactions/native-settings-"+label.lower().replace(" ","-")
-                    for name in (setting+"-before",setting):
-                        shot(name+".png");ax(name+".json")
-                    receipt=report(setting+".state.json")
-                    before_tree=report(setting+"-before.json")
-                    before_png=read(setting+"-before.png",32*1024*1024)
-                    after_tree=report(setting+".json")
-                    after_png=read(setting+".png",32*1024*1024)
-                    verify_toggle_evidence(label,before_tree,before_png,after_tree,after_png,receipt)
-                    for stage,tree,raw in (("preceding",None,None),("before",before_tree,before_png),("after",after_tree,after_png)):
-                        record=receipt[stage]
-                        capture=prefix+"interactions/"+capture_name(record,label)
-                        visual=record["mode"]!="AX"
-                        original_first=report(capture+".ax-before.json")
-                        original_last=report(capture+".ax-after.json")
-                        original_png=read(capture+".png",32*1024*1024)
-                        verify_original_capture(label,original_first,original_last,original_png,
-                            record,report(capture+".status.json"),tree if tree is not None else original_last,
-                            raw if raw is not None else original_png,
-                            report(capture+".ocr.json") if visual else None,
-                            report(capture+".ocr.raw.txt") if visual else None)
+                verify_settings_pair(prefix+"interactions/",layout_udid)
                 traits=report(prefix+"interactions/layout-traits.json")
                 if (not isinstance(traits,dict) or traits.get("screen")!="customization" or traits.get("largestText") is not True or traits.get("highContrast") is not True or traits.get("reduceMotion") is not True or traits.get("reduceTransparency") is not True
                     or type(traits.get("width")) not in (float,int) or type(traits.get("height")) not in (float,int)
