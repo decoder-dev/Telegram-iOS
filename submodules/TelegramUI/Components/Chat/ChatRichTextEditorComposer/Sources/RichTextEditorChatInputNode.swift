@@ -859,7 +859,7 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
     public var inputAccessibilityView: UIView {
         if let editor = self.editorView as? RichTextEditorView {
             return editor.inputAccessibilityView
-        } else if let editor = self.editorView as? RichTextEngineEditorView {
+        } else if #available(iOS 18.4, *), let editor = self.editorView as? RichTextEngineEditorView {
             return editor.inputAccessibilityView
         }
         // Both current backends are explicit above.

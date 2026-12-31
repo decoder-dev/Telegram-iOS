@@ -63,6 +63,10 @@ canvas = (ROOT / "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTe
 engine = (ROOT / "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView.swift").read_text()
 assert "var inputAccessibilityView: UIView {\n        return self.textInputNodeImpl.textView" in legacy
 assert "return editor.inputAccessibilityView" in native
+# Match the engine constructor's availability gate on the actual AX field.
+assert "if useInputDecEngine, #available(iOS 18.4, *)" in native
+assert "else if #available(iOS 18.4, *), let editor = self.editorView as? RichTextEngineEditorView" in native
+
 assert "public var inputAccessibilityView: UIView { self.canvas }" in canvas
 assert "public var inputAccessibilityView: UIView { self.engine }" in engine
 assert "aiButton.button.isHidden = !isAIButtonVisible" in composer
