@@ -301,8 +301,15 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         // local history only under this explicit simulator fixture.
         if let index = chats.firstIndex(where: { $0.peer.id == victor.id }) {
             let chat = chats[index]
-            let later: [FixtureMessage] = (1 ... 30).map { number in
-                (3 * day - Int32(30 + number * 5) * minute, number % 2 == 0, "Signature pin history " + String(number))
+            var later: [FixtureMessage] = []
+            let age: Int32 = 3 * day
+            for number in 1 ... 30 {
+                let elapsedMinutes: Int32 = Int32(30 + number * 5)
+                let elapsed: Int32 = elapsedMinutes * minute
+                let ago: Int32 = age - elapsed
+                let outgoing: Bool = number % 2 == 0
+                let text: String = "Signature pin history " + String(number)
+                later.append((ago: ago, outgoing: outgoing, text: text))
             }
             chats[index] = (chat.peer, chat.archived, chat.unread, chat.messages + later)
         }
