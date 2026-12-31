@@ -263,7 +263,11 @@ private func archiveLockSwitcherCoverNeeded(context: AccountContext) -> Bool {
     guard let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController else {
         return true
     }
-    return navigationContainsArchiveUI(navigationController, archivedPeerIds: ArchiveLockSession.shared.currentLockedPeerIds())
+    guard let lockedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+        // The unlocked context must be covered until its own membership resolves.
+        return true
+    }
+    return navigationContainsArchiveUI(navigationController, archivedPeerIds: lockedPeerIds)
 }
 
 /// Solid cover on `mainWindow` so the App Switcher snapshot cannot show Archive contents.
@@ -473,8 +477,8 @@ public func relockArchiveSessionIfLeavingArchivedSurface(
         }
     }
     
-    if ArchiveLockSession.shared.areLockedPeerIdsResolved {
-        apply(ArchiveLockSession.shared.currentLockedPeerIds())
+    if let lockedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+        apply(lockedPeerIds)
     } else {
         let _ = (context.account.postbox.transaction { transaction -> Set<EnginePeer.Id> in
             return archiveLockedPeerIds(transaction: transaction)
@@ -500,15 +504,25 @@ public func relockArchiveSessionAfterPreview(context: AccountContext, navigation
         guard ArchiveLockSession.shared.isUnlocked || ArchiveLockSession.shared.isRevealed else {
             return
         }
-        let archivedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds()
-        if let navigationController, navigationController.viewControllers.contains(where: { archiveLockShouldDismiss($0, archivedPeerIds: archivedPeerIds) }) {
-            return
+        let apply: (Set<EnginePeer.Id>) -> Void = { archivedPeerIds in
+            guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+                return
+            }
+            if let navigationController, navigationController.viewControllers.contains(where: { archiveLockShouldDismiss($0, archivedPeerIds: archivedPeerIds) }) {
+                return
+            }
+            ArchiveLockSession.shared.relock()
+            // The preview's unlock opened the accounts this Archive hides as well.
+            if !HiddenAccountsSession.shared.state.hiddenAccountIds.contains(context.account.id.int64) {
+                HiddenAccountsSession.shared.relock()
+            }
         }
-        ArchiveLockSession.shared.relock()
-        // The preview's unlock opened the accounts this Archive hides as well; they close with it, as on leaving the
-        // folder itself, except from inside a hidden account.
-        if !HiddenAccountsSession.shared.state.hiddenAccountIds.contains(context.account.id.int64) {
-            HiddenAccountsSession.shared.relock()
+        if let lockedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+            apply(lockedPeerIds)
+        } else {
+            let _ = (context.account.postbox.transaction { transaction -> Set<EnginePeer.Id> in
+                return archiveLockedPeerIds(transaction: transaction)
+            } |> deliverOnMainQueue).startStandalone(next: apply)
         }
     }
 }
@@ -1795,7 +1809,10 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
             Queue.mainQueue().async(work)
         }
     }
-    if ArchiveLockSession.shared.areLockedPeerIdsResolved {
+    if let context, let lockedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+        apply(lockedPeerIds)
+        return
+    } else if context == nil, ArchiveLockSession.shared.areLockedPeerIdsResolved {
         apply(ArchiveLockSession.shared.currentLockedPeerIds())
         return
     }

@@ -659,6 +659,19 @@ public final class ArchiveLockSession {
         return self.lockedPeerIds
     }
     
+    /// A password binding is installed before the membership subscription is
+    /// replaced. Never consume the preceding account's resolved peer cache
+    /// during that interval; a caller can query its own Postbox instead.
+    public func currentLockedPeerIds(accountId: Int64, accountPeerId: EnginePeer.Id) -> Set<EnginePeer.Id>? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId,
+              self.lockedPeerIdsBindingAccountId == accountId, self.lockedPeerIdsResolved else {
+            return nil
+        }
+        return self.lockedPeerIds
+    }
+
     public var areLockedPeerIdsResolved: Bool {
         self.lock.lock()
         defer { self.lock.unlock() }

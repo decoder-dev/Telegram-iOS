@@ -13,7 +13,7 @@ from Tests.IndependentRelease.archive_containment_evidence import (
 )
 SHA="a"*40
 BUILD="native-build"
-PNG=b"\x89PNG\r\n\x1a\n"+b"\x00"*25
+PNG=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+b"\0\0\0\1\0\0\0\1"+b"\0"*9
 MOV=b"\x00\x00\x00\x0cftypisom"
 
 
@@ -37,6 +37,9 @@ def archive_trees():
         "tap-locked":locked("Archive Is Locked"),"preview-locked":locked("Archive Is Locked"),
         "unlocked":[node(ARCHIVED)],"saved-locked":locked("Saved Messages Are Protected"),
         "saved-cancelled":[node("Devices")],"saved-unlocked":[node("Links")],
+        "management-menu":[node("Remove Archive Password")],
+        "management-prompt":[node("Remove Archive Password",kind="StaticText"),node("Password",kind="SecureTextField",ident="archive.password.input")],
+        "management-removed":[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])],
     }
     assert set(trees)==set(ARCHIVE_CHECKPOINTS)
     return trees
@@ -52,7 +55,7 @@ def individual_trees():
 
 
 def route(tablet=False):
-    return dict(screen="chats",accountId=777001,controller="ChatListV2Screen",viewAttached=True,rootTabSelected=True,width=1024 if tablet else 402,height=874)
+    return dict(screen="chats",accountId=777001,controller="ChatListV2Screen",viewAttached=True,rootTabSelected=True,width=320 if tablet else 402,height=874)
 
 
 def tablet_trees():
@@ -64,7 +67,7 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
     def fixture(self):
         members={"commit.txt":SHA,"status.txt":"stage=complete\nstatus=0",
                  "phase.txt":"archive-containment","interaction-scope.txt":"--archive-containment",
-                 "interaction-status.txt":"0","environment.txt":SHA+"\nXcode 26.6\n",
+                 "interaction-status.txt":"0","environment.txt":SHA+"\nXcode 26.6\narchive-containment tablet com.apple.CoreSimulator.SimDeviceType.iPad-Pro 00000000-0000-0000-0000-000000000001\n",
                  "shard-provenance.json":json.dumps(dict(commit=SHA,buildId=BUILD,phase="archive-containment",ipaSha256="b"*64)),
                  "preflight.log":"p"*64,"simulator-build.log":"b"*64}
         def shot(stem,tree):
@@ -81,7 +84,7 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
             for stem,stages in (("archive-containment",("initial","cold")),("individual-containment",("initial",))):
                 for stage in stages:
                     members[f"interactions/{a}-{stem}-{stage}-route.json"]=json.dumps(route())
-            for c in ("archive","saved"):
+            for c in ("archive","saved","management"):
                 members[f"interactions/{a}-archive-containment-{c}-reveal-input.log"]="Batch completed successfully (10 steps)"
             for stem,trees in (("archive-containment",archive_trees()),("individual-containment",individual_trees())):
                 for k,v in trees.items():

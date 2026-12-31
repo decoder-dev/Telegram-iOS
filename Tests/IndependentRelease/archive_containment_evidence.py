@@ -10,6 +10,7 @@ import json
 import math
 from pathlib import Path
 import re
+import struct
 from zipfile import ZipFile, BadZipFile
 
 ARCHIVE = "Archived Chats"
@@ -24,6 +25,7 @@ ARCHIVE_CHECKPOINTS = (
     "before", "ordinary-archive", "cold-hidden", "settings-hidden", "settings-revealed",
     "revealed", "tap-locked", "tap-cancelled", "preview-locked", "preview-cancelled",
     "unlocked", "relocked", "saved-locked", "saved-cancelled", "saved-unlocked", "saved-relocked",
+    "management-menu", "management-prompt", "management-removed",
 )
 INDIVIDUAL_CHECKPOINTS = (
     "before", "redacted", "reference-menu", "remove-locked", "remove-cancelled", "unlocked", "relocked",
@@ -124,6 +126,14 @@ def verify_archive(trees):
     if not (any("chat.title" in (n.get("AXIdentifier"),n.get("AXUniqueId")) and n.get("AXLabel")==SAVED for n in saved)
             or any(n.get("AXLabel")=="Links" for n in saved)):
         raise ValueError("Missing actual unlocked Saved Messages surface")
+    label(trees["management-menu"],"Remove Archive Password")
+    label(trees["management-prompt"],"Remove Archive Password")
+    if not any(n.get("type") in ("TextField","SecureTextField") and "archive.password.input" in (n.get("AXIdentifier"),n.get("AXUniqueId")) for n in visible(trees["management-prompt"])):
+        raise ValueError("Missing actual native Archive password removal input")
+    forbid(trees["management-prompt"],ARCHIVE_SECRETS+SAVED_SECRETS)
+    removed=trees["management-removed"]
+    if ARCHIVED not in text(row(removed,ARCHIVE)) or SAVED_SECRETS[0] not in text(row(removed,SAVED)):
+        raise ValueError("Actual password removal did not restore ordinary previews")
 
 
 def verify_individual(trees):
@@ -144,7 +154,7 @@ def verify_route(route, tablet=False):
     if (route.get("screen")!="chats" or route.get("accountId")!=777001 or route.get("controller")!="ChatListV2Screen"
             or route.get("viewAttached") is not True or route.get("rootTabSelected") is not True
             or not all(type(route.get(k)) in (float,int) and math.isfinite(route[k]) and route[k]>0 for k in ("width","height"))
-            or (tablet and route["width"]<700)):
+):
         raise ValueError("Native root V2 renderer not proven")
 
 
@@ -185,7 +195,8 @@ def verify(artifact,digest,commit,build_id):
         def obj(name):
             return json.loads(read(name))
         def png(name):
-            if not prefix(name,33).startswith(b"\x89PNG\r\n\x1a\n"):
+            header=prefix(name,33)
+            if header[:16]!=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" or not all(struct.unpack(">II",header[16:24])):
                 raise ValueError("Invalid native PNG "+name)
         def ax(name):
             png(name+".png")
@@ -221,12 +232,14 @@ def verify(artifact,digest,commit,build_id):
                 for stage in stages:
                     route=obj(f"interactions/{appearance}-{stem}-{stage}-route.json")
                     verify_route(route)
-            for checkpoint in ("archive","saved"):
+            for checkpoint in ("archive","saved","management"):
                 if not read(f"interactions/{appearance}-archive-containment-{checkpoint}-reveal-input.log").strip():
                     raise ValueError("Missing actual rapid physical reveal dispatch")
             verify_archive({k:ax(f"interactions/{appearance}-archive-containment-{k}") for k in ARCHIVE_CHECKPOINTS})
             verify_individual({k:ax(f"interactions/{appearance}-individual-containment-{k}") for k in INDIVIDUAL_CHECKPOINTS})
         layout="layouts/tablet/"
+        if not any(re.fullmatch(r"archive-containment tablet com\.apple\.CoreSimulator\.SimDeviceType\.iPad[^ ]* [0-9A-Fa-f-]{36}",line) for line in read("environment.txt").decode().splitlines()):
+            raise ValueError("Actual selected iPad simulator model not proven")
         if read(layout+"interaction-scope.txt").decode().strip()!="--archive-containment-tablet":
             raise ValueError("Wrong tablet interaction scope")
         tablet_results=obj(layout+"interactions/results.json")

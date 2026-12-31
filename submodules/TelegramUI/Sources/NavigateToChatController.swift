@@ -116,12 +116,28 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
         }
     }
     
-    let _ = combineLatest(
+    func isCoverageAllowed(_ coverage: ArchivePeerLockStatus) -> Bool {
+        if case .notProtected = coverage {
+            return true
+        }
+        return requireArchiveSessionUnlocked && ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
+    }
+
+    let _ = (combineLatest(
         queue: Queue.mainQueue(),
         viewForumAsMessages |> take(1),
         requiresAgeVerification
-    ).start(next: { viewForumAsMessages, requiresAgeVerification in
-        if !archiveNavigationIsCurrent() {
+    )
+    |> take(1)
+    |> mapToSignal { viewForumAsMessages, requiresAgeVerification in
+        // Membership can change while the age/peer data is being fetched,
+        // without changing the account's authorization generation.
+        return archivePeerLockStatusSignal(context: params.context, peerId: params.chatLocation.peerId)
+        |> take(1)
+        |> map { coverage in (viewForumAsMessages, requiresAgeVerification, coverage) }
+    }
+    |> deliverOnMainQueue).start(next: { viewForumAsMessages, requiresAgeVerification, coverage in
+        if !archiveNavigationIsCurrent() || !isCoverageAllowed(coverage) {
             return
         }
         if requiresAgeVerification, let parentController = params.navigationController.viewControllers.last as? ViewController {
@@ -209,10 +225,17 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
                     guard archiveNavigationIsCurrent() else {
                         return
                     }
-                    if requireArchiveSessionUnlocked {
-                        markArchiveLockProtected(controller)
-                    }
-                    navigationController?.pushViewController(controller, animated: animated, completion: {
+                    let _ = (archivePeerLockStatusSignal(context: context, peerId: peer.id)
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { coverage in
+                        guard archiveNavigationIsCurrent(), isCoverageAllowed(coverage) else {
+                            return
+                        }
+                        if requireArchiveSessionUnlocked {
+                            markArchiveLockProtected(controller)
+                        }
+                        navigationController?.pushViewController(controller, animated: animated, completion: {
+                        })
                     })
                 })
             }

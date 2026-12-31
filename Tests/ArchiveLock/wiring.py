@@ -211,4 +211,11 @@ v2_screen = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sou
 assert "authorizationGenerationSignal" in v2_screen and "componentView.accessibilityElementsHidden = self.scopeContentBlocked" in v2_screen
 assert "markArchiveLockProtected(self, isProtected: protected)" in v2_screen
 assert "unlockSession: false" in read("submodules/ChatListUI/Sources/ChatContextMenus.swift")
+archive_menu = read("submodules/ChatListUI/Sources/ChatContextMenus.swift")
+handoff = archive_menu[archive_menu.index("let isPasswordProtected"):archive_menu.index("public enum ChatContextMenuSource")]
+assert "ArchiveLockSession.shared.relock()" in handoff and "expectedGeneration: managementGeneration" in handoff, "Management prompt must use generation after preview relock"
+legacy_archive_preview = chat_list[chat_list.index("case let .groupReference(groupReference):"):]
+legacy_archive_preview = legacy_archive_preview[:legacy_archive_preview.index("case let .peer(peerData):")]
+assert legacy_archive_preview.count("expectedGeneration: generation") >= 2, "Legacy protected preview gate and cleanup must keep original authorization generation"
+
 print("V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed")

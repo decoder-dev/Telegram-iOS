@@ -55,7 +55,17 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
                 guard let chatListController, isCurrent() else {
                     return
                 }
-                removeArchivePassword(context: context, expectedGeneration: expectedGeneration, present: { controller in
+                // The protected preview ends before this management prompt.
+                // Relock now, then scope the prompt to the fresh generation.
+                // Its old preview-dismiss timer must not cancel a valid prompt
+                // half a second later, nor keep any other chat globally open.
+                if ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+                    ArchiveLockSession.shared.relock()
+                }
+                guard let managementGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
+                    return
+                }
+                removeArchivePassword(context: context, expectedGeneration: managementGeneration, present: { controller in
                     chatListController.present(controller, in: .window(.root))
                 }, completion: { _ in })
             })))

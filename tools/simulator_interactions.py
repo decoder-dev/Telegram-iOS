@@ -2656,6 +2656,28 @@ def archive_scope_containment(sim):
     sim.wait("Saved Messages hidden after leaving",has_label("Saved Messages"),absent=True,required=has_label("Devices"))
     sim.snapshot(prefix+"-saved-relocked")
 
+    # A protected preview's dismissal must hand off to the real password-removal
+    # prompt without its deferred relock invalidating a human's input. This is
+    # actual authorized removal of the disposable fixture protection, not a
+    # fixture-side reset.
+    containment_reveal_settings(sim,"management")
+    sim.tap("Chats after final reveal",has_label("Chats"),bottom=True)
+    containment_hold(sim,"Archived Chats")
+    containment_unlock(sim,"Archive Is Locked")
+    remove=has_label("Remove Archive Password")
+    sim.wait("real authenticated Archive preview management menu",remove)
+    sim.snapshot(prefix+"-management-menu")
+    sim.tap("remove Archive password from authenticated preview",remove)
+    sim.wait("actual management confirmation prompt",lambda n: signature_password_dialog_controls(n,"Remove Archive Password","Remove","archive.password.input") is not None)
+    # Older preview-dismiss relock used to fire after 0.6s, silently invalidating
+    # this prompt. Do not accept a fast artificial submission that hides the race.
+    time.sleep(1.0)
+    sim.snapshot(prefix+"-management-prompt")
+    signature_enter_shelf_password(sim,"Remove Archive Password","Remove","archive.password.input")
+    sim.wait("unprotected Archive preview restored",lambda n: archive(n) and has_text("Заметки о поездке")(n))
+    sim.wait("unprotected Saved Messages preview restored",lambda n: saved(n) and has_text("https://example.com/design")(n))
+    sim.snapshot(prefix+"-management-removed")
+
 
 def individual_preview_containment(sim):
     appearance=sim.appearance

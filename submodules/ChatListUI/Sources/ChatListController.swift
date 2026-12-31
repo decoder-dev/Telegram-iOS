@@ -1842,33 +1842,44 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             case .loading:
                 break
             case let .groupReference(groupReference):
-                let presentPreview: () -> Void = {
+                guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) else {
+                    gesture?.cancel()
+                    return
+                }
+                let presentPreview: (Bool) -> Void = { requiresUnlock in
+                    guard ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) == generation,
+                          !requiresUnlock || ArchiveLockSession.shared.isUnlocked(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) else {
+                        gesture?.cancel()
+                        return
+                    }
                     let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
                     chatListController.navigationPresentation = .master
-                    let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+                    let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf, expectedGeneration: generation) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                     if case .archive = groupReference.groupId {
                         let navigationController = strongSelf.navigationController
                         let context = strongSelf.context
                         contextController.dismissed = {
-                            relockArchiveSessionAfterPreview(context: context, navigationController: navigationController)
+                            relockArchiveSessionAfterPreview(context: context, navigationController: navigationController, expectedGeneration: generation)
                         }
                     }
                     strongSelf.presentInGlobalOverlay(contextController)
                 }
                 // The long-press preview shows the same list, so it needs the same password.
                 if case .archive = groupReference.groupId {
-                    ensureArchiveUnlocked(context: strongSelf.context, present: { controller in
+                    ensureArchiveUnlocked(context: strongSelf.context, expectedGeneration: generation, present: { controller in
                         strongSelf.present(controller, in: .window(.root))
                     }, completion: { result in
                         switch result {
-                        case .unlocked, .notProtected:
-                            presentPreview()
+                        case .unlocked:
+                            presentPreview(true)
+                        case .notProtected:
+                            presentPreview(false)
                         case .cancelled:
                             gesture?.cancel()
                         }
                     })
                 } else {
-                    presentPreview()
+                    presentPreview(false)
                 }
             case let .peer(peerData):
                 let peer = peerData.peer

@@ -16,7 +16,10 @@ layout interactions, or four exact Signature native Bazel XCTest methods.
    launch with persisted lock, ten genuine Settings taps using pinned AXe
    rapid batch if supported, title-only Archive row, cancel both tap and preview
    unlock, real unlock and exit/relock, and separate native Saved Messages
-   unlock/cancel/relock. The individual case uses a real lock, an actual
+   unlock/cancel/relock. It also positively removes the disposable Archive
+   password through the authenticated preview after waiting longer than the
+   deferred preview relock, then proves ordinary Archive/Saved previews return.
+   The individual case uses a real lock, an actual
    reference-only Remove Chat Lock menu, real cancellation, unlock and relock.
    No actual credentials/account data are used; only the disposable offline
    fixture.

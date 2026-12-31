@@ -117,7 +117,11 @@ final class ArchiveSessionTests: XCTestCase {
         XCTAssertFalse(session.beginSuppressBackgroundRelock(accountId: 9212, accountPeerId: peer, generation: first))
         let second = session.authorizationGeneration(accountId: 9212, accountPeerId: peer)!
         XCTAssertEqual(generations.last, second)
+        session.bindLockedPeerIds(accountId: 9212, lockedPeerIds: .single([EnginePeer.Id(100)]))
+        XCTAssertEqual(session.currentLockedPeerIds(accountId: 9212, accountPeerId: peer), Set([EnginePeer.Id(100)]))
         session.bindPasswordProtection(accountId: 9214, accountPeerId: peer, isPasswordConfigured: .single(true))
+        // Password binding switches first; old resolved membership cannot be borrowed.
+        XCTAssertNil(session.currentLockedPeerIds(accountId: 9214, accountPeerId: peer))
         XCTAssertNil(session.authorizationGeneration(accountId: 9212, accountPeerId: peer))
         XCTAssertFalse(session.unlock(accountId: 9212, accountPeerId: peer, generation: second))
         XCTAssertFalse(session.isUnlocked)
