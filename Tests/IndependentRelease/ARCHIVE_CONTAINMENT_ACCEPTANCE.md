@@ -20,7 +20,9 @@ layout interactions, or four exact Signature native Bazel XCTest methods.
    one batch completion receipt with consistent host receipt cadence. Then
    require title-only Archive row, cancel both tap and preview
    unlock, real unlock and exit/relock, and separate native Saved Messages
-   unlock/cancel/relock. It also positively removes the disposable Archive
+   unlock/cancel/relock. Every actual lock snapshot proving owner reset is
+   available must expose the enabled native Reset Password button with a real
+   44×44pt minimum target, separate from Unlock (do not invoke owner reset). It also positively removes the disposable Archive
    password through the authenticated preview after waiting longer than the
    deferred preview relock, then proves ordinary Archive/Saved previews return.
    The individual case uses a real lock, an actual

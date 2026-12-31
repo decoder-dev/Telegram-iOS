@@ -83,8 +83,16 @@ def control(tree, ident, roles):
 def password_screen(tree, heading):
     label(tree,heading)
     control(tree,"archive.unlock.password",("TextField","SecureTextField"))
-    control(tree,"archive.unlock.submit",("Button",))
+    submit=control(tree,"archive.unlock.submit",("Button",))
     control(tree,"archive.unlock.close",("Button",))
+    reset=control(tree,"archive.unlock.reset",("Button",))
+    if reset.get("AXLabel")!="Reset Password" or reset.get("enabled") is not True:
+        raise ValueError("Missing enabled native Reset Password control")
+    reset_y=reset["frame"].get("y")
+    submit_y=submit["frame"].get("y")
+    if (not all(type(y) in (int,float) and math.isfinite(y) for y in (reset_y,submit_y))
+            or reset_y<submit_y+submit["frame"]["height"]):
+        raise ValueError("Reset Password target overlaps native Unlock control")
 
 
 def verify_reveal_input(log, settings_tree):

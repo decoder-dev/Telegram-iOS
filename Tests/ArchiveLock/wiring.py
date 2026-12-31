@@ -157,6 +157,14 @@ assert "if verifyPassword, let fullScreenSubject {" in prompt
 screen = read("submodules/ChatListUI/Sources/ArchiveUnlockScreen.swift")
 assert "isSecureTextEntry = true" in screen and "modalPresentationStyle = .fullScreen" in screen
 assert "self.reportCancelIfNeeded()" in screen, "Leaving the lock screen reports a cancellation"
+reset_button = screen.split("if let resetTitle = self.resetTitle {", 1)[1].split("} else {", 1)[0]
+assert 'self.resetButton.accessibilityIdentifier = "archive.unlock.reset"' in reset_button
+assert "self.resetButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44.0)" in reset_button
+assert "self.resetButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44.0)" in reset_button
+assert "self.resetButton.titleLabel?.adjustsFontForContentSizeCategory = true" in reset_button
+assert "self.resetButton.addTarget(self, action: #selector(self.resetPressed), for: .touchUpInside)" in reset_button
+assert "self.resetButton.isHidden = true" in screen, "The reset target must remain optional"
+
 
 print("Archive lock entry points, recovery, biometrics, cooldown clamp, notification staging and hidden accounts: passed")
 

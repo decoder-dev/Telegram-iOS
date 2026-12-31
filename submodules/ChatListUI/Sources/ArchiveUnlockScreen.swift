@@ -214,6 +214,15 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
 
         if let resetTitle = self.resetTitle {
             self.resetButton.setTitle(resetTitle, for: .normal)
+            self.resetButton.accessibilityIdentifier = "archive.unlock.reset"
+            self.resetButton.translatesAutoresizingMaskIntoConstraints = false
+            // Size the real button, not only its label or accessibility frame.
+            // Keep this in the visible-owner-reset branch: a hidden arranged
+            // subview must remain free to collapse; larger type may grow.
+            NSLayoutConstraint.activate([
+                self.resetButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44.0),
+                self.resetButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44.0),
+            ])
             self.resetButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .subheadline)
             self.resetButton.titleLabel?.adjustsFontForContentSizeCategory = true
             self.resetButton.titleLabel?.numberOfLines = 0

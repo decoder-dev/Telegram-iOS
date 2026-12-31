@@ -22,8 +22,10 @@ def node(label="",value=None,kind="Button",ident=None,x=0,w=250):
 
 
 def locked(heading):
+    reset=node("Reset Password",ident="archive.unlock.reset")
+    reset["frame"].update(y=142,height=44)
     return [node(heading,kind="StaticText"),node("Password",kind="SecureTextField",ident="archive.unlock.password"),
-            node("Unlock",ident="archive.unlock.submit"),node("Close",ident="archive.unlock.close")]
+            node("Unlock",ident="archive.unlock.submit"),node("Close",ident="archive.unlock.close"),reset]
 
 
 def settings_tree(*rows):
@@ -174,6 +176,37 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
         disabled[0]["children"][-1]["enabled"]=False
         with self.assertRaises(ValueError):
             self.inspect({**self.fixture(),key:json.dumps(disabled)})
+
+    def test_real_reset_password_target_required_on_every_lock(self):
+        # Simulated checker fixtures only. A native run must supply the real AX.
+        for appearance in ("light","dark"):
+            for stem,checkpoint in (("archive-containment","tap-locked"),
+                                    ("archive-containment","preview-locked"),
+                                    ("archive-containment","saved-locked"),
+                                    ("individual-containment","remove-locked")):
+                key=f"interactions/{appearance}-{stem}-{checkpoint}.json"
+                for fault in ("missing","duplicate","old-height","narrow","disabled","label","overlap"):
+                    with self.subTest(appearance=appearance,checkpoint=checkpoint,fault=fault):
+                        bad=self.fixture()
+                        tree=json.loads(bad[key])
+                        reset=next(n for n in tree if n.get("AXUniqueId")=="archive.unlock.reset")
+                        if fault=="missing":
+                            tree.remove(reset)
+                        elif fault=="duplicate":
+                            tree.append(copy.deepcopy(reset))
+                        elif fault=="old-height":
+                            reset["frame"]["height"]=30
+                        elif fault=="narrow":
+                            reset["frame"]["width"]=30
+                        elif fault=="disabled":
+                            reset["enabled"]=False
+                        elif fault=="label":
+                            reset["AXLabel"]=""
+                        elif fault=="overlap":
+                            reset["frame"]["y"]=110
+                        bad[key]=json.dumps(tree)
+                        with self.assertRaises(ValueError):
+                            self.inspect(bad)
 
     def test_wrong_renderer_and_old_visible_content_fail(self):
         bad=copy.deepcopy(route())
