@@ -39,6 +39,15 @@ struct ChatListHeaderScrollGeometry {
         return 1.0 - self.titleOffset / self.largeTitleHeight
     }
 
+    // While folding, the backing node stays 44pt tall even if its painted
+    // field is clipped or fully hidden underneath a header panel. Expose an
+    // actual full target, not that stale frame. The active editor is separate.
+    func exposesSearchControl(enabled: Bool, activeSearchIsExternal: Bool?) -> Bool {
+        guard enabled, self.searchHeight > 0.0 else { return false }
+        if let activeSearchIsExternal { return !activeSearchIsExternal }
+        return self.searchOffset == 0.0
+    }
+
     var searchFraction: CGFloat {
         guard self.searchHeight > 0.0 else {
             return 1.0

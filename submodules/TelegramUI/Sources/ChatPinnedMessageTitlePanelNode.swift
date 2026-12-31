@@ -143,6 +143,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         self.closeButton = HighlightableButtonNode()
         self.closeButton.isAccessibilityElement = true
+        self.closeButton.accessibilityIdentifier = "chat.pinned.dismiss"
         self.closeButton.displaysAsynchronously = false
         
         self.actionButton = HighlightableButtonNode()
@@ -267,6 +268,13 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         }
     }
     
+    override func didLoad() {
+        super.didLoad()
+        // Use the same controls as touch. The context container, decorative
+        // text and activity indicator do not replace or duplicate either one.
+        self.view.accessibilityElements = [self.tapButton.view, self.buttonsContainer.view]
+    }
+
     deinit {
         self.fetchDisposable.dispose()
         self.statusDisposable?.dispose()

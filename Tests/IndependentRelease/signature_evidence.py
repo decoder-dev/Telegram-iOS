@@ -16,7 +16,7 @@ CHECKPOINTS = {
     "signature-nav-expanded": ("chat.title", "chat.input"),
     "signature-nav-compact": ("chat.title", "chat.input"),
     "signature-nav-restored": ("chat.title", "chat.input"),
-    "signature-dialogue-pinned": ("chat.title","chat.pinned","chat.input"),
+    "signature-dialogue-pinned": ("chat.title","chat.pinned","chat.pinned.dismiss","chat.input"),
     "signature-dialogue-pinned-jump": ("chat.title","chat.input"),
     "signature-profile-open": ("PeerInfo.ProfileMusic",),
     "signature-chat-photo": ("gallery.back",),
@@ -30,7 +30,7 @@ CHECKPOINTS = {
     **{f"signature-studio-merge-{stage}": () for stage in ("reset","cancel","apply")},
     **{f"signature-studio-controls-{stage}-preview": () for stage in ("reset","cancel","apply")},
     "signature-studio-applied": ("theme.selected",),
-    "signature-shelf-important": ("banana.shelf.important",),
+    "signature-shelf-important": ("banana.shelf.important","search.open"),
     "signature-shelf-drafts": ("banana.shelf.drafts",),
     "signature-shelf-reply-later": ("banana.shelf.replyLater",),
     "signature-shelf-search-hidden": ("search.field",),
@@ -45,6 +45,30 @@ def descendants(tree):
     elif isinstance(tree, dict) and tree.get("hidden") is not True:
         yield tree
         yield from descendants(tree.get("children", []))
+
+
+def native_target_rect(tree,ident):
+    matches=[n for n in descendants(tree) if ident in (n.get("AXIdentifier"),n.get("AXUniqueId"))]
+    if len(matches)!=1 or matches[0].get("type")!="Button" or not matches[0].get("AXLabel"):
+        raise ValueError("Expected one labelled native button: "+ident)
+    r=tuple((matches[0].get("frame") or {}).get(k) for k in ("x","y","width","height"))
+    if not all(type(v) in (int,float) and math.isfinite(v) for v in r) or min(r[2:])<44:
+        raise ValueError("Invalid real button geometry: "+ident)
+    return r
+
+
+def verify_pin_native(tree):
+    a=native_target_rect(tree,"chat.pinned");b=native_target_rect(tree,"chat.pinned.dismiss")
+    if min(a[0]+a[2],b[0]+b[2])>max(a[0],b[0]) and min(a[1]+a[3],b[1]+b[3])>max(a[1],b[1]):
+        raise ValueError("Overlapping native pinned targets")
+    return a
+
+
+def verify_search_shelf(tree):
+    field=native_target_rect(tree,"search.open")
+    shelf=native_target_rect(tree,"banana.shelf.important")
+    if field[1]+field[3]>shelf[1]+.01:
+        raise ValueError("Search is not above the live shelf")
 
 
 def verify_adaptive_geometry(trees):
@@ -158,6 +182,8 @@ def inspect_signature(paths, commit, sums, ids):
             for a in ("light","dark"):
                 try:
                     verify_adaptive_geometry([report(f"interactions/{a}-signature-nav-{stage}.json") for stage in ("expanded","compact","restored")])
+                    verify_pin_native(report(f"interactions/{a}-signature-dialogue-pinned.json"))
+                    verify_search_shelf(report(f"interactions/{a}-signature-shelf-important.json"))
                 except ValueError as exc:
                     issues.append("Signature actual adaptive proof "+a+": "+str(exc))
                 for stage in ("initial","cold"):
@@ -195,6 +221,7 @@ def inspect_signature(paths, commit, sums, ids):
                     or (layout=="tablet" and traits.get("tablet") is not True)):
                     issues.append("signature invalid actual layout traits "+layout)
                 shot(stem+"-dialogue.png");ax(stem+"-dialogue.json",("chat.title","chat.pinned","chat.input"))
+                verify_pin_native(report(stem+"-dialogue.json"))
                 chat_traits=report(prefix+"interactions/dialogue-traits.json")
                 if (not isinstance(chat_traits,dict) or chat_traits.get("screen")!="chat:user:1002"
                     or not all(chat_traits.get(k) is True for k in ("largestText","highContrast","reduceMotion","reduceTransparency"))

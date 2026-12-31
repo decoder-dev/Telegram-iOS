@@ -151,6 +151,12 @@ public final class HeaderPanelContainerComponent: Component {
                 isAnimatingReplacement = !component.panels.contains(where: { panel in previousComponent.panels.contains(where: { $0.key == panel.key }) })
             }
             
+            if self.component?.quietConversationAccessory != component.quietConversationAccessory {
+                // The material is decorative. Let VoiceOver traverse the actual
+                // pinned content (jump + independently labelled trailing action)
+                // rather than the intervening glass/effect view hierarchy.
+                self.accessibilityElements = component.quietConversationAccessory ? [self.contentContainer] : nil
+            }
             self.component = component
             self.state = state
             

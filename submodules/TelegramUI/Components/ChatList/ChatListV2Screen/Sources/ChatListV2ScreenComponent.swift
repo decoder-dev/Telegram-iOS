@@ -605,13 +605,20 @@ final class ChatListV2ScreenComponent: Component {
                 return page
             }
             let page = ChatListV2PageView(data: data, preloadMargin: ChatListV2ScreenComponent.rootPreloadMargin)
+            // Offer real, visible Search on the first All Chats page. Other
+            // folders, archive and side lists retain their own starting offset.
+            let startsWithSearchVisible: Bool
+            if case .chatList(.root) = component.location, case .all = id {
+                startsWithSearchVisible = true
+            } else {
+                startsWithSearchVisible = page.data.interactionHost.isSideList
+            }
             page.onFirstContent = { [weak self, weak page] in
                 guard let self, let page else {
                     return
                 }
                 if page === self.page {
-                    // The list opens with the search field folded (reference 7); the chat side list's shown (CLCN:2012).
-                    page.listView.scroll(toOffset: page.data.interactionHost.isSideList ? 0.0 : ChatListV2HeaderMetrics.initialOffset, transition: .immediate)
+                    page.listView.scroll(toOffset: startsWithSearchVisible ? 0.0 : ChatListV2HeaderMetrics.initialOffset, transition: .immediate)
                 } else {
                     self.matchToHeader(page)
                 }

@@ -31,6 +31,12 @@ for titleHeight: CGFloat in [0.0, 52.0, 84.0, 110.0] {
             if titleHeight == 0 && searchHeight > 0 {
                 precondition(abs(state.searchFraction - (1 - min(searchHeight, max(0, offset)) / searchHeight)) < 0.0001)
             }
+            let fullTarget = searchHeight > 0 && offset <= titleHeight
+            precondition(state.exposesSearchControl(enabled: true, activeSearchIsExternal: nil) == fullTarget)
+            precondition(!state.exposesSearchControl(enabled: false, activeSearchIsExternal: nil))
+            precondition(state.exposesSearchControl(enabled: true, activeSearchIsExternal: false) == (searchHeight > 0))
+            precondition(!state.exposesSearchControl(enabled: true, activeSearchIsExternal: true))
+            precondition(!state.exposesSearchControl(enabled: false, activeSearchIsExternal: false))
             cases += 1
         }
     }
@@ -43,7 +49,7 @@ precondition(beforeTitleMidpoint.snappingOffset == 0)
 precondition(afterTitleMidpoint.snappingOffset == 52)
 precondition(beforeSearchMidpoint.snappingOffset == 52)
 precondition(afterSearchMidpoint.snappingOffset == 106)
-print("Header geometry: \(cases) boundary cases and four snap decisions passed")
+print("Header geometry: \(cases) boundary cases, native search eligibility and four snap decisions passed")
 '''
 
 with tempfile.TemporaryDirectory(prefix='liquid-header-') as directory:

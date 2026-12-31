@@ -21,6 +21,16 @@ def fixture():
     cases=[]
     def ax(ids):
         return json.dumps([dict(AXIdentifier=ident,frame=dict(x=0,y=0,width=44,height=44)) for ident in (ids or ("actual-content",))]).encode()
+    def buttons(ids):
+        # Synthetic validator fixture, not runtime evidence.
+        nodes=json.loads(ax(ids))
+        for n in nodes:
+            ident=n["AXIdentifier"]
+            if ident in ("chat.pinned","chat.pinned.dismiss","search.open","banana.shelf.important"):
+                n.update(type="Button",AXLabel=ident)
+                n["frame"]["x"]=60 if ident=="chat.pinned.dismiss" else 0
+                n["frame"]["y"]=170 if ident=="banana.shelf.important" else 115
+        return json.dumps(nodes).encode()
     for a in ("light","dark"):
         for name in CASES:
             case=a+"-"+name
@@ -31,7 +41,7 @@ def fixture():
             out[f"interactions/{a}-signature-shelf-{stage}-route.json"]=json.dumps(dict(screen="chats",accountId=777001,controller="ChatListV2Screen",viewAttached=True,rootTabSelected=True,width=402,height=874)).encode()
         for name,ids in CHECKPOINTS.items():
             stem="interactions/"+a+"-"+name
-            out.update({stem+".png":PNG,stem+".json":ax(ids)})
+            out.update({stem+".png":PNG,stem+".json":buttons(ids)})
             if name in ("signature-nav-expanded","signature-nav-compact","signature-nav-restored"):
                 nodes=[dict(AXIdentifier="chat.title",frame=dict(x=100,y=56,width=166 if name.endswith("compact") else 174,height=60)),
                        dict(AXIdentifier="chat.input",role="AXTextArea",frame=dict(x=86,y=802,width=230,height=44)),
@@ -51,7 +61,7 @@ def fixture():
             out[prefix+"interactions/"+name+".png"]=PNG;out[prefix+"interactions/"+name+".json"]=ax(["live-system-settings"])
         out[prefix+"interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
         out[prefix+"interactions/dialogue-traits.json"]=json.dumps(dict(screen="chat:user:1002",largestText=True,highContrast=True,reduceMotion=True,reduceTransparency=True,width=390 if layout=="narrow" else 1024,height=844,tablet=layout=="tablet")).encode()
-        out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=ax(["chat.title","chat.pinned","chat.input"])
+        out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=buttons(["chat.title","chat.pinned","chat.pinned.dismiss","chat.input"])
         if layout=="narrow":
             out[prefix+"interactions/constrained-composer.json"]=json.dumps(dict(screen="chat:user:1001:ai-composer",width=844,height=390,status="fallback-menu",directEditorVisible=False)).encode()
             out[stem+"-constrained.png"]=PNG;out[stem+"-constrained.json"]=json.dumps([dict(AXIdentifier="chat.attachment",frame=dict(x=0,y=0,width=44,height=44)),dict(AXLabel="q",frame=dict(x=0,y=200,width=44,height=44))]).encode()
@@ -80,6 +90,18 @@ class SignatureEvidence(unittest.TestCase):
         self.assertEqual(summary["signature"]["passed"],8)
         self.assertEqual(summary["static"]["captures"],177)
         self.assertEqual(summary["light"]["passed"]+summary["dark"]["passed"],91)
+
+    def test_native_header_rejects_phantom_search_and_overlapping_pin_actions(self):
+        for case,ident,field,value,reason in (
+            ("signature-shelf-important","search.open","y",150,"Search is not above"),
+            ("signature-dialogue-pinned","chat.pinned.dismiss","x",0,"Overlapping native pinned"),
+            ("signature-dialogue-pinned","chat.pinned.dismiss","width",43,"Invalid real button geometry")):
+            parts=fixture();key="interactions/light-"+case+".json"
+            nodes=json.loads(parts["signature"][key])
+            next(n for n in nodes if n["AXIdentifier"]==ident)["frame"][field]=value
+            parts["signature"][key]=json.dumps(nodes).encode()
+            issues,_=self.inspect(parts)
+            self.assertTrue(any(reason in issue for issue in issues),issues)
 
     def test_baseline_never_optional(self):
         parts=fixture();del parts["light"]["interactions/light-cold-peer-drafts.png"]

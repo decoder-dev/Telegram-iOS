@@ -3213,7 +3213,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             footerPanelsTransition.setFrame(view: footerPanelsComponentView, frame: footerPanelsFrame)
         }
         
-        let floatingTopicsPanelContainerFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: 0.0, height: layout.size.height))
+        // UIKit can prune the controls of a zero-width ancestor even though this
+        // passthrough node can draw and forward touches outside its bounds.
+        // Its custom hitTest returns nil outside actual mounted panel children.
+        let floatingTopicsPanelContainerFrame = CGRect(origin: .zero, size: layout.size)
         transition.updateFrame(node: self.floatingTopicsPanelContainer, frame: floatingTopicsPanelContainerFrame)
         if let floatingTopicsPanel = self.floatingTopicsPanel {
             let floatingTopicsPanelSize = floatingTopicsPanel.view.update(

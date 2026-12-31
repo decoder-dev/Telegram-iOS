@@ -296,6 +296,16 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
             return ((Int32(90 + (24 - index) * 5) * minute), index % 2 == 0, texts[index % texts.count])
         }
         chats[0] = (baseChats[0].peer, baseChats[0].archived, baseChats[0].unread, older + [(60 * minute, false, "Signature photo card")] + baseChats[0].messages)
+        // A real pin jump must move to a message not already on screen.
+        // Keep Victor’s original first (pinned) message and append newer
+        // local history only under this explicit simulator fixture.
+        if let index = chats.firstIndex(where: { $0.peer.id == victor.id }) {
+            let chat = chats[index]
+            let later: [FixtureMessage] = (1 ... 30).map { number in
+                (3 * day - Int32(30 + number * 5) * minute, number % 2 == 0, "Signature pin history " + String(number))
+            }
+            chats[index] = (chat.peer, chat.archived, chat.unread, chat.messages + later)
+        }
         signatureMotionPhoto = profilePhoto.isEmpty ? nil : TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.CloudImage, id: 777302), representations: profilePhoto, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
     } else {
         signatureMotionPhoto = nil

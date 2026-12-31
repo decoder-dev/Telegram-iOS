@@ -715,7 +715,9 @@ public final class ChatListNavigationBar: Component {
                     searchAlpha = 0.0
                 }
                 transition.setAlpha(view: searchContentNode.view, alpha: searchAlpha)
-                searchContentNode.isUserInteractionEnabled = search.isEnabled
+                if !self.isRecordingScroll {
+                    self.updateSearchInteraction(component: component, geometry: geometry)
+                }
             } else {
                 if let searchContentNode = self.searchContentNode {
                     self.searchContentNode = nil
@@ -996,10 +998,20 @@ public final class ChatListNavigationBar: Component {
         /// A tick of a recorded flight (chat list v2): the stories strip's unlock latch follows the offset, with its
         /// hysteresis, and relocking allows the automatic story order again; no geometry is written and no haptics fire
         /// (the motion is not the finger's). The recorded animations show the poses.
+        private func updateSearchInteraction(component: ChatListNavigationBar, geometry: ChatListHeaderScrollGeometry) {
+            guard let node = self.searchContentNode, let search = component.search else { return }
+            let exposed = geometry.exposesSearchControl(enabled: search.isEnabled, activeSearchIsExternal: component.activeSearch?.isExternal)
+            if node.isUserInteractionEnabled != exposed { node.isUserInteractionEnabled = exposed }
+            if node.accessibilityElementsHidden != !exposed { node.accessibilityElementsHidden = !exposed }
+        }
+
         public func applyScrollEvents(offset: CGFloat, allowAvatarsExpansion: Bool) {
             guard let component = self.component else {
                 return
             }
+            // The flight replays layers, not UIKit interaction/AX state. Apply
+            // that state only at the actual offset, never at a sampled vertex.
+            self.updateSearchInteraction(component: component, geometry: ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: self.largeTitleHeight, searchHeight: component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight))
             let storiesUnlocked: Bool
             if allowAvatarsExpansion {
                 if offset <= -65.0 {

@@ -402,7 +402,7 @@ def tabs_and_archive(sim):
 def archived_peer_search(sim):
     # A non-contact with only an archived conversation. No server is available
     # to rescue the search if the local index wrongly drops archived users.
-    sim.tap("open global search", SEARCH_OPEN)
+    open_chat_list_search(sim,"open global search")
     sim.tap("focus search", SEARCH_FIELD)
     result = has_label("Robin Park", prefix=True)
     for query in ("robin", "tripfixture"):
@@ -417,7 +417,7 @@ def archived_peer_search(sim):
 
 
 def search(sim):
-    sim.tap("search at the top of the chat list", SEARCH_OPEN)
+    open_chat_list_search(sim,"search at the top of the chat list")
     field = sim.wait("active search field", SEARCH_FIELD)
     _, y, _, _ = frame(field)
     if not 0 < y < 180:
@@ -430,7 +430,7 @@ def search(sim):
     sim.wait("query cleared", lambda node: SEARCH_FIELD(node) and not has_text("bananagram")(node))
     sim.tap("close search", lambda node: has_id("search.cancel")(node) or has_label("Cancel")(node))
     sim.wait("active search field after closing", SEARCH_FIELD, absent=True)
-    sim.wait("top search placeholder restored", SEARCH_OPEN)
+    reveal_chat_list_search(sim,"top search placeholder restored")
 
 
 def chat_list_overscroll(sim):
@@ -882,7 +882,7 @@ def cold_peer_drafts(sim):
         sim.type_append(INPUT, draft)
         sim.wait("only this peer's draft", lambda n: INPUT(n) and n.get("AXValue") == draft)
         go_back(sim)
-        sim.wait("returned to chats", SEARCH_OPEN)
+        reveal_chat_list_search(sim,"returned to chats")
     for peer, peer_id, draft in peers:
         sim.launch_screen(f"chat:user:{peer_id}", sim.appearance)
         sim.wait("correct peer after restart", lambda n: TITLE(n) and has_text(peer)(n))
@@ -1359,7 +1359,7 @@ def unread_folder_search_navigation(sim):
     sim.wait("clear unread mode control", clear_unread)
     sim.wait("read contact excluded", victor, absent=True, required=MARIA)
     sim.wait("only contact membership respected", team, absent=True, required=MARIA)
-    sim.tap("search within unread Contacts", SEARCH_OPEN)
+    open_chat_list_search(sim,"search within unread Contacts")
     sim.tap("focus search", SEARCH_FIELD)
     subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input="Мария", text=True, check=True, timeout=15)
     fx, fy, fw, fh = frame(sim.wait("focused search field", SEARCH_FIELD))
@@ -1879,7 +1879,7 @@ def focus_queue_filters(sim):
 
 
 def banana_search_explicit_filter(sim):
-    sim.tap("open chat search", SEARCH_OPEN)
+    open_chat_list_search(sim,"open chat search")
     sim.tap("edit local query", SEARCH_FIELD)
     query="show files report"
     sim.type_append(SEARCH_FIELD,query)
@@ -1889,7 +1889,7 @@ def banana_search_explicit_filter(sim):
     sim.wait("only residual typed query after explicit filter choice",lambda n: SEARCH_FIELD(n) and n.get("AXValue")=="report")
     sim.snapshot(f"{sim.appearance}-banana-search-filtered")
     sim.tap("intentional cancel",lambda n: has_id("search.cancel")(n) or has_label("Cancel")(n))
-    sim.wait("original chat list reachable",SEARCH_OPEN)
+    reveal_chat_list_search(sim,"original chat list reachable")
 
 
 def grant_photo_access(sim):
@@ -2034,6 +2034,62 @@ def signature_editable(node):
     return INPUT(node) and (node.get("role") in ("AXTextArea","AXTextField") or node.get("type") in ("TextArea","TextField"))
 
 
+def target_overlap(a,b):
+    return min(a[0]+a[2],b[0]+b[2])>max(a[0],b[0]) and min(a[1]+a[3],b[1]+b[3])>max(a[1],b[1])
+
+
+def settled_search_target(tree):
+    nodes=list(descendants(tree))
+    matches=[n for n in nodes if SEARCH_OPEN(n)]
+    if not matches: return None
+    if len(matches)!=1 or matches[0].get("type")!="Button":
+        raise AssertionError("Expected one real Search button")
+    rect=frame(matches[0])
+    if min(rect[2:])<44:
+        raise AssertionError("Search has no full 44pt target")
+    for n in nodes:
+        if str(n.get("AXUniqueId") or n.get("AXIdentifier") or "").startswith("banana.shelf.") and frame(n)[1]<rect[1]+rect[3]-.01:
+            raise AssertionError("Search is not clear of a live shelf action")
+    return rect
+
+
+def reveal_chat_list_search(sim, description, *, allow_pull=True):
+    # Physical centre only, with a settled view of both Search and the shelf.
+    # Never tap the phantom frame of a folded search bar: in the captured
+    # regression that centre actually opens Drafts.
+    _,_,width,height=ux_next_viewport(sim)
+    pulls=0
+    for _ in range(10):
+        rect=settled_search_target(sim.screen())
+        if rect is None:
+            if not allow_pull or pulls>=3: break
+            signature_swipe(sim,width*.50,height*.43,height*.72)
+            pulls+=1
+            time.sleep(.6)
+            continue
+        time.sleep(.2)
+        after=settled_search_target(sim.screen())
+        if after is not None and all(abs(a-b)<=.75 for a,b in zip(rect,after)):
+            x,y,w,h=after
+            if x<0 or y<0 or x+w>width+1 or y+h>height:
+                raise AssertionError(description+": search is outside the viewport")
+            return after
+    raise AssertionError(description+": real, settled search was not reachable")
+
+
+def open_chat_list_search(sim, description):
+    x,y,w,h=reveal_chat_list_search(sim,description)
+    sim.tap_at(x+w/2,y+h/2)
+
+
+def signature_pinned_controls(sim):
+    jump=signature_target(sim,"chat.pinned")
+    dismiss=signature_target(sim,"chat.pinned.dismiss")
+    if any(n.get("type")!="Button" or not n.get("AXLabel") for n in (jump,dismiss)) or target_overlap(frame(jump),frame(dismiss)):
+        raise AssertionError("Pinned jump and dismiss must be labelled, separate real buttons")
+    return frame(jump)
+
+
 def signature_chat_controls(sim):
     # Require the actual editable text role, not the wrapper or scrollbars.
     editor=sim.wait("native composer input",signature_editable)
@@ -2082,12 +2138,21 @@ def signature_adaptive_navigation(sim):
     sim.tap("native composer remains tappable",signature_editable)
     sim.launch_screen("chat:user:1002",sim.appearance)
     signature_target(sim,"chat.title")
-    signature_target(sim,"chat.pinned")
+    pin=signature_pinned_controls(sim)
     original=frame(signature_chat_controls(sim))
+    def visible_history(n,text):
+        if not str(n.get("AXUniqueId") or "").startswith("message.1002.") or not has_text(text)(n):
+            return False
+        x,y,w,h=frame(n)
+        return w>0 and h>0 and pin[1]+pin[3] <= y+h/2 <= original[1]
+    target="Пришли, пожалуйста, новые макеты"
+    latest=lambda n: visible_history(n,"Signature pin history 30")
+    sim.wait("latest message before the jump",latest)
+    sim.wait("pinned history message initially offscreen",lambda n: visible_history(n,target),absent=True,required=latest)
     signature_target(sim,"chat.attachment")
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned")
     sim.tap("tap preserved pinned message jump",has_id("chat.pinned"))
-    sim.wait("exact original pinned message",lambda n: has_text("Пришли, пожалуйста, новые макеты")(n) and (n.get("AXUniqueId") or "").startswith("message."))
+    sim.wait("exact original pinned message moved into view",lambda n: visible_history(n,target))
     if any(abs(a-b)>1 for a,b in zip(frame(signature_chat_controls(sim)),original)):
         raise AssertionError("Pinned message jump changed composer bounds")
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned-jump")
@@ -2319,6 +2384,8 @@ def signature_shelf_routes(sim):
     signature_launch_shelf_root(sim,appearance,"initial")
     sim.wait("chat list",MARIA)
     signature_target(sim,"banana.shelf.important")
+    sim.wait("real Search on first All Chats page",SEARCH_OPEN)
+    reveal_chat_list_search(sim,"initial All Chats search",allow_pull=False)
     sim.snapshot(f"{appearance}-signature-shelf-important")
     sim.tap("open Important from shelf",important)
     sim.wait("actual Important Focus filter",lambda n: has_label("Show")(n) and has_text("Important")(n))
@@ -2355,7 +2422,8 @@ def signature_shelf_routes(sim):
     sim.wait("exact marked bookmark",lambda n: has_label("Мария Козлова",prefix=True)(n) and has_text(snippet)(n))
     go_back(sim)
     sim.wait("chat list after bookmarks",MARIA)
-    sim.tap("search hides shelf",SEARCH_OPEN)
+    sim.wait("actual shelf after bookmarks return",drafts)
+    open_chat_list_search(sim,"search hides shelf")
     sim.wait("search active",SEARCH_FIELD)
     sim.wait("no shelf in search",lambda n: important(n) or drafts(n) or later(n),absent=True,required=SEARCH_FIELD)
     sim.snapshot(f"{appearance}-signature-shelf-search-hidden")
@@ -2506,7 +2574,7 @@ def signature_layout(sim):
             raise AssertionError("Actual dialogue fallback traits were lost between routes")
         (sim.output/"dialogue-traits.json").write_text(json.dumps(chat_traits),encoding="utf-8")
         sim.wait("actual dialogue title under fallback",TITLE)
-        sim.wait("actual dialogue pinned jump",has_id("chat.pinned"))
+        signature_pinned_controls(sim)
         sim.wait("actual composer",INPUT)
         sim.snapshot(f"{appearance}-signature-layout-dialogue")
         if kind=="narrow":
