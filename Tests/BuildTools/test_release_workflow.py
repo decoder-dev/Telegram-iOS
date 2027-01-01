@@ -38,6 +38,10 @@ class ReleaseWorkflow(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(ipa, "13.1.3", "4717")
 
+    def test_archive_job_has_explicit_six_hour_timeout(self):
+        # A literal escaped newline on a YAML comment must not hide the timeout.
+        self.assertIn("\n    timeout-minutes: 360\n", job("build"))
+
     def test_only_publish_writes(self):
         self.assertIn('\npermissions:\n  contents: read\n', WORKFLOW)
         settings = [line.strip() for line in WORKFLOW.splitlines() if not line.lstrip().startswith('#')]
