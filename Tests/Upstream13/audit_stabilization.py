@@ -170,7 +170,7 @@ class InteractionFixtures(unittest.TestCase):
             self.skipTest("Swift compiler unavailable")
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp, "main.swift")
-            path.write_text("import Foundation\n" + "\n".join(helpers) + "\n" + checks, encoding="utf8")
+            path.write_text("import Foundation\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n" + "\n".join(helpers) + "\n" + checks, encoding="utf8")
             executable = path.with_name("scope.exe")
             subprocess.run([swift, str(path), "-o", str(executable)], check=True, cwd=tmp)
             subprocess.run([str(executable)], check=True, cwd=tmp)

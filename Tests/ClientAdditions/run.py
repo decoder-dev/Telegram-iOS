@@ -34,12 +34,25 @@ class WiringTests(unittest.TestCase):
                          {key for key in english if key.startswith("ChatList.Search.Filter")})
 
     def test_search_reopens_without_a_fixed_timeout(self):
-        for path in ["submodules/ChatListUI/Sources/ChatListController.swift",
-                     "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift"]:
-            source = read(path)
+        legacy = read("submodules/ChatListUI/Sources/ChatListController.swift")
+        current = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift")
+        for source in (legacy, current):
             self.assertNotIn("previousSearchToggleTimestamp", source)
-            self.assertIn("guard !self.isActivatingSearch", source)
-            self.assertIn("defer { self.isActivatingSearch = false }", source)
+        self.assertIn("guard !self.isActivatingSearch", legacy)
+        self.assertIn("defer { self.isActivatingSearch = false }", legacy)
+        # V2 guards the in-flight task with both an activation ID and the
+        # archive authorization generation. A stale completion must not
+        # clear the flag belonging to a newer activation.
+        self.assertIn("guard let self, !self.isActivatingSearch, !self.scopeContentBlocked", current)
+        activation = current.split("func activateSearch(filter: ChatListSearchFilter, query: String?, searchContentNode:", 1)[1].split("public func deactivateSearch", 1)[0]
+        self.assertLess(activation.index("self.searchActivationId &+= 1"), activation.index("self.isActivatingSearch = true"))
+        self.assertIn("defer {\n                if self.searchActivationId == activation {\n                    self.isActivatingSearch = false", activation)
+        self.assertIn("self.searchActivationId == activation && !self.scopeContentBlocked", activation)
+        self.assertIn("authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation", activation)
+        self.assertGreaterEqual(activation.count("guard isCurrentSearch()"), 3)
+        dismiss = current.split("public func deactivateSearch(animated: Bool)", 1)[1]
+        self.assertLess(dismiss.index("self.searchActivationId &+= 1"), dismiss.index("self.isActivatingSearch = false"))
+        self.assertLess(dismiss.index("self.isActivatingSearch = false"), dismiss.index("guard let v2SearchDisplayController"))
         bar = read("submodules/SearchBarNode/Sources/SearchBarNode.swift")
         self.assertIn("takenSearchPlaceholderContentView?.superview === owner", bar)
 

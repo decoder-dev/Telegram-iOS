@@ -80,7 +80,7 @@ class GlassSurfaces(unittest.TestCase):
         self.assertNotIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
         chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
         self.assertNotIn('makeClassicChatNavigationBarTheme', chat_controller)
-        header = chat_controller.split('func updateNavigationBarPresentation()', 1)[1].split('self.navigationBar?.updatePresentationData', 1)[0]
+        header = chat_controller.split('func updateNavigationBarPresentation(', 1)[1].split('self.navigationBar?.updatePresentationData', 1)[0]
         self.assertEqual(header.count('NavigationBarTheme(rootControllerTheme:'), 2)
         self.assertNotIn('edgeEffectColor: .clear', header)
         self.assertIn('openContextMenu.subFrame, gesture, nil)', read(BUBBLE))
