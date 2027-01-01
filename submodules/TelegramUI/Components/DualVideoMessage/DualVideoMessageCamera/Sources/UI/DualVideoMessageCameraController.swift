@@ -2696,13 +2696,14 @@ public final class DualVideoMessageCameraController: UIViewController {
         // The dials belong to the camera in the big circle, where nothing else moves.
         self.dials.forEach { $0.hide() }
         // One animator drives both the screen and the recorded frames.
-        let transition = self.pipeline.setState(state, animated: true)
+        let animate = !UIAccessibility.isReduceMotionEnabled
+        let transition = self.pipeline.setState(state, animated: animate)
         self.previewView.drive(self.pipeline.animator)
         self.playHaptics(for: transition)
         // The lights go with the cameras on screen: the screen's for the front one, the torch for the back one.
         self.updateLights()
         // (A PiP still under the finger is let go of where it is: its corner may have changed.)
-        self.cameraButtons.setPipCorner(self.pipeline.animator.pipCorner, animated: true)
+        self.cameraButtons.setPipCorner(self.pipeline.animator.pipCorner, animated: animate)
     }
 
     private func playHaptics(for transition: DualRoundVideoTransition?) {
@@ -2776,6 +2777,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         self.updateState(state)
         self.cameraButtons.setDualEnabled(enabled, animated: true)
         self.cameraButtons.dualButton.accessibilityValue = enabled ? self.strings.on : self.strings.off
+        self.refreshPipChoices()
     }
 
     @objc private func flipPressed() {
@@ -3140,6 +3142,44 @@ public final class DualVideoMessageCameraController: UIViewController {
         return hypot(normalized.x - pip.center.x, normalized.y - pip.center.y) <= pip.radius + 10.0 / square.width
     }
 
+    /// Native context menu and rotor alternative to precise dragging. The primary
+    /// button still toggles Dual and still requires explicit secondary-camera consent.
+    /// Rebuild only on state/corner changes, never in frame/layout callbacks.
+    private func refreshPipChoices() {
+        let button = self.cameraButtons.dualButton
+        guard self.state.isDualEnabled, !self.ownerRevoked, self.features.dual == .open else {
+            button.menu = nil
+            button.accessibilityCustomActions = nil
+            return
+        }
+        let current = self.pipeline.animator.pipCorner
+        let options = DualRoundVideoCorner.allCases.compactMap { corner -> (UIAction, UIAccessibilityCustomAction)? in
+            guard let title = self.strings.pipCorners[corner] else { return nil }
+            let menu = UIAction(title: title, state: current == corner ? .on : .off) { [weak self] _ in
+                _ = self?.choosePipCorner(corner)
+            }
+            let rotor = UIAccessibilityCustomAction(name: title) { [weak self] _ in self?.choosePipCorner(corner) ?? false }
+            return (menu, rotor)
+        }
+        button.showsMenuAsPrimaryAction = false
+        button.menu = UIMenu(title: self.strings.pictureInPicture, children: options.map { $0.0 })
+        button.accessibilityCustomActions = options.map { $0.1 }
+    }
+
+    private func choosePipCorner(_ corner: DualRoundVideoCorner) -> Bool {
+        guard !self.ownerRevoked, !self.isAppAway, !self.isPaused, self.paywall == nil, self.features.dual == .open,
+              self.state.isDualEnabled, self.pipDragOrigin == nil, self.phase == .recording || self.phase == .locked else { return false }
+        guard corner != self.pipeline.animator.pipCorner else { return true }
+        let animated = !UIAccessibility.isReduceMotionEnabled
+        // The existing recorder observes this event on the same animator that drives
+        // the preview, so the encoded timeline, not only the button image, moves.
+        self.pipeline.animator.settlePip(corner: corner, velocity: .zero, animated: animated)
+        self.previewView.drive(self.pipeline.animator)
+        self.cameraButtons.setPipCorner(corner, animated: animated)
+        self.refreshPipChoices()
+        return true
+    }
+
     private func beginPipDrag(at touch: CGPoint) {
         guard let center = self.pipeline.beginPipDrag() else {
             return
@@ -3175,7 +3215,8 @@ public final class DualVideoMessageCameraController: UIViewController {
             let corner = self.pipeline.endPipDrag(velocity: CGPoint(x: velocity.x / max(side, 1.0), y: velocity.y / max(side, 1.0)))
             self.previewView.drive(self.pipeline.animator)
             // The Dual icon's small circle flies round to the same corner as the PiP lands in it.
-            self.cameraButtons.setPipCorner(corner, animated: true)
+            self.cameraButtons.setPipCorner(corner, animated: !UIAccessibility.isReduceMotionEnabled)
+            self.refreshPipChoices()
             // A soft click as it lands in the corner.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
                 self?.softFeedback.impactOccurred(intensity: 0.5)

@@ -9,6 +9,8 @@ public struct DualVideoMessageStrings {
     public let cancel: String
     public let switchCamera: String
     public let dualCamera: String
+    public let pictureInPicture: String
+    public let pipCorners: [DualRoundVideoCorner: String]
     public let music: String
     public let musicPlaying: String
     public let musicPaused: String
@@ -51,6 +53,8 @@ public struct DualVideoMessageStrings {
         self.cancel = strings.Common_Cancel
         self.switchCamera = strings.VoiceOver_Camera_SwitchCamera
         self.dualCamera = strings.VoiceOver_Camera_DualCamera
+        self.pictureInPicture = strings.Gallery_VoiceOver_PictureInPicture
+        self.pipCorners = [.topLeft: strings.DualVideo_PiP_TopLeft, .topRight: strings.DualVideo_PiP_TopRight, .bottomLeft: strings.DualVideo_PiP_BottomLeft, .bottomRight: strings.DualVideo_PiP_BottomRight]
         self.music = strings.DualVideo_Music
         self.musicPlaying = strings.DualVideo_MusicPlaying
         self.musicPaused = strings.DualVideo_MusicPaused

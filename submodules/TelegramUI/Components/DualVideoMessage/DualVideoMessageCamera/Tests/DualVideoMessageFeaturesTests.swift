@@ -3,6 +3,24 @@ import DualRoundVideoModel
 @testable import DualVideoMessageCamera
 
 final class DualVideoMessageFeaturesTests: XCTestCase {
+    func testAccessibleCornerActionEncodesAllFourCornersAsInstantWhenMotionIsReduced() throws {
+        let state = DualRoundVideoState(mainCamera: .front, isDualEnabled: true)
+        let corners: [DualRoundVideoCorner] = [.bottomLeft, .topRight, .bottomRight, .topLeft]
+        let inputs = corners.enumerated().map { i, corner in
+            DualRoundVideoTimedInput(time: Double(i + 1) / 4.0, input: .settlePip(corner: corner, velocity: .zero, animated: false))
+        }
+        let m = DualRoundVideoMetadata(hadDual: true, frame: .standard, duration: 2, initialState: state, inputs: inputs, reactions: [], flips: [])
+        let sides = DualRoundVideoSideTimeline(samples: [.init(time: 0, left: .front)])
+        let events = try XCTUnwrap(DualRoundVideoDisplayEncoding.events(of: m, sides: sides, timescale: 600))
+        for (i, corner) in corners.enumerated() {
+            let pts = Int64((i + 1) * 150)
+            XCTAssertTrue(events.contains { e in
+                guard e.pts == pts, e.isInstant, case let .pipCorner(left, bottom) = e.data else { return false }
+                return left == (corner == .topLeft || corner == .bottomLeft) && bottom == (corner == .bottomLeft || corner == .bottomRight)
+            })
+        }
+    }
+
     private func resolve(key: Any? = nil, premium: Bool, blocked: Bool = false, twoCameras: Bool = true) -> DualVideoMessageFeatures {
         return DualVideoMessageFeatures.resolve(killswitchValue: key, isPremium: premium, isPurchaseBlocked: blocked, isDualSupported: twoCameras)
     }

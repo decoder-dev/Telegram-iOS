@@ -17888,3 +17888,7 @@ Error: %8$@";
 "DualVideo.CaptureBothTitle" = "Record both cameras?";
 "DualVideo.CaptureBothDetail" = "The microphone and current camera keep recording. Turning on Dual also records the other camera. Older players may show both full camera pictures, including areas outside the shape.";
 "DualVideo.CaptureBothAction" = "Record Both Cameras";
+"DualVideo.PiP.TopLeft" = "Move inset to top left";
+"DualVideo.PiP.TopRight" = "Move inset to top right";
+"DualVideo.PiP.BottomLeft" = "Move inset to bottom left";
+"DualVideo.PiP.BottomRight" = "Move inset to bottom right";
