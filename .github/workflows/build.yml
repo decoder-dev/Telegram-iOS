@@ -538,6 +538,11 @@ jobs:
             exit 1
           fi
 
+      # Block publication of 13.6 while its protected native and protocol proofs remain closed.
+      # Candidate/archive and native QA jobs are unaffected.
+      - name: Verify BananaGram release readiness
+        run: python3 Tests/BuildTools/verify_banana_release_readiness.py
+
       - name: Download sideload IPA artifact
         uses: actions/download-artifact@v5
         with:
