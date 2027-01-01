@@ -1421,10 +1421,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                 } else {
                     updatedAttributes.append(attribute)
                 }
-            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec):
+            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec, displayMetadata):
                 hasSizeAttribute = true
                 if size != dimensions {
-                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec))
+                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec, displayMetadata: displayMetadata))
                     didUpdate = true
                 } else {
                     updatedAttributes.append(attribute)

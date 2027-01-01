@@ -1334,6 +1334,10 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                 }
             case let .forward(sourceId, threadId, grouping, requestedAttributes, correlationId):
                 if let sourceMessage = forwardedMessageToBeReuploaded(transaction: transaction, id: sourceId) {
+                    // A forced local re-upload (including to/from a secret chat or a saved
+                    // attachment) can discard the display timeline. Never enqueue that atlas
+                    // as a new ordinary video. The ordinary server-forward path is separate.
+                    guard !VideoRawExportPolicy.requiresComposition(sourceMessage) else { continue outer }
                     var mediaReference: AnyMediaReference?
                     if sourceMessage.id.peerId.namespace == Namespaces.Peer.SecretChat {
                         if let media = sourceMessage.media.first {

@@ -254,7 +254,7 @@ private final class DownloadedMediaStoreManagerPrivateImpl {
     }
     
     func store(_ media: AnyMediaReference, timestamp: Int32, peerId: EnginePeer.Id) {
-        guard let id = media.media.id else {
+        guard !VideoRawExportPolicy.requiresComposition(media), let id = media.media.id else {
             return
         }
         if self.storeContexts[id] == nil {
@@ -302,12 +302,12 @@ final class DownloadedMediaStoreManagerImpl: DownloadedMediaStoreManager {
                 return
             }
             for item in items {
-                if item.message.containsSecretMedia {
+                if item.message.containsSecretMedia || VideoRawExportPolicy.requiresComposition(item.message) {
                     continue
                 }
                 for media in item.message.effectiveMedia {
                     if let id = media.id, id == item.mediaId {
-                        self.store(.standalone(media: media), timestamp: item.message.timestamp, peerId: item.message.id.peerId)
+                        self.store(.message(message: MessageReference(item.message), media: media), timestamp: item.message.timestamp, peerId: item.message.id.peerId)
                         break
                     }
                 }

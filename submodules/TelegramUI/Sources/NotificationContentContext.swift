@@ -147,7 +147,14 @@ public final class NotificationViewControllerImpl {
     }
     
     public func didReceive(_ notification: UNNotification, view: UIView) {
-        guard let accountsPath = self.accountsPath else {
+        // A reused expanded notification must not keep the last message's pixels.
+        self.applyDisposable.set(nil)
+        self.fetchedDisposable.set(nil)
+        self.animatedStickerNode?.removeFromSupernode()
+        self.animatedStickerNode = nil
+        self.imageNode.reset()
+        self.imageNode.isHidden = false
+        guard self.accountsPath != nil else {
             return
         }
         
@@ -175,13 +182,13 @@ public final class NotificationViewControllerImpl {
             return
         }
         
-        guard let media = parseMediaData(data: mediaData) else {
+        guard let media = parseMediaData(data: mediaData), !VideoRawExportPolicy.requiresComposition(media) else {
             return
         }
         
         let messageId = EngineMessage.Id(peerId: EnginePeer.Id(peerIdValue), namespace: messageIdNamespace, id: messageIdId)
         
-        if let image = media as? TelegramMediaImage, let thumbnailRepresentation = imageRepresentationLargerThan(image.representations, size: PixelDimensions(width: 120, height: 120)), let largestRepresentation = largestImageRepresentation(image.representations) {
+        if let image = media as? TelegramMediaImage, let largestRepresentation = largestImageRepresentation(image.representations) {
             let dimensions = largestRepresentation.dimensions
             let fittedSize = dimensions.cgSize.fitted(CGSize(width: view.bounds.width, height: 1000.0))
             view.frame = CGRect(origin: view.frame.origin, size: fittedSize)
@@ -190,19 +197,8 @@ public final class NotificationViewControllerImpl {
             self.imageInfo = (false, dimensions.cgSize)
             self.updateImageLayout(boundingSize: view.bounds.size)
             
-            let mediaBoxPath = accountsPath + "/" + accountRecordIdPathName(AccountRecordId(rawValue: accountIdValue)) + "/postbox/media"
-            
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: mediaBoxPath + "/\(largestRepresentation.resource.id.stringRepresentation)"), options: .mappedRead) {
-                self.imageNode.setSignal(chatMessagePhotoInternal(photoData: .single(Tuple(nil, data, .full, true)))
-                |> map { $0.2 })
-                return
-            }
-            
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: mediaBoxPath + "/\(thumbnailRepresentation.resource.id.stringRepresentation)"), options: .mappedRead) {
-                self.imageNode.setSignal(chatMessagePhotoInternal(photoData: .single(Tuple(data, nil, .medium, false)))
-                |> map { $0.2 })
-            }
-            
+            // Resolve the owning account and stored message before using a cached
+            // thumbnail. A payload photo alone cannot attest to its parent's display mask.
             guard let sharedAccountContext = sharedAccountContext else {
                 return
             }
@@ -224,6 +220,7 @@ public final class NotificationViewControllerImpl {
                     |> map { message in
                         var imageReference: ImageMediaReference?
                         if let message = message {
+                            guard !VideoRawExportPolicy.requiresComposition(message), !message.hidesMediaInNotifications else { return (account, nil) }
                             for media in message.media {
                                 if let image = media as? TelegramMediaImage {
                                     imageReference = .message(message: MessageReference(message), media: image)
@@ -275,6 +272,7 @@ public final class NotificationViewControllerImpl {
                 |> map { message in
                     var fileReference: FileMediaReference?
                     if let message = message {
+                        guard !VideoRawExportPolicy.requiresComposition(message), !message.hidesMediaInNotifications else { return (account, nil) }
                         for media in message.media {
                             if let file = media as? TelegramMediaFile {
                                 fileReference = .message(message: MessageReference(message), media: file)

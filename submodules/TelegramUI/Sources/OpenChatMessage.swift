@@ -1,4 +1,5 @@
 import Foundation
+import SaveToCameraRoll
 import UIKit
 import MediaPlayer
 import AVFAudio
@@ -30,6 +31,20 @@ import BrowserUI
 import PeerMessagesMediaPlaylist
 
 func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
+    if VideoRawExportPolicy.requiresComposition(params.message) {
+        let files = params.message.media.compactMap { $0 as? TelegramMediaFile }
+        // All mapped or legacy files outside the dedicated player are unavailable. No ordinary
+        // gallery, web/document or sticker path may open them. A malformed round will be handled
+        // by the dedicated player's unavailable state.
+        let round = files.count == 1 && params.message.media.count == 1 &&
+            files[0].isInstantVideo && !files[0].isSticker && !files[0].isVideoSticker &&
+            !files[0].isAnimated && !files[0].isVoice && !files[0].isMusic &&
+            params.message.tags.contains(.voiceOrInstantVideo)
+        if !round {
+            presentVideoExportUnavailable(context: params.context)
+            return true
+        }
+    }
     var story: TelegramMediaStory?
     for media in params.message.media {
         if let media = media as? TelegramMediaStory {
@@ -256,6 +271,10 @@ func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
                 params.present(controller, nil, .window(.root))
                 return true
             case let .document(file, immediateShare):
+                if VideoRawExportPolicy.requiresComposition(params.message) || VideoRawExportPolicy.requiresComposition(file) {
+                    presentVideoExportUnavailable(context: params.context)
+                    return true
+                }
                 params.dismissInput()
                 let presentationData = params.context.sharedContext.currentPresentationData.with { $0 }
                 if immediateShare {

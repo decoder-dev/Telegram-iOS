@@ -1,3 +1,4 @@
+import ChatMessageInteractiveInstantVideoNode
 import Foundation
 import UIKit
 import SwiftSignalKit
@@ -291,7 +292,9 @@ final class SharedMediaPlayer {
                                 if let mediaManager = strongSelf.mediaManager, let context = strongSelf.context, let item = item as? MessageMediaPlaylistItem {
                                     switch playbackData.source {
                                         case let .telegramFile(fileReference, _, _):
-                                        let videoNode = OverlayInstantVideoNode(context: context, audioSession: strongSelf.audioSession, manager: mediaManager.universalVideoManager, content: NativeVideoContent(id: .message(item.message.stableId, fileReference.media.fileId), userLocation: .peer(item.message.id.peerId), fileReference: fileReference, enableSound: false, baseRate: rateValue, isAudioVideoMessage: true, captureProtected: item.message.isCopyProtected(), storeAfterDownload: nil), close: { [weak mediaManager] in
+                                        let captureProtected = item.message.isCopyProtected()
+                                        let dualPresentation = dualRoundVideoPresentationFactory(context: context, message: EngineMessage(item.message), file: fileReference.media, captureProtected: captureProtected)
+                                        let videoNode = OverlayInstantVideoNode(context: context, audioSession: strongSelf.audioSession, manager: mediaManager.universalVideoManager, content: NativeVideoContent(id: .message(item.message.stableId, fileReference.media.fileId), userLocation: .peer(item.message.id.peerId), fileReference: fileReference, enableSound: false, baseRate: rateValue, isAudioVideoMessage: true, captureProtected: captureProtected, customPresentation: dualPresentation, displayIdentity: dualPresentation == nil ? nil : DisplayMappedVideoIdentity(accountId: context.account.id.int64, peerId: item.message.id.peerId.toInt64(), version: item.message.stableVersion, nativeId: .message(item.message.stableId, fileReference.media.fileId), protected: captureProtected), storeAfterDownload: nil), isDual: dualPresentation != nil, statusOutline: dualRoundVideoStatusOutline(context: context, message: EngineMessage(item.message), contentOutset: 0.0), close: { [weak mediaManager] in
                                                 mediaManager?.setPlaylist(nil, type: .voice, control: .playback(.pause))
                                             })
                                             strongSelf.playbackItem = .instantVideo(videoNode)

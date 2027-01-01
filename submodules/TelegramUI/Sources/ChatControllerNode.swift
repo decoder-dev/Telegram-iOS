@@ -4488,6 +4488,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    func updateRoundVideoAutoplaySuspended(_ isSuspended: Bool) {
+        self.historyNode.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ChatMessageItemView {
+                itemNode.updateRoundVideoAutoplaySuspended(isSuspended)
+            }
+        }
+    }
+
     var isInputViewFocused: Bool {
         if let inputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode {
             return inputPanelNode.isFocused

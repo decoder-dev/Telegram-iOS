@@ -58,7 +58,7 @@ public func bananaVoiceCheckpointFile(_ message: EngineRawMessage) -> TelegramMe
         switch attribute {
         case let .Audio(isVoice, _, _, _, _):
             return isVoice ? firstFile : nil
-        case let .Video(_, _, flags, _, _, _):
+        case let .Video(_, _, flags, _, _, _, _):
             return flags.contains(.instantRoundVideo) ? firstFile : nil
         default: break
         }

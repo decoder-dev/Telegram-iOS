@@ -79,13 +79,13 @@ public final class HLSQualitySet {
                 }
             } else {
                 for attribute in alternativeFile.attributes {
-                    if case let .Video(_, size, _, _, _, videoCodec) = attribute {
+                    if case let .Video(_, size, _, _, _, videoCodec, _) = attribute {
                         if let videoCodec, NativeVideoContent.isVideoCodecSupported(videoCodec: videoCodec, isHardwareAv1Supported: codecConfiguration.isHardwareAv1Supported, isSoftwareAv1Supported: codecConfiguration.isSoftwareAv1Supported) {
                             let key = Int(min(size.width, size.height))
                             if let currentFile = qualityFiles[key] {
                                 var currentCodec: String?
                                 for attribute in currentFile.media.attributes {
-                                    if case let .Video(_, _, _, _, _, videoCodec) = attribute {
+                                    if case let .Video(_, _, _, _, _, videoCodec, _) = attribute {
                                         currentCodec = videoCodec
                                     }
                                 }
@@ -220,7 +220,7 @@ public final class HLSVideoContent: UniversalVideoContent {
     let storeAfterDownload: (() -> Void)?
     
     public init(id: NativeVideoContentId, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, streamVideo: Bool = false, loopVideo: Bool = false, enableSound: Bool = true, baseRate: Double = 1.0, fetchAutomatically: Bool = true, onlyFullSizeThumbnail: Bool = false, useLargeThumbnail: Bool = false, autoFetchFullSizeThumbnail: Bool = false, captureProtected: Bool = false, codecConfiguration: HLSCodecConfiguration, startTimestamp: Double? = nil, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor = .white, storeAfterDownload: (() -> Void)? = nil) {
-        self.id = id
+        self.id = VideoRawExportPolicy.requiresComposition(fileReference.abstract) ? AnyHashable(UUID()) : AnyHashable(id)
         self.userLocation = userLocation
         self.nativeId = id
         self.fileReference = fileReference
@@ -243,6 +243,10 @@ public final class HLSVideoContent: UniversalVideoContent {
     }
     
     public func makeContentNode(context: AccountContext, postbox: Postbox, audioSession: ManagedAudioSession) -> UniversalVideoContentNode & ASDisplayNode {
+        if VideoRawExportPolicy.requiresComposition(self.fileReference.abstract) {
+            let blocked = NativeVideoContent(id: self.nativeId, userLocation: self.userLocation, fileReference: self.fileReference, enableSound: false, fetchAutomatically: false, storeAfterDownload: nil)
+            return blocked.makeContentNode(context: context, postbox: postbox, audioSession: audioSession)
+        }
         guard let qualities = HLSVideoNativeContentNode.qualityFiles(file: self.fileReference, codecConfiguration: self.codecConfiguration) else {
             // Nothing to play adaptively: play the base file rather than nothing.
             return NativeVideoContent(id: self.nativeId, userLocation: self.userLocation, fileReference: self.fileReference, streamVideo: .conservative, loopVideo: self.loopVideo, enableSound: self.enableSound, baseRate: self.baseRate, fetchAutomatically: self.fetchAutomatically, onlyFullSizeThumbnail: self.onlyFullSizeThumbnail, useLargeThumbnail: self.useLargeThumbnail, autoFetchFullSizeThumbnail: self.autoFetchFullSizeThumbnail, startTimestamp: self.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: self.continuePlayingWithoutSoundOnLostAudioSession, placeholderColor: self.placeholderColor, captureProtected: self.captureProtected, storeAfterDownload: self.storeAfterDownload).makeContentNode(context: context, postbox: postbox, audioSession: audioSession)
@@ -253,7 +257,9 @@ public final class HLSVideoContent: UniversalVideoContent {
     }
     
     public func isEqual(to other: UniversalVideoContent) -> Bool {
+        if VideoRawExportPolicy.requiresComposition(self.fileReference.abstract) { return false }
         if let other = other as? NativeVideoContent {
+            if other.requiresValidComposition || other.customPresentation != nil { return false }
             if case let .message(stableId, _) = self.nativeId {
                 if case .message(stableId, _) = other.nativeId {
                     if self.fileReference.media.isInstantVideo {

@@ -154,6 +154,9 @@ func uploadFileToCloud(
     peerId: PeerId,
     file: TelegramMediaFile
 ) -> Signal<CloudUploadEvent, PendingMessageUploadError> {
+    guard canUploadVideoFile(file, isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) else {
+        return .fail(.generic)
+    }
     var hintFileIsLarge = false
     var hintSize: Int64?
     if let size = file.size {

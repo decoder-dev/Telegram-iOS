@@ -19,7 +19,7 @@ public func messageShotIsAllowed(messages: [EngineRawMessage], chatCopyProtected
         return false
     }
     for message in messages {
-        if message.isCopyProtected() {
+        if message.isCopyProtected() || VideoRawExportPolicy.requiresComposition(message) {
             return false
         }
         if message.id.peerId.namespace == Namespaces.Peer.SecretChat {

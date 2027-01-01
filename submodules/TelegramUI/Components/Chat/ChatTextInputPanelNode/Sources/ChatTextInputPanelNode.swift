@@ -316,6 +316,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public let attachmentButton: HighlightTrackingButton
     public let attachmentButtonBackground: GlassBackgroundView
     let attachmentButtonIcon: UIImageView
+    public var attachmentButtonIconImage: UIImage? { self.attachmentButtonIcon.image }
     private var commentsButtonIcon: RasterizedCompositionMonochromeLayer?
     private var commentsButtonCenterIcon: UIImageView?
     private var commentsButtonContentsLayer: RasterizedCompositionImageLayer?
@@ -1207,6 +1208,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     let _ = strongSelf.updateLayout(width: width, leftInset: leftInset, rightInset: rightInset, bottomInset: bottomInset, additionalSideInsets: additionalSideInsets, maxHeight: maxHeight, maxOverlayHeight: maxOverlayHeight, isSecondary: isSecondary, transition: .immediate, interfaceState: presentationInterfaceState, metrics: metrics, deviceMetrics: deviceMetrics, isMediaInputExpanded: isMediaInputExpanded)
                 }
             }
+        }
+        self.mediaActionButtons.micButton.updateRecordingTranslation = { [weak self] translation in
+            self?.interfaceInteraction?.updateMediaRecordingTranslation(translation)
         }
         self.mediaActionButtons.micButton.stopRecording = { [weak self] in
             if let strongSelf = self, let interfaceInteraction = strongSelf.interfaceInteraction {
@@ -3555,6 +3559,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 audioRecordingTimeNode.layer.animateAlpha(from: CGFloat(audioRecordingTimeNode.layer.presentation()?.opacity ?? 1), to: 0, duration: 0.15, delay: 0, removeOnCompletion: false)
                 audioRecordingCancelIndicator.layer.animateAlpha(from: CGFloat(audioRecordingCancelIndicator.layer.presentation()?.opacity ?? 1), to: 0, duration: 0.15, delay: 0, removeOnCompletion: false)
             }
+            let suppress = self.mediaActionButtons.micButton.suppressesRecordingVisuals
+            audioRecordingInfoContainerNode.isHidden = suppress
+            audioRecordingDotView.isHidden = suppress
+            audioRecordingCancelIndicator.isHidden = suppress
         } else if self.audioRecordingInfoContainerNode != nil {
             self.mediaActionButtons.micButton.audioRecorder = nil
             self.mediaActionButtons.micButton.videoRecordingStatus = nil

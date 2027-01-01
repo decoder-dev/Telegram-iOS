@@ -25,7 +25,7 @@ public func forkCanSendGifAsVideo(peer: Peer?) -> Bool {
 
 private func forkIsSilentVideo(_ file: TelegramMediaFile) -> Bool {
     for attribute in file.attributes {
-        if case let .Video(_, _, flags, _, _, _) = attribute, flags.contains(.isSilent) {
+        if case let .Video(_, _, flags, _, _, _, _) = attribute, flags.contains(.isSilent) {
             return true
         }
     }
@@ -39,14 +39,14 @@ public func forkIsBannedGifVideo(_ file: TelegramMediaFile) -> Bool {
 }
 
 private func forkIsConvertibleGif(_ file: TelegramMediaFile) -> Bool {
-    return file.isAnimated && !file.isSticker && !file.isCustomEmoji && !file.isAnimatedSticker && !file.isVideoSticker
+    return !VideoRawExportPolicy.requiresComposition(file) && file.isAnimated && !file.isSticker && !file.isCustomEmoji && !file.isAnimatedSticker && !file.isVideoSticker
 }
 
 /// Copies the GIF's data into a fresh local resource and re-labels it as a silent streaming video.
 private func forkLocalGifVideo(account: Account, peerId: PeerId, reference: AnyMediaReference, file: TelegramMediaFile) -> Signal<AnyMediaReference?, NoError> {
     // An inline-bot GIF sent without its content has no data to fetch: the conversion used to wait out the whole
     // timeout below before giving up, and the message sat pending for a minute.
-    if file.resource is EmptyMediaResource {
+    if file.resource is EmptyMediaResource || VideoRawExportPolicy.requiresComposition(reference) {
         return .single(nil)
     }
     let signal: Signal<AnyMediaReference?, NoError> = Signal { subscriber in
@@ -104,7 +104,7 @@ func forkPrepareBannedGifVideos(account: Account, peerId: PeerId, messages: [Enq
             return .single(messages)
         }
         return combineLatest(messages.map { message -> Signal<EnqueueMessage, NoError> in
-            guard case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets) = message, let reference = mediaReference, let file = reference.media as? TelegramMediaFile, forkIsConvertibleGif(file) else {
+            guard case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets) = message, let reference = mediaReference, let file = reference.media as? TelegramMediaFile, !VideoRawExportPolicy.hasLegacyMarker(attributes), !VideoRawExportPolicy.requiresComposition(reference), forkIsConvertibleGif(file) else {
                 return .single(message)
             }
             return forkLocalGifVideo(account: account, peerId: peerId, reference: reference, file: file)

@@ -44,7 +44,7 @@ final class CompactDocumentPreviewController: QLPreviewController, QLPreviewCont
         self.delegate = self
         self.dataSource = self
         
-        if let path = self.postbox.mediaBox.completedResourcePath(self.file.resource) {
+        if !VideoRawExportPolicy.requiresComposition(self.file), let path = self.postbox.mediaBox.completedResourcePath(self.file.resource) {
             var updatedPath = path
             if let fileName = self.file.fileName {
                 let tempFile = TempBox.shared.file(path: path, fileName: fileName)

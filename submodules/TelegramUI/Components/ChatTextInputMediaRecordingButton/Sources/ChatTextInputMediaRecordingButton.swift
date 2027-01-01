@@ -39,6 +39,7 @@ private func findTargetView(_ view: UIView, point: CGPoint) -> UIView? {
 
 private final class ChatTextInputMediaRecordingButtonPresenterContainer: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.isHidden { return nil }
         if let result = findTargetView(self, point: point) {
             return result
         }
@@ -208,6 +209,15 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var dictate: (() -> Bool)?
     public var updateLocked: (Bool) -> Void = { _ in }
     public var updateCancelTranslation: () -> Void = { }
+    public var updateRecordingTranslation: (CGPoint) -> Void = { _ in }
+    public var suppressesRecordingVisuals = false {
+        didSet {
+            if self.suppressesRecordingVisuals {
+                self.currentPresenter?.isHidden = true
+                self.micDecorationValue?.stopAnimating()
+            }
+        }
+    }
     
     private var modeTimeoutTimer: SwiftSignalKit.Timer?
     
@@ -668,6 +678,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     }
     
     public func micButtonInteractionUpdate(_ offset: CGPoint) {
+        self.updateRecordingTranslation(CGPoint(x: -offset.x * 300.0, y: -offset.y * 300.0))
         self.controlsOffset = offset.x
         self.offsetRecordingControls()
     }
@@ -710,6 +721,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         let presenter = ChatTextInputMediaRecordingButtonPresenter(statusBarHost: self.statusBarHost, presentController: self.presentController)
         presenter.button = self
         self.currentPresenter = presenter.view()
+        presenter.view().isHidden = self.suppressesRecordingVisuals
         return presenter
     }
     
@@ -792,7 +804,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
 
         (micDecoration as? ChatRecordingBlobView)?.isFlat = !self.context.sharedContext.energyUsageSettings.fullTranslucency
-        if self.context.sharedContext.energyUsageSettings.fullTranslucency {
+        if self.context.sharedContext.energyUsageSettings.fullTranslucency && !self.suppressesRecordingVisuals {
             micDecoration.isHidden = false
             micDecoration.startAnimating()
         }

@@ -66,6 +66,7 @@ def main():
         time.sleep(.5)
     evidence = json.loads(result.read_text())
     assert evidence["round"] and evidence["audio"] and not evidence["enqueued"] and not evidence["privateMetadata"], evidence
+    assert evidence["hasDisplayMetadata"] is False and evidence["videoTrackCount"] == 1, evidence
     assert evidence["width"] == evidence["height"] and 16 <= evidence["width"] <= 480, evidence
     assert 0 < evidence["duration"] < 4.0 and evidence["size"] == encoded.stat().st_size, evidence
     assert not cancel.exists(), "Successful export incorrectly reported cancellation"

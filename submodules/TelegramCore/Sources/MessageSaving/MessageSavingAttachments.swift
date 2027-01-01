@@ -102,6 +102,7 @@ enum MessageSavingAttachments {
     }
 
     static func existingCopyPath(message: Message, mediaBox: MediaBox) -> String? {
+        guard !VideoRawExportPolicy.requiresComposition(message) else { return nil }
         return existingCopyPath(peerId: message.id.peerId.toInt64(), namespace: message.id.namespace, messageId: message.id.id, mediaBox: mediaBox)
     }
 
@@ -114,6 +115,7 @@ enum MessageSavingAttachments {
     /// Resolving the source and destination is only path arithmetic plus a directory listing,
     /// so it stays on the caller's thread and the returned path is still deterministic.
     static func scheduleCopy(message: Message, mediaBox: MediaBox) -> String? {
+        guard !VideoRawExportPolicy.requiresComposition(message) else { return nil }
         if let existing = existingCopyPath(message: message, mediaBox: mediaBox) {
             return existing
         }
@@ -168,6 +170,7 @@ enum MessageSavingAttachments {
 
     /// Copy the best available local media file for `message`. Returns the destination path, or nil.
     static func copyIfAvailable(message: Message, mediaBox: MediaBox) -> String? {
+        guard !VideoRawExportPolicy.requiresComposition(message) else { return nil }
         // Check the durable copy BEFORE asking MediaBox for a source: once the Telegram cache is
         // cleared, completedResourcePath returns nil even though our own saved file is still
         // there, which used to make an already-saved attachment look missing.
@@ -248,6 +251,7 @@ enum MessageSavingAttachments {
     /// is only so a caller can tear the fetch down once the preserve either succeeds or gives up
     /// — cancelling it early is harmless, the file simply never finishes downloading.
     static func startFetch(message: Message, mediaBox: MediaBox) -> Disposable? {
+        guard !VideoRawExportPolicy.requiresComposition(message) else { return nil }
         guard existingCopyPath(message: message, mediaBox: mediaBox) == nil else {
             return nil
         }

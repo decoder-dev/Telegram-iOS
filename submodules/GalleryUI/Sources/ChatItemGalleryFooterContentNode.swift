@@ -924,7 +924,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             } else if let media = media as? TelegramMediaFile, !media.isAnimated {
                 for attribute in media.attributes {
                     switch attribute {
-                    case let .Video(_, dimensions, _, _, _, _):
+                    case let .Video(_, dimensions, _, _, _, _, _):
                         isVideo = true
                         if dimensions.height > 0 {
                             if CGFloat(dimensions.width) / CGFloat(dimensions.height) > 1.33 {
@@ -1937,10 +1937,10 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                                     }
                                 } else {
                                     if let file = content.file {
-                                        subject = .media(.webPage(webPage: WebpageReference(webpage), media: file), nil)
+                                        subject = .media(.message(message: MessageReference(messages[0]._asMessage()), media: file), nil)
                                         preferredAction = .saveToCameraRoll
                                     } else if let image = content.image {
-                                        subject = .media(.webPage(webPage: WebpageReference(webpage), media: image), nil)
+                                        subject = .media(.message(message: MessageReference(messages[0]._asMessage()), media: image), nil)
                                         preferredAction = .saveToCameraRoll
                                         actionCompletionText = strongSelf.presentationData.strings.Gallery_ImageSaved
                                     }

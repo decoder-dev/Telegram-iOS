@@ -72,3 +72,44 @@ Host: python3 Tests/Camera/round_video_gallery.py, existing
 round_video_upload.py, round_video_lifecycle.py, Tests/ClientAdditions/run.py,
 and Swift parse of changed sources. Host parsing does not replace iOS typecheck
 or native encoding/UI QA.
+
+## Telegram 13.6: optional gallery shapes
+
+The default is still Circle, with no display metadata, including on older OSes
+and for accounts without the feature. New shaped sending is currently **disabled**, including for Premium accounts,
+pending the native raw-frame/thumbnail marker gate below. After that gate, on
+iOS 17+ an eligible chat can also show **Shape** in the preview. This requires all of: a client API layer that
+supports outgoing display metadata, the official Video Messages v2 experiment,
+no server disable flag, and Premium or the server's explicit opening of Shapes.
+Changing the shape is not a send action. If eligibility changes after selecting
+a shape or while converting, reject the shaped send rather than send a different
+message. Protected/secret/restricted chats remain excluded from this action.
+
+The same four shapes and camera-margin geometry as the official player are used.
+Non-circles use the actual exported MP4's single track, orientation, dimensions,
+duration, and positive timescale. A constant shape begins at track PTS zero;
+there is no secondary video, animated event, fake PiP, or second render pass.
+The generated event list must pass the same validation as a received message.
+For a non-circle, a static opaque black matte is burned into the single outgoing
+track during the existing export. Its JPEG is generated exclusively from that
+export, never the gallery original; a missing thumbnail rejects a shaped send.
+Outside pixels must remain hidden even without a Telegram player. The preview updates a single static mask
+only on size/selection changes and never plays a decorative animation.
+
+Run `python3 Tests/Camera/round_gallery_v2.py` for the production event builder
+and the upstream receiving validator. This is a host check, not a substitute
+for Apple's native encoder/player or on-device networking. Native acceptance
+before release: run the synthetic unsent fixture in both picker modes (Circle
+must have one video track and no display metadata); on an entitled test
+account verify all four shape previews, selection with VoiceOver/large text,
+Reduce Motion/Transparency, and Cancel. On an ineligible test account confirm
+only Circle. Verify in an authorized test-DC peer chat that the enabled-shape
+send preserves audio, starts in the selected shape, replies/thumbnails and
+older-client circle fallback render correctly, and no Send occurs on selection,
+failure or cancellation. Do not substitute a real user account.
+
+Native privacy gate: on a Mac run `python3 Tests/Camera/round_gallery_mask_native.py`
+(Apple Swift/AVFoundation, ffmpeg/ffprobe). This must reject an unredacted raw
+square and a wrong-way-up heart, and inspect every decoded frame plus the actual
+JPEG from the sanitized output. A standalone Mac test does not replace both
+native iPhone picker routes or orientation, old-player, trim and cancellation QA.

@@ -26,6 +26,51 @@ public enum NativeVideoContentId: Hashable {
     case profileVideo(Int64, String?)
 }
 
+/// A content that draws its video itself: the player decodes into `frameOutput` (its node then shows nothing), and
+/// `view`, laid over the content node's bounds, draws the frames (the dual round video message's layers). The content
+/// node shows no thumbnail of its own: the view shows its preview.
+public protocol NativeVideoContentCustomPresentation: AnyObject {
+    var suppressesPlayer: Bool { get }
+    var frameOutput: MediaPlayerFrameOutput { get }
+    var view: UIView { get }
+    func updateLayout(size: CGSize)
+}
+
+public extension NativeVideoContentCustomPresentation {
+    var suppressesPlayer: Bool { return false }
+}
+
+/// A generic caller cannot infer a safe crop. It must supply an authenticated custom
+/// renderer, or this opaque placeholder takes over without constructing the ordinary player.
+private final class UncomposedVideoPresentation: NativeVideoContentCustomPresentation {
+    let suppressesPlayer = true
+    let frameOutput = MediaPlayerFrameOutput()
+    let view = UIView()
+    init(title: String) {
+        view.isAccessibilityElement = true
+        view.accessibilityTraits = .staticText
+        view.accessibilityLabel = title
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .secondarySystemBackground
+    }
+    func updateLayout(size: CGSize) {}
+}
+
+public struct DisplayMappedVideoIdentity: Hashable {
+    public let accountId: Int64
+    public let peerId: Int64
+    public let version: UInt32
+    public let nativeId: NativeVideoContentId
+    public let protected: Bool
+    public init(accountId: Int64, peerId: Int64, version: UInt32, nativeId: NativeVideoContentId, protected: Bool) {
+        self.accountId = accountId
+        self.peerId = peerId
+        self.version = version
+        self.nativeId = nativeId
+        self.protected = protected
+    }
+}
+
 public final class NativeVideoContent: UniversalVideoContent {
     public let id: AnyHashable
     public let nativeId: NativeVideoContentId
@@ -55,6 +100,8 @@ public final class NativeVideoContent: UniversalVideoContent {
     let isAudioVideoMessage: Bool
     let captureProtected: Bool
     let hintDimensions: CGSize?
+    let requiresValidComposition: Bool
+    let customPresentation: (() -> NativeVideoContentCustomPresentation)?
     let storeAfterDownload: (() -> Void)?
     let displayImage: Bool
     let hasSentFramesToDisplay: (() -> Void)?
@@ -72,6 +119,7 @@ public final class NativeVideoContent: UniversalVideoContent {
     }
     
     public static func isHLSVideo(file: TelegramMediaFile) -> Bool {
+        if VideoRawExportPolicy.requiresComposition(file) { return false }
         for alternativeRepresentation in file.alternativeRepresentations {
             if alternativeRepresentation.mimeType == "application/x-mpegurl" {
                 return true
@@ -80,8 +128,11 @@ public final class NativeVideoContent: UniversalVideoContent {
         return false
     }
     
-    public init(id: NativeVideoContentId, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference? = nil, limitedFileRange: Range<Int64>? = nil, imageReference: ImageMediaReference? = nil, streamVideo: MediaPlayerStreaming = .none, loopVideo: Bool = false, enableSound: Bool = true, soundMuted: Bool = false, beginWithAmbientSound: Bool = false, mixWithOthers: Bool = false, baseRate: Double = 1.0, fetchAutomatically: Bool = true, onlyFullSizeThumbnail: Bool = false, useLargeThumbnail: Bool = false, autoFetchFullSizeThumbnail: Bool = false, startTimestamp: Double? = nil, endTimestamp: Double? = nil, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor = .white, tempFilePath: String? = nil, isAudioVideoMessage: Bool = false, captureProtected: Bool = false, hintDimensions: CGSize? = nil, storeAfterDownload: (() -> Void)?, displayImage: Bool = true, hasSentFramesToDisplay: (() -> Void)? = nil) {
-        self.id = id
+    public init(id: NativeVideoContentId, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference? = nil, limitedFileRange: Range<Int64>? = nil, imageReference: ImageMediaReference? = nil, streamVideo: MediaPlayerStreaming = .none, loopVideo: Bool = false, enableSound: Bool = true, soundMuted: Bool = false, beginWithAmbientSound: Bool = false, mixWithOthers: Bool = false, baseRate: Double = 1.0, fetchAutomatically: Bool = true, onlyFullSizeThumbnail: Bool = false, useLargeThumbnail: Bool = false, autoFetchFullSizeThumbnail: Bool = false, startTimestamp: Double? = nil, endTimestamp: Double? = nil, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor = .white, tempFilePath: String? = nil, isAudioVideoMessage: Bool = false, captureProtected: Bool = false, hintDimensions: CGSize? = nil, customPresentation: (() -> NativeVideoContentCustomPresentation)? = nil, displayIdentity: DisplayMappedVideoIdentity? = nil, storeAfterDownload: (() -> Void)?, displayImage: Bool = true, hasSentFramesToDisplay: (() -> Void)? = nil) {
+        let requiresComposition = VideoRawExportPolicy.requiresComposition(fileReference.abstract) ||
+            (previewSourceFileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false)
+        self.requiresValidComposition = requiresComposition
+        self.id = displayIdentity.map(AnyHashable.init) ?? (requiresComposition ? AnyHashable(UUID()) : AnyHashable(id))
         self.nativeId = id
         self.userLocation = userLocation
         self.fileReference = fileReference
@@ -121,17 +172,22 @@ public final class NativeVideoContent: UniversalVideoContent {
         self.captureProtected = captureProtected
         self.isAudioVideoMessage = isAudioVideoMessage
         self.hintDimensions = hintDimensions
+        self.customPresentation = customPresentation
         self.storeAfterDownload = storeAfterDownload
         self.displayImage = displayImage
         self.hasSentFramesToDisplay = hasSentFramesToDisplay
     }
     
     public func makeContentNode(context: AccountContext, postbox: Postbox, audioSession: ManagedAudioSession) -> UniversalVideoContentNode & ASDisplayNode {
-        return NativeVideoContentNode(context: context, postbox: postbox, audioSessionManager: audioSession, userLocation: self.userLocation, fileReference: self.fileReference, previewSourceFileReference: self.previewSourceFileReference, limitedFileRange: self.limitedFileRange, imageReference: self.imageReference, streamVideo: self.streamVideo, loopVideo: self.loopVideo, enableSound: self.enableSound, soundMuted: self.soundMuted, beginWithAmbientSound: self.beginWithAmbientSound, mixWithOthers: self.mixWithOthers, baseRate: self.baseRate, fetchAutomatically: self.fetchAutomatically, onlyFullSizeThumbnail: self.onlyFullSizeThumbnail, useLargeThumbnail: self.useLargeThumbnail, autoFetchFullSizeThumbnail: self.autoFetchFullSizeThumbnail, startTimestamp: self.startTimestamp, endTimestamp: self.endTimestamp, continuePlayingWithoutSoundOnLostAudioSession: self.continuePlayingWithoutSoundOnLostAudioSession, placeholderColor: self.placeholderColor, tempFilePath: self.tempFilePath, isAudioVideoMessage: self.isAudioVideoMessage, captureProtected: self.captureProtected, hintDimensions: self.hintDimensions, storeAfterDownload: self.storeAfterDownload, displayImage: self.displayImage, hasSentFramesToDisplay: self.hasSentFramesToDisplay)
+        let presentation = self.customPresentation?() ?? (self.requiresValidComposition ? UncomposedVideoPresentation(title: context.sharedContext.currentPresentationData.with { $0 }.strings.Conversation_UnsupportedMedia_Title) : nil)
+        return NativeVideoContentNode(context: context, postbox: postbox, audioSessionManager: audioSession, userLocation: self.userLocation, fileReference: self.fileReference, previewSourceFileReference: self.previewSourceFileReference, limitedFileRange: self.limitedFileRange, imageReference: self.imageReference, streamVideo: self.streamVideo, loopVideo: self.loopVideo, enableSound: self.enableSound, soundMuted: self.soundMuted, beginWithAmbientSound: self.beginWithAmbientSound, mixWithOthers: self.mixWithOthers, baseRate: self.baseRate, fetchAutomatically: self.fetchAutomatically, onlyFullSizeThumbnail: self.onlyFullSizeThumbnail, useLargeThumbnail: self.useLargeThumbnail, autoFetchFullSizeThumbnail: self.autoFetchFullSizeThumbnail, startTimestamp: self.startTimestamp, endTimestamp: self.endTimestamp, continuePlayingWithoutSoundOnLostAudioSession: self.continuePlayingWithoutSoundOnLostAudioSession, placeholderColor: self.placeholderColor, tempFilePath: self.tempFilePath, isAudioVideoMessage: self.isAudioVideoMessage, captureProtected: self.captureProtected, hintDimensions: self.hintDimensions, customPresentation: presentation, storeAfterDownload: self.storeAfterDownload, displayImage: self.displayImage, hasSentFramesToDisplay: self.hasSentFramesToDisplay)
     }
     
     public func isEqual(to other: UniversalVideoContent) -> Bool {
         if let other = other as? NativeVideoContent {
+            if self.requiresValidComposition || other.requiresValidComposition || self.customPresentation != nil || other.customPresentation != nil {
+                return self.id == other.id
+            }
             if case let .message(stableId, _) = self.nativeId {
                 if case .message(stableId, _) = other.nativeId {
                     if self.fileReference.media.isInstantVideo {
@@ -305,6 +361,8 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     private let continuePlayingWithoutSoundOnLostAudioSession: Bool
     private let displayImage: Bool
     
+    private let customPresentation: NativeVideoContentCustomPresentation?
+    private let customPresentationNode: ASDisplayNode?
     private var player: PlayerImpl?
     private var thumbnailPlayer: MediaPlayer?
     private let imageNode: TransformImageNode
@@ -369,7 +427,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     
     private let hasSentFramesToDisplay: (() -> Void)?
     
-    init(context: AccountContext, postbox: Postbox, audioSessionManager: ManagedAudioSession, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference?, limitedFileRange: Range<Int64>?, imageReference: ImageMediaReference?, streamVideo: MediaPlayerStreaming, loopVideo: Bool, enableSound: Bool, soundMuted: Bool, beginWithAmbientSound: Bool, mixWithOthers: Bool, baseRate: Double, fetchAutomatically: Bool, onlyFullSizeThumbnail: Bool, useLargeThumbnail: Bool, autoFetchFullSizeThumbnail: Bool, startTimestamp: Double?, endTimestamp: Double?, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor, tempFilePath: String?, isAudioVideoMessage: Bool, captureProtected: Bool, hintDimensions: CGSize?, storeAfterDownload: (() -> Void)? = nil, displayImage: Bool, hasSentFramesToDisplay: (() -> Void)?) {
+    init(context: AccountContext, postbox: Postbox, audioSessionManager: ManagedAudioSession, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference?, limitedFileRange: Range<Int64>?, imageReference: ImageMediaReference?, streamVideo: MediaPlayerStreaming, loopVideo: Bool, enableSound: Bool, soundMuted: Bool, beginWithAmbientSound: Bool, mixWithOthers: Bool, baseRate: Double, fetchAutomatically: Bool, onlyFullSizeThumbnail: Bool, useLargeThumbnail: Bool, autoFetchFullSizeThumbnail: Bool, startTimestamp: Double?, endTimestamp: Double?, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor, tempFilePath: String?, isAudioVideoMessage: Bool, captureProtected: Bool, hintDimensions: CGSize?, customPresentation: NativeVideoContentCustomPresentation? = nil, storeAfterDownload: (() -> Void)? = nil, displayImage: Bool, hasSentFramesToDisplay: (() -> Void)?) {
         self.postbox = postbox
         self.userLocation = userLocation
         self.fileReference = fileReference
@@ -387,8 +445,17 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         self.isAudioVideoMessage = isAudioVideoMessage
         self.captureProtected = captureProtected
         self.continuePlayingWithoutSoundOnLostAudioSession = continuePlayingWithoutSoundOnLostAudioSession
-        self.displayImage = displayImage
+        // A custom presentation shows its own preview.
+        self.displayImage = displayImage && customPresentation == nil
         self.hasSentFramesToDisplay = hasSentFramesToDisplay
+        self.customPresentation = customPresentation
+        if let customPresentation {
+            self.customPresentationNode = ASDisplayNode(viewBlock: {
+                return customPresentation.view
+            })
+        } else {
+            self.customPresentationNode = nil
+        }
         
         self.imageNode = TransformImageNode()
         
@@ -402,7 +469,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         
         let selectedFile = fileReference.media
         
-        self.playerNode = MediaPlayerNode(backgroundThread: false, captureProtected: captureProtected)
+        self.playerNode = MediaPlayerNode(backgroundThread: false, captureProtected: captureProtected, frameOutput: customPresentation?.frameOutput)
         
         self.dimensions = fileReference.media.dimensions?.cgSize
         if let dimensions = self.dimensions {
@@ -427,7 +494,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             self.dimensionsPromise.set(dimensions)
         }
         
-        if displayImage {
+        if self.displayImage {
             if captureProtected {
                 setLayerDisableScreenshots(self.imageNode.layer, captureProtected)
             }
@@ -451,7 +518,15 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         }
         
         self.addSubnode(self.playerNode)
+        if let customPresentationNode = self.customPresentationNode {
+            self.addSubnode(customPresentationNode)
+        }
         
+        if customPresentation?.suppressesPlayer == true {
+            self._bufferingStatus.set(.single(nil))
+            self._ready.set(.single(Void()))
+            return
+        }
         self.fetchStatusDisposable.set((postbox.mediaBox.resourceStatus(selectedFile.resource)
         |> deliverOnMainQueue).start(next: { [weak self] status in
             guard let strongSelf = self else {
@@ -461,7 +536,8 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             case .Local:
                 break
             default:
-                if strongSelf.thumbnailPlayer == nil {
+                // A custom presentation draws only the file's own frames.
+                if strongSelf.thumbnailPlayer == nil && strongSelf.customPresentation == nil {
                     strongSelf.createThumbnailPlayer()
                 }
             }
@@ -491,7 +567,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         // audio. Use the AudioUnit player for that transition, keeping AV1 on V2.
         var useLegacyImplementation = isAudioVideoMessage
         for attribute in fileReference.media.attributes {
-            if case let .Video(_, _, _, _, _, videoCodec) = attribute {
+            if case let .Video(_, _, _, _, _, videoCodec, _) = attribute {
                 if videoCodec == "av1" || videoCodec == "av01" {
                     useLegacyImplementation = false
                 }
@@ -501,7 +577,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             useLegacyImplementation = value != 0.0
         }
         
-        if useLegacyImplementation {
+        if useLegacyImplementation && customPresentation == nil {
             let mediaPlayer = MediaPlayer(
                 audioSessionManager: audioSessionManager,
                 postbox: postbox,
@@ -731,6 +807,10 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         if let thumbnailNode = self.thumbnailNode {
             transition.updateFrame(node: thumbnailNode, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -1.0, dy: -1.0))
         }
+        if let customPresentation = self.customPresentation, let customPresentationNode = self.customPresentationNode {
+            transition.updateFrame(node: customPresentationNode, frame: CGRect(origin: CGPoint(), size: size))
+            customPresentation.updateLayout(size: size)
+        }
     }
     
     func play() {
@@ -904,6 +984,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     }
     
     func fetchControl(_ control: UniversalVideoNodeFetchControl) {
+        if self.customPresentation?.suppressesPlayer == true { return }
         switch control {
             case .fetch:
             self.fetchDisposable.set(fetchedMediaResource(mediaBox: self.postbox.mediaBox, userLocation: self.userLocation, userContentType: .video, reference: self.fileReference.resourceReference(self.fileReference.media.resource), statsCategory: statsCategoryForFileWithAttributes(self.fileReference.media.attributes)).start())

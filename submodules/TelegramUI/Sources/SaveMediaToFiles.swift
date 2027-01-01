@@ -18,6 +18,10 @@ private func sanitizedFileNameComponent(_ value: String) -> String? {
 }
 
 func saveMediaToFiles(context: AccountContext, fileReference: FileMediaReference, present: @escaping (ViewController, Any?) -> Void) -> Disposable {
+    guard !VideoRawExportPolicy.requiresComposition(fileReference.abstract) else {
+        presentVideoExportUnavailable(context: context)
+        return EmptyDisposable
+    }
     var title: String?
     var performer: String?
     for attribute in fileReference.media.attributes {

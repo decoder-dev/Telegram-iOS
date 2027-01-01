@@ -16,6 +16,7 @@ import TextFormat
 import CompositeTextNode
 import ChatInterfaceState
 import TelegramNotices
+import DualRoundVideoMessageData
 
 private func generateCloseIcon() -> UIImage {
     return generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
@@ -1044,7 +1045,9 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     if let imageReference = thumbnailMediaReference.concrete(TelegramMediaImage.self) {
                         updateImageSignal = chatMessagePhotoThumbnail(account: component.context.account, userLocation: .peer(thumbnailPeerId), photoReference: imageReference, blurred: thumbnailHasSpoiler)
                     } else if let fileReference = thumbnailMediaReference.concrete(TelegramMediaFile.self) {
-                        if fileReference.media.isVideo {
+                        if let layout = dualRoundVideoMessageLayout(of: fileReference.media, in: self.messages.first) {
+                            updateImageSignal = dualRoundVideoThumbnail(engine: component.context.engine, fileReference: fileReference, userLocation: .peer(thumbnailPeerId), layout: layout, blurred: thumbnailHasSpoiler)
+                        } else if fileReference.media.isVideo {
                             updateImageSignal = chatMessageVideoThumbnail(account: component.context.account, userLocation: .peer(thumbnailPeerId), fileReference: fileReference, blurred: thumbnailHasSpoiler)
                         } else if let iconImageRepresentation = smallestImageRepresentation(fileReference.media.previewRepresentations) {
                             updateImageSignal = chatWebpageSnippetFile(account: component.context.account, userLocation: .peer(thumbnailPeerId), mediaReference: fileReference.abstract, representation: iconImageRepresentation)

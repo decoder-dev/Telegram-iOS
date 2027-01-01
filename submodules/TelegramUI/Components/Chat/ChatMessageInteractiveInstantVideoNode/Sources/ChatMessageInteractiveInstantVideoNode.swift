@@ -1,4 +1,5 @@
 import Foundation
+import DualRoundVideoModel
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -838,7 +839,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                 })
                             }
                             let mediaManager = item.context.sharedContext.mediaManager
-                            let videoNode = UniversalVideoNode(context: item.context, postbox: item.context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: ChatBubbleInstantVideoDecoration(inset: 2.0, backgroundImage: instantVideoBackgroundImage, tapped: {
+                            let captureProtected = item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()
+                            // A dual round video message draws through the layer renderer (its layers on the canvas
+                            // around the circle); any other plays as before.
+                            let dualPresentation = dualRoundVideoPresentationFactory(context: item.context, message: EngineMessage(item.message), file: telegramFile, captureProtected: captureProtected)
+                            let decoration = ChatBubbleInstantVideoDecoration(inset: 2.0, backgroundImage: instantVideoBackgroundImage, tapped: {
                                 if let strongSelf = self {
                                     if let item = strongSelf.item {
                                         if strongSelf.infoBackgroundNode.alpha.isZero {
@@ -846,7 +851,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                         }
                                     }
                                 }
-                            }), content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage, snapshotContentWhenGone: true)
+                            })
+                            if dualPresentation != nil {
+                                decoration.updateContentShape(.canvas(path: nil, scale: DualRoundVideoLayout.canvasScale))
+                            }
+                            let videoNode = UniversalVideoNode(context: item.context, postbox: item.context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: decoration, content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: captureProtected, customPresentation: dualPresentation, displayIdentity: dualPresentation == nil ? nil : DisplayMappedVideoIdentity(accountId: item.context.account.id.int64, peerId: item.message.id.peerId.toInt64(), version: item.message.stableVersion, nativeId: .message(item.message.stableId, telegramFile.fileId), protected: captureProtected), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage, snapshotContentWhenGone: dualPresentation == nil && !captureProtected)
                             if let previousVideoNode = previousVideoNode {
                                 videoNode.bounds = previousVideoNode.bounds
                                 videoNode.position = previousVideoNode.position
@@ -1537,6 +1546,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 playbackStatusNode = current
             } else {
                 playbackStatusNode = InstantVideoRadialStatusNode(color: UIColor(white: 1.0, alpha: 0.6), hasSeek: !isViewOnceMessage, sparks: isViewOnceMessage)
+                // A dual message's overlay keeps to its shape, over the canvas around its circle.
+                playbackStatusNode.outline = dualRoundVideoStatusOutline(context: item.context, message: EngineMessage(item.message), contentOutset: 1.5)
                 playbackStatusNode.alpha = 0.0
                 Queue.mainQueue().after(0.15) {
                     playbackStatusNode.alpha = 1.0
@@ -1560,7 +1571,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 
                 self.playbackStatusNode = playbackStatusNode
             }
-            let playbackStatusFrame = videoFrame.insetBy(dx: 1.5, dy: 1.5)
+            var playbackStatusFrame = videoFrame.insetBy(dx: 1.5, dy: 1.5)
+            if playbackStatusNode.outline != nil {
+                // The room around the circle that the message's shape reaches into.
+                playbackStatusFrame = DualRoundVideoLayout.canvas(around: playbackStatusFrame)
+            }
             if playbackStatusNode.bounds.width > 0.0 && playbackStatusNode.bounds.width != playbackStatusFrame.width, let animator {
                 animator.animateScale(layer: playbackStatusNode.layer, from: playbackStatusNode.bounds.width / playbackStatusFrame.width, to: 1.0, completion: nil)
             }
@@ -1736,12 +1751,16 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         if let audioTranscriptionButton = self.audioTranscriptionButton, !audioTranscriptionButton.isHidden, audioTranscriptionButton.frame.contains(point) {
             return audioTranscriptionButton
         }
-        if let playbackNode = self.playbackStatusNode, !self.isPlaying, !playbackNode.frame.insetBy(dx: 0.2 * playbackNode.frame.width, dy: 0.2 * playbackNode.frame.height).contains(point) {
-            let distanceFromCenter = sqrt(pow(point.x - playbackNode.position.x, 2.0) + pow(point.y - playbackNode.position.y, 2.0))
-            if distanceFromCenter < 0.2 * playbackNode.frame.width {
-                return self.view
-            } else {
-                return playbackNode.view
+        if let playbackNode = self.playbackStatusNode, !self.isPlaying {
+            // Its circle: its frame, or the middle of a dual message's canvas.
+            let circleFrame = playbackNode.circleFrame.offsetBy(dx: playbackNode.frame.minX - playbackNode.bounds.minX, dy: playbackNode.frame.minY - playbackNode.bounds.minY)
+            if !circleFrame.insetBy(dx: 0.2 * circleFrame.width, dy: 0.2 * circleFrame.height).contains(point) {
+                let distanceFromCenter = sqrt(pow(point.x - playbackNode.position.x, 2.0) + pow(point.y - playbackNode.position.y, 2.0))
+                if distanceFromCenter < 0.2 * circleFrame.width {
+                    return self.view
+                } else {
+                    return playbackNode.view
+                }
             }
         }
         if let viaBotNode = self.viaBotNode, viaBotNode.frame.contains(point), !viaBotNode.alpha.isZero {
@@ -1856,7 +1875,47 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     public func pause() {
         self.videoNode?.pause()
     }
-    
+
+    /// While a video message recorder covers the chat, muted autoplay holds still on the frame it shows
+    /// (`ChatControllerNode.updateRoundVideoAutoplaySuspended`): under the recorder's blur it was decoded and drawn for
+    /// nothing, and the blur sampled it again each frame. A message played with sound is the media manager's and goes on.
+    public var isAutoplaySuspended: Bool = false {
+        didSet {
+            guard self.isAutoplaySuspended != oldValue else {
+                return
+            }
+            if self.isAutoplaySuspended {
+                var isPlayedWithSound = false
+                if let status = self.status, case .playbackStatus = status.mediaStatus {
+                    isPlayedWithSound = true
+                }
+                if Self.suspendsAutoplay(isPlayedWithSound: isPlayedWithSound, playback: self.playerStatus?.status) {
+                    self.isPausedForSuspension = true
+                    self.videoNode?.pause()
+                }
+            } else if self.isPausedForSuspension {
+                self.isPausedForSuspension = false
+                self.videoNode?.play()
+            }
+        }
+    }
+    private var isPausedForSuspension = false
+
+    /// Whether a suspension pauses a message: one that plays muted (or is buffering to), not one played with sound.
+    static func suspendsAutoplay(isPlayedWithSound: Bool, playback: MediaPlayerPlaybackStatus?) -> Bool {
+        guard !isPlayedWithSound, let playback else {
+            return false
+        }
+        switch playback {
+        case .playing:
+            return true
+        case let .buffering(_, whilePlaying, _, _):
+            return whilePlaying
+        case .paused:
+            return false
+        }
+    }
+
     public func playMediaWithSound() -> (action: (Double?) -> Void, soundEnabled: Bool, isVideoMessage: Bool, isUnread: Bool, badgeNode: ASDisplayNode?)? {
         if let item = self.item {
             var isUnconsumed = false

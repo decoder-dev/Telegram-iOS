@@ -130,6 +130,7 @@ import MediaEditorScreen
 import WallpaperGalleryScreen
 import WallpaperGridScreen
 import VideoMessageCameraScreen
+import DualVideoMessageCamera
 import TopMessageReactions
 import AudioWaveform
 import PeerNameColorScreen
@@ -443,6 +444,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var videoRecorderValue: VideoMessageCameraScreen?
     var videoRecorder = Promise<VideoMessageCameraScreen?>()
     var videoRecorderDisposable: Disposable?
+
+    var dualVideoRecorderValue: DualVideoMessageCameraScreen?
+    let dualVideoRecorder = Promise<DualVideoMessageCameraScreen?>()
+    var dualVideoRecorderDisposable: Disposable?
+    weak var dualVideoRecorderHiddenAttachButton: UIView?
+    var dualVideoRecorderInputPanelFrame: CGRect?
+    var isVideoRecorderActive: Bool {
+        return self.videoRecorderValue != nil || self.dualVideoRecorderValue != nil
+    }
     
     var recorderDataDisposable = MetaDisposable()
     
@@ -6944,6 +6954,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                     strongSelf.updateDownButtonVisibility()
                     
+                    strongSelf.chatDisplayNode.updateRoundVideoAutoplaySuspended(videoRecorder != nil || strongSelf.dualVideoRecorderValue != nil)
                     if let previousVideoRecorderValue = previousVideoRecorderValue {
                         previousVideoRecorderValue.discardVideo()
                     }
@@ -6951,6 +6962,93 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         })
         
+        self.dualVideoRecorderDisposable = (self.dualVideoRecorder.get()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] screen in
+            guard let self, self.dualVideoRecorderValue !== screen else {
+                return
+            }
+            self.dualVideoRecorderValue = screen
+
+            if let screen {
+                // A lock that came before the press became a recording (the ids match) locks it as it appears.
+                let isLocked = self.lockMediaRecordingRequestId == self.beginMediaRecordingRequestId
+                // The screen draws the recording; the mic button and the input row only track it. Before the state, so
+                // the row is laid out hidden from the start. (No haptic here: the screen has its own.)
+                self.chatDisplayNode.textInputPanelNode?.micButton?.suppressesRecordingVisuals = true
+                self.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                    $0.updatedInputTextPanelState { panelState in
+                        if panelState.mediaRecordingState == nil {
+                            return panelState.withUpdatedMediaRecordingState(.video(status: .recording(InstantVideoControllerRecordingStatus(micLevel: .single(0.0), duration: .single(0.0))), isLocked: isLocked))
+                        }
+                        return panelState
+                    }
+                })
+                self.chatDisplayNode.updateRoundVideoAutoplaySuspended(true)
+                screen.onReleased = { [weak self, weak screen] in
+                    guard let self, let screen, self.dualVideoRecorderValue === screen else {
+                        return
+                    }
+                    self.chatDisplayNode.updateRoundVideoAutoplaySuspended(false)
+                    // A locked recording ends on the screen's own stop, send or trash, which the panel never sees: close
+                    // the press as the panel's end does (`finishMediaRecording`, `stopMediaRecording`), or the next
+                    // press still matches the lock and opens locked.
+                    self.beginMediaRecordingRequestId += 1
+                    self.lockMediaRecordingRequestId = nil
+                    self.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                        $0.updatedInputTextPanelState { panelState in
+                            if case .video = panelState.mediaRecordingState {
+                                return panelState.withUpdatedMediaRecordingState(nil)
+                            }
+                            return panelState
+                        }
+                    })
+                    // After the state: the row and the blob that are going away stay hidden.
+                    self.chatDisplayNode.textInputPanelNode?.micButton?.suppressesRecordingVisuals = false
+                    if let attachmentButtonBackground = self.chatDisplayNode.textInputPanelNode?.attachmentButtonBackground {
+                        attachmentButtonBackground.isHidden = true
+                        self.dualVideoRecorderHiddenAttachButton = attachmentButtonBackground
+                    }
+                }
+                // The preview's Send held: the chat's send menu, over the screen, with the message playing in it.
+                screen.onSendMenu = { [weak self, weak screen] sourceSendButton in
+                    guard let self, let screen, self.dualVideoRecorderValue === screen else {
+                        return
+                    }
+                    chatMessageDisplayDualVideoSendMessageOptions(selfController: self, screen: screen, sourceSendButton: sourceSendButton)
+                }
+                // Another finger tapped the screen's lock while one holds the mic button: the button locks as a drag to
+                // the lock locks it (the chat's state with it), and the finger still on it sends nothing when lifted.
+                screen.onLockedByTap = { [weak self, weak screen] in
+                    guard let self, let screen, self.dualVideoRecorderValue === screen else {
+                        return
+                    }
+                    guard case let .video(_, isLocked) = self.presentationInterfaceState.inputTextPanelState.mediaRecordingState, !isLocked else {
+                        return
+                    }
+                    self.chatDisplayNode.textInputPanelNode?.micButton?.lockEndingTouch()
+                }
+                screen.onDismissed = { [weak self, weak screen] in
+                    guard let self, let screen, self.dualVideoRecorderValue === screen else {
+                        return
+                    }
+                    // (A send menu still up over it goes with it: it showed its circle.)
+                    self.sendMessageActionsController?.dismiss()
+                    self.dualVideoRecorderHiddenAttachButton?.isHidden = false
+                    self.dualVideoRecorderHiddenAttachButton = nil
+                    self.dualVideoRecorderInputPanelFrame = nil
+                    self.dualVideoRecorder.set(.single(nil))
+                }
+
+                self.present(screen, in: .window(.root))
+                if isLocked {
+                    screen.lockRecording()
+                }
+            } else {
+                self.chatDisplayNode.updateRoundVideoAutoplaySuspended(self.videoRecorderValue != nil)
+            }
+            self.updateDownButtonVisibility()
+        })
+
         if let botStart = botStart, case .automatic = botStart.behavior {
             self.startBot(botStart.payload)
         }
@@ -7549,6 +7647,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.audioRecorderDisposable?.dispose()
         self.audioRecorderStatusDisposable?.dispose()
         self.videoRecorderDisposable?.dispose()
+        self.dualVideoRecorderDisposable?.dispose()
         self.resolveUrlDisposable?.dispose()
         self.chatUnreadCountDisposable?.dispose()
         self.buttonUnreadCountDisposable?.dispose()
@@ -9171,6 +9270,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.additionalNavigationBarBackgroundHeight = value
             self.additionalNavigationBarHitTestSlop = hitTestSlop
         })
+        self.updateDualVideoRecorderInputPanel(transition: transition)
         
         if case .compact = layout.metrics.widthClass {
             let hasOverlayNodes = self.context.sharedContext.mediaManager.overlayMediaManager.controller?.hasNodes ?? false
@@ -10496,7 +10596,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func updateDownButtonVisibility() {
-        let recordingMediaMessage = self.audioRecorderValue != nil || self.videoRecorderValue != nil || self.presentationInterfaceState.interfaceState.mediaDraftState != nil
+        let recordingMediaMessage = self.audioRecorderValue != nil || self.isVideoRecorderActive || self.presentationInterfaceState.interfaceState.mediaDraftState != nil
         
         var ignoreSearchState = false
         if case let .customChatContents(contents) = self.subject, case .hashTagSearch = contents.kind {
@@ -11892,7 +11992,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             )
             controller.cancelled = cancelled
             strongSelf.chatDisplayNode.dismissInput()
-            if presentInOverlay || strongSelf.videoRecorderValue != nil {
+            if presentInOverlay || strongSelf.isVideoRecorderActive {
                 strongSelf.present(controller, in: .window(.root))
             } else {
                 strongSelf.push(controller)

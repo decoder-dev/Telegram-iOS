@@ -727,6 +727,15 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     private func saveMedia() {
         guard !self.isSaving else { return }
+        switch self.subject {
+        case let .messages(messages) where messages.contains(where: VideoRawExportPolicy.requiresComposition):
+            presentVideoExportUnavailable(context: self.context)
+            return
+        case let .media(reference) where VideoRawExportPolicy.requiresComposition(reference):
+            presentVideoExportUnavailable(context: self.context)
+            return
+        default: break
+        }
         var references: [(MediaResourceUserLocation, AnyMediaReference)] = []
         switch self.subject {
         case let .image(representations):

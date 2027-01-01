@@ -16,6 +16,8 @@ swift_library(
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//submodules/AccountContext:AccountContext",

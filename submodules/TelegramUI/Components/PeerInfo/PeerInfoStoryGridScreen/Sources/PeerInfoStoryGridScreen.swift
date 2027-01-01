@@ -228,7 +228,11 @@ final class PeerInfoStoryGridScreenComponent: Component {
                 if sortedItems.isEmpty {
                     return
                 }
-                
+                guard !sortedItems.contains(where: { VideoRawExportPolicy.requiresComposition($0.value.media._asMedia()) }) else {
+                    presentVideoExportUnavailable(context: component.context)
+                    return
+                }
+
                 let strings = (component.context.sharedContext.currentPresentationData.with { $0 }).strings
                 let saveScreen = SaveProgressScreen(context: component.context, content: .progress(strings.Story_TooltipSaving, 0.0))
                 self.environment?.controller()?.present(saveScreen, in: .current)

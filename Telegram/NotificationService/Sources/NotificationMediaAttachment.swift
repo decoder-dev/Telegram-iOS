@@ -8,10 +8,13 @@ import TelegramCore
 /// so a stored message that hides its media outside the bubble (a spoiler, a timer, paid media) attaches nothing, not
 /// even the payload's media (bugs.telegram.org/c/37234). Without a stored message only the payload's media is known.
 func notificationMediaAttachment(payloadMedia: EngineRawMedia?, message: EngineRawMessage?) -> EngineRawMedia? {
+    // A push's JPEG is not proof of a masked/composited frame. If the file or its parent
+    // needs composition, leave the notification text-only before any media fetch or handoff.
+    if payloadMedia.map(VideoRawExportPolicy.requiresComposition) == true { return nil }
     guard let message else {
         return payloadMedia
     }
-    if message.hidesMediaInNotifications {
+    if message.hidesMediaInNotifications || VideoRawExportPolicy.requiresComposition(message) {
         return nil
     }
     return payloadMedia ?? message.media.first

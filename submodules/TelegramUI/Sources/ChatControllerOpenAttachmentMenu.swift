@@ -18,6 +18,7 @@ import LegacyUI
 import AttachmentUI
 import Camera
 import MediaPickerUI
+import DualVideoMessageCamera
 import LegacyMediaPickerUI
 import LocationUI
 import WebUI
@@ -1816,7 +1817,17 @@ extension ChatControllerImpl {
                 }
                 return peer is TelegramUser
             }
-            controller.configureRoundVideo(canSend: canSend, commit: { [weak self] output, completion in
+            controller.configureRoundVideo(canSend: canSend, canChooseShape: { [weak self] in
+                guard let self, canSend(), DualVideoMessageAvailability.isRecordingEnabled(context: self.context) else { return false }
+                // A gallery clip has no second camera. Shapes have their own official entitlement.
+                let configuration = self.context.currentAppConfiguration.with { $0 }
+                return DualVideoMessageFeatures.resolve(
+                    killswitchValue: configuration.data?[DualVideoMessageFeatures.killswitchKey],
+                    isPremium: self.context.isPremium,
+                    isPurchaseBlocked: PremiumConfiguration.with(appConfiguration: configuration).isPremiumDisabled,
+                    isDualSupported: false
+                ).shapes == .open
+            }, commit: { [weak self] output, completion in
                 guard let self, canSend(), output.duration > 0, output.duration <= 60,
                       output.dimensions.width == output.dimensions.height, output.size > 0 else { return false }
                 let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: output.size)

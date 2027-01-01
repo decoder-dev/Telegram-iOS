@@ -110,11 +110,14 @@ public func standaloneUploadedImage(postbox: Postbox, network: Network, peerId: 
 }
 
 public func standaloneUploadedFile(postbox: Postbox, network: Network, peerId: PeerId, text: String, source: MultipartUploadSource, thumbnailData: Data? = nil, mimeType: String, attributes: [TelegramMediaFileAttribute], hintFileIsLarge: Bool) -> Signal<StandaloneUploadMediaEvent, StandaloneUploadMediaError> {
+    guard canUploadVideoDisplayMetadata(attributes, isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) else {
+        return .fail(.generic)
+    }
     let upload = multipartUpload(network: network, postbox: postbox, source: source, encrypt: peerId.namespace == Namespaces.Peer.SecretChat, tag: TelegramMediaResourceFetchTag(statsCategory: statsCategoryForFileWithAttributes(attributes), userContentType: nil), hintFileSize: nil, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: false)
     |> mapError { _ -> StandaloneUploadMediaError in return .generic }
     
     let uploadThumbnail: Signal<StandaloneUploadMediaThumbnailResult, StandaloneUploadMediaError>
-    if let thumbnailData = thumbnailData {
+    if !fileAttributesCarryVideoLayout(attributes), let thumbnailData = thumbnailData {
         uploadThumbnail = .single(.pending)
         |> then(
             uploadedThumbnail(network: network, postbox: postbox, data: thumbnailData)

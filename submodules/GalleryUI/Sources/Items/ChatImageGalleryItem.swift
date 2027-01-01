@@ -751,7 +751,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                     f(.default)
                 })))
                 
-                if !message.isCopyProtected() && !message.containsSecretMedia && !self.peerIsCopyProtected && message.paidContent == nil, let media = self.contextAndMedia?.1 {
+                if !message.isCopyProtected() && !message.containsSecretMedia && !self.peerIsCopyProtected && message.paidContent == nil, let media = self.contextAndMedia?.1, !VideoRawExportPolicy.requiresComposition(message), !VideoRawExportPolicy.requiresComposition(media) {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Gallery_CreateSticker, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Sticker"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
                         f(.default)
                         guard let self else {
@@ -782,7 +782,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                 }
                 
                 let saveRestricted = (message.isCopyProtected() || self.peerIsCopyProtected) && !ForkBypassDownloadRestrictionsSettings.enabled
-                if !saveRestricted && message.paidContent == nil, let media = self.contextAndMedia?.1 {
+                if !saveRestricted && message.paidContent == nil, let media = self.contextAndMedia?.1, !VideoRawExportPolicy.requiresComposition(message), !VideoRawExportPolicy.requiresComposition(media) {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Gallery_SaveImage, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
                         f(.default)
                                                 

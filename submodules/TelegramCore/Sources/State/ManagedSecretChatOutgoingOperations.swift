@@ -553,7 +553,7 @@ private func decryptedAttributes46(_ attributes: [TelegramMediaFileAttribute], t
                 result.append(.documentAttributeSticker(alt: displayText, stickerset: stickerSet))
             case let .ImageSize(size):
                 result.append(.documentAttributeImageSize(w: Int32(size.width), h: Int32(size.height)))
-            case let .Video(duration, size, _, _, _, _):
+            case let .Video(duration, size, _, _, _, _, _):
                 result.append(.documentAttributeVideo(duration: Int32(duration), w: Int32(size.width), h: Int32(size.height)))
             case let .Audio(isVoice, duration, title, performer, waveform):
                 var flags: Int32 = 0
@@ -612,7 +612,7 @@ private func decryptedAttributes73(_ attributes: [TelegramMediaFileAttribute], t
                 result.append(.documentAttributeSticker(alt: displayText, stickerset: stickerSet))
             case let .ImageSize(size):
                 result.append(.documentAttributeImageSize(w: Int32(size.width), h: Int32(size.height)))
-            case let .Video(duration, size, videoFlags, _, _, _):
+            case let .Video(duration, size, videoFlags, _, _, _, _):
                 var flags: Int32 = 0
                 if videoFlags.contains(.instantRoundVideo) {
                     flags |= 1 << 0
@@ -675,7 +675,7 @@ private func decryptedAttributes101(_ attributes: [TelegramMediaFileAttribute], 
                 result.append(.documentAttributeSticker(alt: displayText, stickerset: stickerSet))
             case let .ImageSize(size):
                 result.append(.documentAttributeImageSize(w: Int32(size.width), h: Int32(size.height)))
-            case let .Video(duration, size, videoFlags, _, _, _):
+            case let .Video(duration, size, videoFlags, _, _, _, _):
                 var flags: Int32 = 0
                 if videoFlags.contains(.instantRoundVideo) {
                     flags |= 1 << 0
@@ -738,7 +738,7 @@ private func decryptedAttributes144(_ attributes: [TelegramMediaFileAttribute], 
                 result.append(.documentAttributeSticker(alt: displayText, stickerset: stickerSet))
             case let .ImageSize(size):
                 result.append(.documentAttributeImageSize(w: Int32(size.width), h: Int32(size.height)))
-            case let .Video(duration, size, videoFlags, _, _, _):
+            case let .Video(duration, size, videoFlags, _, _, _, _):
                 var flags: Int32 = 0
                 if videoFlags.contains(.instantRoundVideo) {
                     flags |= 1 << 0
@@ -1734,7 +1734,14 @@ private func resourceThumbnailData(auxiliaryMethods: AccountAuxiliaryMethods, me
     }
 }
 
+// A restored outgoing operation may reach this boundary without passing today's
+// upload guard. Reject it before thumbnails, wire attribute conversion, or send.
+private func secretMessageMediaCanBeSent(_ media: [Media]) -> Bool {
+    return !media.contains(where: { VideoRawExportPolicy.requiresComposition($0) })
+}
+
 private func messageWithThumbnailData(auxiliaryMethods: AccountAuxiliaryMethods, mediaBox: MediaBox, media: [Media]) -> Signal<[MediaId: (PixelDimensions, Data)], NoError> {
+    guard secretMessageMediaCanBeSent(media) else { return .single([:]) }
     var signals: [Signal<(MediaId, PixelDimensions, Data)?, NoError>] = []
     for media in media {
         if let image = media as? TelegramMediaImage {
@@ -1761,7 +1768,7 @@ private func messageWithThumbnailData(auxiliaryMethods: AccountAuxiliaryMethods,
 
 private func sendMessage(auxiliaryMethods: AccountAuxiliaryMethods, postbox: Postbox, network: Network, messageId: MessageId, file: SecretChatOutgoingFile?, tagLocalIndex: Int32, wasDelivered: Bool, layer: SecretChatLayer) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Signal<[MediaId: (PixelDimensions, Data)], NoError> in
-        if let message = transaction.getMessage(messageId) {
+        if let message = transaction.getMessage(messageId), !VideoRawExportPolicy.hasLegacyMarker(message.attributes) {
             return messageWithThumbnailData(auxiliaryMethods: auxiliaryMethods, mediaBox: postbox.mediaBox, media: message.media)
         } else {
             return .single([:])
@@ -1772,8 +1779,14 @@ private func sendMessage(auxiliaryMethods: AccountAuxiliaryMethods, postbox: Pos
         return postbox.transaction { transaction -> Signal<Void, NoError> in
             if let state = transaction.getPeerChatState(messageId.peerId) as? SecretChatState, let peer = transaction.getPeer(messageId.peerId) as? TelegramSecretChat {
                 if let message = transaction.getMessage(messageId), let globallyUniqueId = message.globallyUniqueId {
-                    let decryptedMessage = boxedDecryptedMessage(transaction: transaction, message: message, globallyUniqueId: globallyUniqueId, uploadedFile: file, thumbnailData: thumbnailData, layer: layer)
-                    return sendBoxedDecryptedMessage(postbox: postbox, network: network, peer: peer, state: state, operationIndex: tagLocalIndex, decryptedMessage: decryptedMessage, globallyUniqueId: globallyUniqueId, file: file, silent: message.muted, asService: wasDelivered, wasDelivered: wasDelivered)
+                    let delivery: Signal<SendBoxedDecryptedMessageResult, NoError>
+                    if !VideoRawExportPolicy.hasLegacyMarker(message.attributes), secretMessageMediaCanBeSent(message.media) {
+                        let decryptedMessage = boxedDecryptedMessage(transaction: transaction, message: message, globallyUniqueId: globallyUniqueId, uploadedFile: file, thumbnailData: thumbnailData, layer: layer)
+                        delivery = sendBoxedDecryptedMessage(postbox: postbox, network: network, peer: peer, state: state, operationIndex: tagLocalIndex, decryptedMessage: decryptedMessage, globallyUniqueId: globallyUniqueId, file: file, silent: message.muted, asService: wasDelivered, wasDelivered: wasDelivered)
+                    } else {
+                        delivery = .single(.error(.generic))
+                    }
+                    return delivery
                     |> mapToSignal { result in
                         return postbox.transaction { transaction -> Void in
                             let forceRemove: Bool
@@ -1867,6 +1880,7 @@ private func sendMessage(auxiliaryMethods: AccountAuxiliaryMethods, postbox: Pos
 
 private func sendStandaloneMessage(auxiliaryMethods: AccountAuxiliaryMethods, postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, contents: StandaloneSecretMessageContents, tagLocalIndex: Int32, wasDelivered: Bool, layer: SecretChatLayer) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Signal<[MediaId: (PixelDimensions, Data)], NoError> in
+        guard !VideoRawExportPolicy.hasLegacyMarker(contents.attributes) else { return .single([:]) }
         var media: [Media] = []
         if let value = contents.media {
             media.append(value)
@@ -1919,8 +1933,14 @@ private func sendStandaloneMessage(auxiliaryMethods: AccountAuxiliaryMethods, po
                 associatedStories: [:]
             )
             
-            let decryptedMessage = boxedDecryptedMessage(transaction: transaction, message: message, globallyUniqueId: globallyUniqueId, uploadedFile: contents.file, thumbnailData: [:], layer: layer)
-            return sendBoxedDecryptedMessage(postbox: postbox, network: network, peer: peer, state: state, operationIndex: tagLocalIndex, decryptedMessage: decryptedMessage, globallyUniqueId: globallyUniqueId, file: contents.file, silent: message.muted, asService: wasDelivered, wasDelivered: wasDelivered)
+            let delivery: Signal<SendBoxedDecryptedMessageResult, NoError>
+            if !VideoRawExportPolicy.hasLegacyMarker(message.attributes), secretMessageMediaCanBeSent(message.media) {
+                let decryptedMessage = boxedDecryptedMessage(transaction: transaction, message: message, globallyUniqueId: globallyUniqueId, uploadedFile: contents.file, thumbnailData: [:], layer: layer)
+                delivery = sendBoxedDecryptedMessage(postbox: postbox, network: network, peer: peer, state: state, operationIndex: tagLocalIndex, decryptedMessage: decryptedMessage, globallyUniqueId: globallyUniqueId, file: contents.file, silent: message.muted, asService: wasDelivered, wasDelivered: wasDelivered)
+            } else {
+                delivery = .single(.error(.generic))
+            }
+            return delivery
             |> mapToSignal { result -> Signal<Void, NoError> in
                 return postbox.transaction { transaction -> Void in
                     let forceRemove: Bool

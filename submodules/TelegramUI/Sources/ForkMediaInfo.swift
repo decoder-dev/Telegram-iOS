@@ -41,7 +41,7 @@ enum ForkMediaInfo {
             var declaredCodec: String?
             for attribute in file.attributes {
                 switch attribute {
-                case let .Video(duration, size, _, _, _, videoCodec):
+                case let .Video(duration, size, _, _, _, videoCodec, _):
                     isVideo = true
                     declaredDuration = duration
                     declaredWidth = Int(size.width)

@@ -300,7 +300,7 @@ func messageMediaEditingOptions(message: EngineRawMessage) -> MessageMediaEditin
                 switch attribute {
                     case .Sticker:
                         return []
-                    case let .Video(_, _, flags, _, _, _):
+                    case let .Video(_, _, flags, _, _, _, _):
                         if flags.contains(.instantRoundVideo) {
                             return []
                         }
@@ -1692,15 +1692,15 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if resourceAvailable, !message.shouldDrawSecretMediaBlur && !saveRestricted {
+        if resourceAvailable, !message.shouldDrawSecretMediaBlur && !saveRestricted, !VideoRawExportPolicy.requiresComposition(message) {
             var mediaReference: AnyMediaReference?
             var isVideo = false
             for media in message.effectiveMedia {
                 if let image = media as? TelegramMediaImage, let _ = largestImageRepresentation(image.representations) {
-                    mediaReference = ImageMediaReference.standalone(media: image).abstract
+                    mediaReference = .message(message: MessageReference(message), media: image)
                     break
                 } else if let file = media as? TelegramMediaFile, file.isVideo {
-                    mediaReference = FileMediaReference.standalone(media: file).abstract
+                    mediaReference = .message(message: MessageReference(message), media: file)
                     isVideo = true
                     break
                 }
@@ -1739,7 +1739,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         if !saveRestricted {
             for media in message.effectiveMedia {
                 if let file = media as? TelegramMediaFile {
-                    if file.isMusic {
+                    if file.isMusic, !VideoRawExportPolicy.requiresComposition(message) {
                         actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveToFiles, text: chatPresentationInterfaceState.strings.Conversation_SaveToFiles, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                         }, action: { _, f in

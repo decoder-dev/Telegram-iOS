@@ -67,10 +67,12 @@ private func completePhotoResourceData(_ data: MediaResourceData, progressiveSiz
 }
 
 public func chatMessagePhotoDatas(postbox: Postbox, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, photoReference: ImageMediaReference, fullRepresentationSize: CGSize = CGSize(width: 1280.0, height: 1280.0), autoFetchFullSize: Bool = false, tryAdditionalRepresentations: Bool = false, synchronousLoad: Bool = false, useMiniThumbnailIfAvailable: Bool = false, forceThumbnail: Bool = false, automaticFetch: Bool = true) -> Signal<Tuple4<Data?, Data?, ChatMessagePhotoQuality, Bool>, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return .single(Tuple4(nil, nil, .blurred, true)) }
     return chatMessagePhotoDatas(mediaBox: postbox.mediaBox, userLocation: userLocation, customUserContentType: customUserContentType, photoReference: photoReference, fullRepresentationSize: fullRepresentationSize, autoFetchFullSize: autoFetchFullSize, tryAdditionalRepresentations: tryAdditionalRepresentations, synchronousLoad: synchronousLoad, useMiniThumbnailIfAvailable: useMiniThumbnailIfAvailable, forceThumbnail: forceThumbnail, automaticFetch: automaticFetch)
 }
 
 func chatMessagePhotoDatas(mediaBox: MediaBox, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, photoReference: ImageMediaReference, fullRepresentationSize: CGSize = CGSize(width: 1280.0, height: 1280.0), autoFetchFullSize: Bool = false, tryAdditionalRepresentations: Bool = false, synchronousLoad: Bool = false, useMiniThumbnailIfAvailable: Bool = false, forceThumbnail: Bool = false, automaticFetch: Bool = true) -> Signal<Tuple4<Data?, Data?, ChatMessagePhotoQuality, Bool>, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return .single(Tuple4(nil, nil, .blurred, true)) }
     if !forceThumbnail, let progressiveRepresentation = progressiveImageRepresentation(photoReference.media.representations), progressiveRepresentation.progressiveSizes.count > 1 {
         enum SizeSource {
             case miniThumbnail(data: Data)
@@ -294,6 +296,7 @@ func chatMessagePhotoDatas(mediaBox: MediaBox, userLocation: MediaResourceUserLo
 }
 
 public func chatMessageFileDatas(account: Account, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, pathExtension: String? = nil, progressive: Bool = false, fetched: Bool = false) -> Signal<Tuple3<Data?, String?, Bool>, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) { return .single(Tuple3(nil, nil, true)) }
     let thumbnailResource = fetched ? nil : smallestImageRepresentation(fileReference.media.previewRepresentations)?.resource
     let fullSizeResource = fileReference.media.resource
     
@@ -365,6 +368,7 @@ private let thumbnailGenerationMimeTypes: Set<String> = Set([
 ])
 
 private func chatMessageImageFileThumbnailDatas(account: Account, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, pathExtension: String? = nil, progressive: Bool = false, autoFetchFullSizeThumbnail: Bool = false) -> Signal<Tuple3<Data?, String?, Bool>, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) { return .single(Tuple3(nil, nil, true)) }
     let thumbnailRepresentation = smallestImageRepresentation(fileReference.media.previewRepresentations)
     let thumbnailResource = thumbnailRepresentation?.resource
     let decodedThumbnailData = fileReference.media.immediateThumbnailData.flatMap(decodeTinyThumbnail)
@@ -542,6 +546,7 @@ private func minimizedHLSQuality(hlsFiles: [(playlist: TelegramMediaFile, video:
 }
 
 private func chatMessageVideoDatas(postbox: Postbox, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, fileReference: FileMediaReference, hlsFiles: [(playlist: TelegramMediaFile, video: TelegramMediaFile)] = [], previewSourceFileReference: FileMediaReference?, alternativeFileAndRange: Signal<(TelegramMediaFile, Range<Int64>), NoError>? = nil, thumbnailSize: Bool = false, onlyFullSize: Bool = false, useLargeThumbnail: Bool = false, synchronousLoad: Bool = false, autoFetchFullSizeThumbnail: Bool = false, forceThumbnail: Bool = false, preferredHLSQualityFileId: Int64? = nil) -> Signal<Tuple3<Data?, Tuple2<Data, String>?, Bool>, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) || (previewSourceFileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false) { return .single(Tuple3(nil, nil, true)) }
     if !hlsFiles.isEmpty {
         var possibleFiles: [TelegramMediaFile] = [fileReference.media]
         
@@ -833,6 +838,7 @@ private func chatMessageVideoDatas(postbox: Postbox, userLocation: MediaResource
 }
 
 public func chatMessagePhoto(postbox: Postbox, userLocation: MediaResourceUserLocation, userContentType customUserContentType: MediaResourceUserContentType? = nil, photoReference: ImageMediaReference, synchronousLoad: Bool = false, highQuality: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return blankDisplayMappedThumbnail() }
     return chatMessagePhotoInternal(photoData: chatMessagePhotoDatas(postbox: postbox, userLocation: userLocation, customUserContentType: customUserContentType, photoReference: photoReference, tryAdditionalRepresentations: true, synchronousLoad: synchronousLoad), synchronousLoad: synchronousLoad)
     |> map { _, _, generate in
         return generate
@@ -840,6 +846,7 @@ public func chatMessagePhoto(postbox: Postbox, userLocation: MediaResourceUserLo
 }
 
 public func chatMessagePhoto(mediaBox: MediaBox, userLocation: MediaResourceUserLocation, userContentType customUserContentType: MediaResourceUserContentType? = nil, photoReference: ImageMediaReference, synchronousLoad: Bool = false, highQuality: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return blankDisplayMappedThumbnail() }
     return chatMessagePhotoInternal(photoData: chatMessagePhotoDatas(mediaBox: mediaBox, userLocation: userLocation, customUserContentType: customUserContentType, photoReference: photoReference, tryAdditionalRepresentations: true, synchronousLoad: synchronousLoad), synchronousLoad: synchronousLoad)
     |> map { _, _, generate in
         return generate
@@ -1107,6 +1114,7 @@ private func chatMessagePhotoThumbnailDatas(account: Account, userLocation: Medi
 }
 
 public func chatMessagePhotoThumbnail(account: Account, userLocation: MediaResourceUserLocation, photoReference: ImageMediaReference, onlyFullSize: Bool = false, blurred: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return blankDisplayMappedThumbnail() }
     let signal = chatMessagePhotoThumbnailDatas(account: account, userLocation: userLocation, photoReference: photoReference, onlyFullSize: onlyFullSize, forceThumbnail: blurred)
     return signal
     |> map { value in
@@ -1213,7 +1221,13 @@ public func chatMessagePhotoThumbnail(account: Account, userLocation: MediaResou
     }
 }
 
+/// An explicit clear context replaces reused cells' existing pixels instead of leaving a stale raw thumbnail.
+private func blankDisplayMappedThumbnail() -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    return .single({ args in DrawingContext(size: args.drawingSize, clear: true) })
+}
+
 public func chatMessageVideoThumbnail(account: Account, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, blurred: Bool = false, synchronousLoads: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) { return blankDisplayMappedThumbnail() }
     let signal = chatMessageVideoDatas(postbox: account.postbox, userLocation: userLocation, fileReference: fileReference, previewSourceFileReference: nil, thumbnailSize: true, synchronousLoad: synchronousLoads, autoFetchFullSizeThumbnail: true, forceThumbnail: blurred)
     
     return signal
@@ -1631,6 +1645,7 @@ public func avatarGalleryThumbnailPhoto(account: Account, representations: [Imag
 }
 
 public func mediaGridMessagePhoto(account: Account, userLocation: MediaResourceUserLocation, photoReference: ImageMediaReference, fullRepresentationSize: CGSize = CGSize(width: 127.0, height: 127.0), blurred: Bool = false, synchronousLoad: Bool = false, automaticFetch: Bool = true) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(photoReference.abstract) { return blankDisplayMappedThumbnail() }
     let useMiniThumbnailIfAvailable: Bool = fullRepresentationSize.width < 40.0
     var updatedFullRepresentationSize = fullRepresentationSize
     if useMiniThumbnailIfAvailable, let largest = largestImageRepresentation(photoReference.media.representations) {
@@ -1744,6 +1759,7 @@ public func mediaGridMessageVideo(postbox: Postbox, userLocation: MediaResourceU
 }
 
 public func internalMediaGridMessageVideo(postbox: Postbox, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, videoReference: FileMediaReference, hlsFiles: [(playlist: TelegramMediaFile, video: TelegramMediaFile)] = [],previewSourceFileReference: FileMediaReference? = nil, imageReference: ImageMediaReference? = nil, alternativeFileAndRange: Signal<(TelegramMediaFile, Range<Int64>), NoError>? = nil, onlyFullSize: Bool = false, useLargeThumbnail: Bool = false, synchronousLoad: Bool = false, autoFetchFullSizeThumbnail: Bool = false, overlayColor: UIColor? = nil, nilForEmptyResult: Bool = false, useMiniThumbnailIfAvailable: Bool = false, blurred: Bool = false, preferredHLSQualityFileId: Int64? = nil) -> Signal<(() -> CGSize?, (TransformImageArguments) -> DrawingContext?), NoError> {
+    if VideoRawExportPolicy.requiresComposition(videoReference.abstract) || (imageReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false) || (previewSourceFileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false) || hlsFiles.contains(where: { VideoRawExportPolicy.requiresComposition($0.playlist) || VideoRawExportPolicy.requiresComposition($0.video) }) { return .single(({ nil }, { args in DrawingContext(size: args.drawingSize, clear: true) })) }
     let signal: Signal<Tuple3<Data?, Tuple2<Data, String>?, Bool>, NoError>
     if let imageReference = imageReference {
         signal = chatMessagePhotoDatas(postbox: postbox, userLocation: userLocation, customUserContentType: customUserContentType, photoReference: imageReference, tryAdditionalRepresentations: true, synchronousLoad: synchronousLoad, forceThumbnail: blurred)
@@ -2053,6 +2069,7 @@ public func chatMessageWebFileCancelInteractiveFetch(account: Account, image: Te
 }
 
 public func chatWebpageSnippetFileData(account: Account, userLocation: MediaResourceUserLocation, mediaReference: AnyMediaReference, resource: MediaResource, automaticFetch: Bool = true) -> Signal<Data?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(mediaReference) { return .single(nil) }
     let resourceData = TelegramEngine(account: account).resources.data(resource: EngineMediaResource(resource))
     |> map { next in
         return next.availableSize == 0 ? nil : try? Data(contentsOf: URL(fileURLWithPath: next.path), options: .mappedIfSafe)
@@ -2104,6 +2121,7 @@ public func chatWebpageSnippetPhotoData(account: Account, userLocation: MediaRes
 }
 
 public func chatWebpageSnippetFile(account: Account, userLocation: MediaResourceUserLocation, mediaReference: AnyMediaReference, representation: TelegramMediaImageRepresentation, automaticFetch: Bool = true, placeholderColor: UIColor? = nil) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(mediaReference) { return blankDisplayMappedThumbnail() }
     let signal = chatWebpageSnippetFileData(account: account, userLocation: userLocation, mediaReference: mediaReference, resource: representation.resource, automaticFetch: automaticFetch)
     
     return signal |> map { fullSizeData in
@@ -2266,6 +2284,7 @@ public func chatWebpageSnippetPhoto(account: Account, userLocation: MediaResourc
 }
 
 public func chatMessageVideo(postbox: Postbox, userLocation: MediaResourceUserLocation, videoReference: FileMediaReference, synchronousLoad: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(videoReference.abstract) { return blankDisplayMappedThumbnail() }
     return mediaGridMessageVideo(postbox: postbox, userLocation: userLocation, videoReference: videoReference, synchronousLoad: synchronousLoad)
 }
 
@@ -2295,6 +2314,7 @@ private func chatSecretMessageVideoData(account: Account, userLocation: MediaRes
 }
 
 public func chatSecretMessageVideo(account: Account, userLocation: MediaResourceUserLocation, videoReference: FileMediaReference, synchronousLoad: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(videoReference.abstract) { return blankDisplayMappedThumbnail() }
     let signal = chatSecretMessageVideoData(account: account, userLocation: userLocation, fileReference: videoReference, synchronousLoad: synchronousLoad)
     
     return signal
@@ -2457,6 +2477,7 @@ public func drawImage(context: CGContext, image: CGImage, orientation: UIImage.O
 }
 
 public func chatMessageImageFile(account: Account, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, thumbnail: Bool, fetched: Bool = false, autoFetchFullSizeThumbnail: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) { return blankDisplayMappedThumbnail() }
     let signal: Signal<Tuple3<Data?, String?, Bool>, NoError>
     if thumbnail {
         signal = chatMessageImageFileThumbnailDatas(account: account, userLocation: userLocation, fileReference: fileReference, autoFetchFullSizeThumbnail: true)
@@ -2601,6 +2622,7 @@ public func chatMessageImageFile(account: Account, userLocation: MediaResourceUs
 }
 
 public func instantPageImageFile(account: Account, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, fetched: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if VideoRawExportPolicy.requiresComposition(fileReference.abstract) { return blankDisplayMappedThumbnail() }
     return chatMessageFileDatas(account: account, userLocation: userLocation, fileReference: fileReference, progressive: false, fetched: fetched)
     |> map { value in
         let fullSizePath = value._1
@@ -3091,6 +3113,7 @@ private func drawAlbumArtPlaceholder(into c: CGContext, arguments: TransformImag
 }
 
 public func playerAlbumArt(engine: TelegramEngine, fileReference: FileMediaReference?, albumArt: SharedMediaPlaybackAlbumArt?, thumbnail: Bool, overlayColor: UIColor? = nil, emptyColor: UIColor? = nil, drawPlaceholderWhenEmpty: Bool = true, attemptSynchronously: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
+    if fileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false { return blankDisplayMappedThumbnail() }
     let postbox = engine.account.postbox
     var fileArtworkData: Signal<Data?, NoError> = .single(nil)
     if let fileReference = fileReference {

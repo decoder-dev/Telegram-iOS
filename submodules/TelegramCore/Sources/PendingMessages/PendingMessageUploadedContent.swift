@@ -138,6 +138,16 @@ func messageContentToUpload(accountPeerId: PeerId, network: Network, postbox: Po
 }
 
 func messageContentToUpload(accountPeerId: PeerId, network: Network, postbox: Postbox, auxiliaryMethods: AccountAuxiliaryMethods, transformOutgoingMessageMedia: TransformOutgoingMessageMedia?, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, forceReupload: Bool, isGrouped: Bool, passFetchProgress: Bool, forceNoBigParts: Bool, peerId: PeerId, messageId: MessageId?, attributes: [MessageAttribute], text: String, media: [Media], mediaReference: AnyMediaReference? = nil) -> MessageContentToUpload {
+    let isSecretChat = peerId.namespace == Namespaces.Peer.SecretChat
+    let hasEnclosingLayout = VideoRawExportPolicy.hasLegacyMarker(attributes) || (mediaReference.map { VideoRawExportPolicy.requiresComposition($0) } ?? false)
+    if hasEnclosingLayout || media.contains(where: { VideoRawExportPolicy.requiresComposition($0) }) {
+        // mediaContentToUpload sends the first element. Never bless a plain
+        // first file with another element's layout or a parent's legacy marker.
+        guard media.count == 1, let selected = media.first as? TelegramMediaFile,
+              fileAttributesCarryVideoLayout(selected.attributes), canUploadVideoFile(selected, isSecretChat: isSecretChat) else {
+            return .signal(.fail(.generic), .media)
+        }
+    }
     var contextResult: OutgoingChatContextResultMessageAttribute?
     var autoremoveMessageAttribute: AutoremoveTimeoutMessageAttribute?
     var autoclearMessageAttribute: AutoclearTimeoutMessageAttribute?
@@ -274,6 +284,9 @@ func mediaContentToUpload(accountPeerId: PeerId, network: Network, postbox: Post
             return uploadedMediaImageContent(network: network, postbox: postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messageMediaPreuploadManager: messageMediaPreuploadManager, forceReupload: forceReupload, peerId: peerId, image: image, messageId: messageId, text: text, attributes: attributes, autoremoveMessageAttribute: autoremoveMessageAttribute, autoclearMessageAttribute: autoclearMessageAttribute, auxiliaryMethods: auxiliaryMethods)
         }
     } else if let file = media as? TelegramMediaFile {
+        if !canUploadVideoFile(file, isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) {
+            return .fail(.generic)
+        }
         if BananaAnonymousStickers.appliesTo(file: file, peerId: peerId) {
             return uploadedMediaFileContent(network: network, postbox: postbox, auxiliaryMethods: auxiliaryMethods, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messageMediaPreuploadManager: messageMediaPreuploadManager, forceReupload: true, isGrouped: isGrouped, isPaid: false, passFetchProgress: passFetchProgress, forceNoBigParts: forceNoBigParts, peerId: peerId, messageId: messageId, text: text, attributes: attributes, autoremoveMessageAttribute: autoremoveMessageAttribute, autoclearMessageAttribute: autoclearMessageAttribute, file: file)
         }
@@ -1108,7 +1121,59 @@ private func uploadedMediaImageContent(network: Network, postbox: Postbox, trans
     }
 }
 
-func inputDocumentAttributesFromFileAttributes(_ fileAttributes: [TelegramMediaFileAttribute]) -> [Api.DocumentAttribute] {
+// On the current layer the server expects the old constructor. Once the complete
+// layer migration is active this serializes the official flag-6 metadata.
+func inputDocumentVideoAttribute(flags: Int32, duration: Double, w: Int32, h: Int32, preloadPrefixSize: Int32?, videoStartTs: Double?, videoCodec: String?, displayMetadata: TelegramMediaVideoDisplayMetadata?, apiLayer: UInt = Serialization().currentLayer()) -> Api.DocumentAttribute {
+    let baseFlags = flags & ~(1 << 6)
+    if apiLayer >= 239 {
+        let apiDisplayMetadata = displayMetadata.flatMap {
+            !$0.isMalformed && !$0.events.isEmpty && $0.events.count <= TelegramMediaVideoDisplayMetadata.maximumEventCount && (baseFlags & 1) != 0 ? $0.apiDisplayMetadata : nil
+        }
+        return .documentAttributeVideo(.init(flags: baseFlags | (apiDisplayMetadata != nil ? 1 << 6 : 0), duration: duration, w: w, h: h, preloadPrefixSize: preloadPrefixSize, videoStartTs: videoStartTs, videoCodec: videoCodec, displayMetadata: apiDisplayMetadata))
+    }
+    return .documentAttributeVideoLegacy(.init(flags: baseFlags, duration: duration, w: w, h: h, preloadPrefixSize: preloadPrefixSize, videoStartTs: videoStartTs, videoCodec: videoCodec))
+}
+
+/// Do not reupload a dual-video file as a plain square/circle by dropping its
+/// metadata. Secret-chat layers are separate and do not have this attribute.
+func canUploadVideoDisplayMetadata(_ attributes: [TelegramMediaFileAttribute], isSecretChat: Bool, apiLayer: UInt = Serialization().currentLayer()) -> Bool {
+    var videoCount = 0
+    var hasLayout = false
+    var conflictingMediaType = false
+    for attribute in attributes {
+        switch attribute {
+        case .Animated, .Audio, .Sticker, .CustomEmoji: conflictingMediaType = true
+        default: break
+        }
+        guard case let .Video(_, _, flags, _, _, _, metadata) = attribute else { continue }
+        videoCount += 1
+        if let metadata {
+            hasLayout = true
+            guard apiLayer >= 239, !isSecretChat, flags.contains(.instantRoundVideo),
+                  !metadata.isMalformed, !metadata.events.isEmpty,
+                  metadata.events.count <= TelegramMediaVideoDisplayMetadata.maximumEventCount else {
+                return false
+            }
+        }
+    }
+    return !hasLayout || (videoCount == 1 && !conflictingMediaType)
+}
+
+func fileAttributesCarryVideoLayout(_ attributes: [TelegramMediaFileAttribute]) -> Bool {
+    attributes.contains {
+        if case let .Video(_, _, _, _, _, _, metadata) = $0 { return metadata != nil }
+        return false
+    }
+}
+
+/// A legacy parent/alternative marker alone is not enough to upload bare bytes:
+/// the *selected* file must carry its own encodable official layout.
+func canUploadVideoFile(_ file: TelegramMediaFile, isSecretChat: Bool, apiLayer: UInt = Serialization().currentLayer()) -> Bool {
+    guard canUploadVideoDisplayMetadata(file.attributes, isSecretChat: isSecretChat, apiLayer: apiLayer) else { return false }
+    return !VideoRawExportPolicy.requiresComposition(file) || fileAttributesCarryVideoLayout(file.attributes)
+}
+
+func inputDocumentAttributesFromFileAttributes(_ fileAttributes: [TelegramMediaFileAttribute], apiLayer: UInt = Serialization().currentLayer()) -> [Api.DocumentAttribute] {
     var attributes: [Api.DocumentAttribute] = []
     for attribute in fileAttributes {
         switch attribute {
@@ -1139,7 +1204,7 @@ func inputDocumentAttributesFromFileAttributes(_ fileAttributes: [TelegramMediaF
                 attributes.append(.documentAttributeSticker(.init(flags: flags, alt: displayText, stickerset: stickerSet, maskCoords: inputMaskCoords)))
             case .HasLinkedStickers:
                 attributes.append(.documentAttributeHasStickers)
-            case let .Video(duration, size, videoFlags, preloadSize, coverTime, videoCodec):
+            case let .Video(duration, size, videoFlags, preloadSize, coverTime, videoCodec, displayMetadata):
                 var flags: Int32 = 0
                 if videoFlags.contains(.instantRoundVideo) {
                     flags |= (1 << 0)
@@ -1159,7 +1224,7 @@ func inputDocumentAttributesFromFileAttributes(_ fileAttributes: [TelegramMediaF
                 if videoCodec != nil {
                     flags |= (1 << 5)
                 }
-                attributes.append(.documentAttributeVideo(.init(flags: flags, duration: duration, w: Int32(size.width), h: Int32(size.height), preloadPrefixSize: preloadSize, videoStartTs: coverTime, videoCodec: videoCodec)))
+                attributes.append(inputDocumentVideoAttribute(flags: flags, duration: duration, w: Int32(size.width), h: Int32(size.height), preloadPrefixSize: preloadSize, videoStartTs: coverTime, videoCodec: videoCodec, displayMetadata: displayMetadata, apiLayer: apiLayer))
             case let .Audio(isVoice, duration, title, performer, waveform):
                 var flags: Int32 = 0
                 if isVoice {
@@ -1295,7 +1360,7 @@ public func statsCategoryForFileWithAttributes(_ attributes: [TelegramMediaFileA
                 } else {
                     return .audio
                 }
-            case let .Video(_, _, flags, _, _, _):
+            case let .Video(_, _, flags, _, _, _, _):
                 if flags.contains(TelegramMediaVideoFlags.instantRoundVideo) {
                     return .voiceMessages
                 } else {
@@ -1309,17 +1374,23 @@ public func statsCategoryForFileWithAttributes(_ attributes: [TelegramMediaFileA
 }
 
 private func uploadedMediaFileContent(network: Network, postbox: Postbox, auxiliaryMethods: AccountAuxiliaryMethods, transformOutgoingMessageMedia: TransformOutgoingMessageMedia?, messageMediaPreuploadManager: MessageMediaPreuploadManager, forceReupload: Bool, isGrouped: Bool, isPaid: Bool, passFetchProgress: Bool, forceNoBigParts: Bool, peerId: PeerId, messageId: MessageId?, text: String, attributes: [MessageAttribute], autoremoveMessageAttribute: AutoremoveTimeoutMessageAttribute?, autoclearMessageAttribute: AutoclearTimeoutMessageAttribute?, file: TelegramMediaFile) -> Signal<PendingMessageUploadedContentResult, PendingMessageUploadError> {
+    guard canUploadVideoFile(file, isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) else {
+        return .fail(.generic)
+    }
+    let needsComposition = fileAttributesCarryVideoLayout(file.attributes)
+    // A packed upload must keep its own attributes and must not generate or
+    // attach a still/video cover from the uncomposited resource.
     // Fork (Donutgram c7bb578): the same bytes may already be cached as a sent GIF. A GIF converted
     // to a silent video must upload with its own attributes and must not reuse or overwrite that cache.
     let uploadAsBannedGifVideo = file.fileId.namespace == Namespaces.Media.LocalFile && forkIsBannedGifVideo(file)
     let anonymousSticker = BananaAnonymousStickers.appliesTo(file: file, peerId: peerId)
-    let forceReupload = forceReupload || uploadAsBannedGifVideo || anonymousSticker
+    let forceReupload = forceReupload || uploadAsBannedGifVideo || anonymousSticker || needsComposition
     return maybePredownloadedFileResource(postbox: postbox, auxiliaryMethods: auxiliaryMethods, peerId: peerId, resource: file.resource, autoRemove: autoremoveMessageAttribute != nil || autoclearMessageAttribute != nil, forceRefresh: forceReupload)
     |> mapToSignal { result -> Signal<PendingMessageUploadedContentResult, PendingMessageUploadError> in
         var referenceKey: CachedSentMediaReferenceKey?
         switch result {
             case let .media(media, key):
-                if !forceReupload, let file = media as? TelegramMediaFile, let resource = file.resource as? CloudDocumentMediaResource, let fileReference = resource.fileReference {
+                if !forceReupload, let file = media as? TelegramMediaFile, !VideoRawExportPolicy.requiresComposition(file), let resource = file.resource as? CloudDocumentMediaResource, let fileReference = resource.fileReference {
                     var videoCoverSignal: Signal<UploadedMediaThumbnailResult, PendingMessageUploadError> = .single(.none)
                     if let cover = file.videoCover, let resource = cover.representations.first?.resource {
                         let fileReference: AnyMediaReference
@@ -1378,7 +1449,7 @@ private func uploadedMediaFileContent(network: Network, postbox: Postbox, auxili
             case .none:
                 referenceKey = nil
         }
-        if uploadAsBannedGifVideo || anonymousSticker {
+        if uploadAsBannedGifVideo || anonymousSticker || needsComposition {
             referenceKey = nil
         }
         
@@ -1431,7 +1502,7 @@ private func uploadedMediaFileContent(network: Network, postbox: Postbox, auxili
         }
     
         let transform: Signal<UploadedMediaTransform, NoError>
-        if let transformOutgoingMessageMedia = transformOutgoingMessageMedia, let messageId = messageId, !alreadyTransformed {
+        if !needsComposition, let transformOutgoingMessageMedia = transformOutgoingMessageMedia, let messageId = messageId, !alreadyTransformed {
             transform = .single(.pending)
             |> then(transformOutgoingMessageMedia(postbox, network, .standalone(media: file), false)
             |> mapToSignal { mediaReference -> Signal<UploadedMediaTransform, NoError> in
@@ -1507,7 +1578,7 @@ private func uploadedMediaFileContent(network: Network, postbox: Postbox, auxili
                         var thumbnailSignal: Signal<UploadedMediaThumbnailResult, PendingMessageUploadError> = .single(.none)
                         var videoCoverSignal: Signal<UploadedMediaThumbnailResult, PendingMessageUploadError> = .single(.none)
                         
-                        if let media = media as? TelegramMediaFile {
+                        if let media = media as? TelegramMediaFile, !needsComposition, !VideoRawExportPolicy.requiresComposition(media) {
                             if let smallestThumbnail = smallestImageRepresentation(media.previewRepresentations) {
                                 let fileReference: AnyMediaReference
                                 if let partialReference = media.partialReference {

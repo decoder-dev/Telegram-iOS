@@ -22,6 +22,7 @@ table WebpageReference {
 
 table PartialMediaReference_Message {
     message:MessageReference (id: 0);
+    requiresCompositionForRawExport:bool (id: 1);
 }
 
 table PartialMediaReference_WebPage {

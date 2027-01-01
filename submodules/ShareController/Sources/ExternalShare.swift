@@ -12,6 +12,7 @@ import TelegramStringFormatting
 import TelegramIntents
 import ObjectiveC
 import OverlayStatusController
+import SaveToCameraRoll
 import PresentationDataUtils
 
 private var ObjCKey_DeinitWatcher: Int?
@@ -65,6 +66,9 @@ private struct CollectableExternalShareItem {
 }
 
 private func collectExternalShareItems(strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, account: Account, engine: TelegramEngine, collectableItems: [CollectableExternalShareItem]) -> Signal<ExternalShareItemsState, NoError> {
+    guard !collectableItems.contains(where: { $0.mediaReference.map(VideoRawExportPolicy.requiresComposition) ?? false }) else {
+        return .single(.done([]))
+    }
     var signals: [Signal<ExternalShareItemStatus, NoError>] = []
     let authorsPeerIds = collectableItems.compactMap { $0.author }
     let authorsPromise = Promise<[EnginePeer.Id: String]>()
@@ -343,6 +347,19 @@ private final class DeinitWatcher: NSObject {
 /// loading indicator the user can cancel. `completion` gets the system sheet's result: the activity chosen, if any, and
 /// whether it completed.
 public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool = false, completion: ((UIActivity.ActivityType?, Bool) -> Void)? = nil) {
+    // Check the whole selection before resolving URLs, downloading resources or staging a
+    // single file. Do not silently share the remaining items of a mixed selection.
+    let requiresComposition: Bool
+    switch subject {
+    case let .messages(messages): requiresComposition = messages.contains(where: VideoRawExportPolicy.requiresComposition)
+    case let .media(reference, _): requiresComposition = VideoRawExportPolicy.requiresComposition(reference)
+    default: requiresComposition = false
+    }
+    if requiresComposition {
+        presentVideoExportUnavailable(context: context)
+        completion?(nil, false)
+        return
+    }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let (collectableItems, messageUrl) = collectableExternalShareItems(context: context, subject: subject)
     if collectableItems.isEmpty {

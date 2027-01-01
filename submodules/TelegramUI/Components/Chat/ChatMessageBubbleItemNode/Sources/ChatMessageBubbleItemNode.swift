@@ -174,6 +174,17 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
         
         var isFile = false
         inner: for media in messageMedia {
+            // Only the dedicated round-video node may display a composition; unrelated media node types
+            // (including paid wrappers, animation/sticker/document paths) must not show the raw atlas.
+            if VideoRawExportPolicy.requiresComposition(media) || VideoRawExportPolicy.hasLegacyMarker(message.attributes) {
+                if let file = media as? TelegramMediaFile, file.isInstantVideo && !file.isSticker && !file.isVideoSticker && !file.isAnimated && !file.isVoice && !file.isMusic {
+                    // The round player checks all attributes and owns invalid-map placeholders.
+                } else {
+                    isUnsupportedMedia = true
+                    needReactions = false
+                    continue inner
+                }
+            }
             if let media = media as? TelegramMediaPaidContent {
                 var index = 0
                 for _ in media.extendedMedia {
@@ -9064,6 +9075,14 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     override public func updateStickerSettings(forceStopAnimations: Bool) {
         self.forceStopAnimations = forceStopAnimations
         self.updateVisibility(isScroll: false)
+    }
+
+    override public func updateRoundVideoAutoplaySuspended(_ isSuspended: Bool) {
+        for contentNode in self.contentNodes {
+            if let contentNode = contentNode as? ChatMessageInstantVideoBubbleContentNode {
+                contentNode.interactiveVideoNode.isAutoplaySuspended = isSuspended
+            }
+        }
     }
     
     private func toggleSummarization() {

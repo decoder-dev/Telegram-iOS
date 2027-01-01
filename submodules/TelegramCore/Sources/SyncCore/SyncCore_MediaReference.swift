@@ -2,6 +2,9 @@ import Postbox
 
 public struct MessageReference: PostboxCoding, Hashable, Equatable {
     public let content: MessageReferenceContent
+    /// This provenance stays with a selected quality/paired file even if it has no
+    /// display attribute of its own. It contains no peer data or media payload.
+    public let requiresCompositionForRawExport: Bool
     
     public var peer: PeerReference? {
         switch content {
@@ -65,11 +68,14 @@ public struct MessageReference: PostboxCoding, Hashable, Equatable {
         }
     }
     
-    init(content: MessageReferenceContent) {
+    init(content: MessageReferenceContent, requiresCompositionForRawExport: Bool = false) {
+        self.requiresCompositionForRawExport = requiresCompositionForRawExport
         self.content = content
     }
     
     public init(_ message: Message) {
+        self.requiresCompositionForRawExport = VideoRawExportPolicy.hasLegacyMarker(message.attributes)
+            || message.media.contains(where: VideoRawExportPolicy.requiresComposition)
         if message.id.namespace != Namespaces.Message.Local, let peer = message.peers[message.id.peerId], let inputPeer = PeerReference(peer) {
             let author: PeerReference?
             if let peer = message.author {
@@ -84,6 +90,7 @@ public struct MessageReference: PostboxCoding, Hashable, Equatable {
     }
     
     public init(peer: Peer, author: Peer?, id: MessageId, timestamp: Int32, incoming: Bool, secret: Bool, threadId: Int64?) {
+        self.requiresCompositionForRawExport = false
         if let inputPeer = PeerReference(peer) {
             let a: PeerReference?
             if let peer = author {
@@ -98,10 +105,12 @@ public struct MessageReference: PostboxCoding, Hashable, Equatable {
     }
     
     public init(decoder: PostboxDecoder) {
+        self.requiresCompositionForRawExport = decoder.decodeBoolForKey("rve", orElse: false)
         self.content = decoder.decodeObjectForKey("c", decoder: { MessageReferenceContent(decoder: $0) }) as! MessageReferenceContent
     }
     
     public func encode(_ encoder: PostboxEncoder) {
+        if self.requiresCompositionForRawExport { encoder.encodeBool(true, forKey: "rve") }
         encoder.encodeObject(self.content, forKey: "c")
     }
 }

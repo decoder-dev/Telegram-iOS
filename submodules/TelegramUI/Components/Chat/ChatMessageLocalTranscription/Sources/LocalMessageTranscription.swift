@@ -418,7 +418,7 @@ public final class LocalMessageTranscription {
             switch attribute {
             case let .Audio(_, duration, _, _, _):
                 return Double(duration)
-            case let .Video(duration, _, _, _, _, _):
+            case let .Video(duration, _, _, _, _, _, _):
                 return duration
             default:
                 break

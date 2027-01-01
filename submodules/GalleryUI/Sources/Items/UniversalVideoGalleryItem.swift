@@ -1696,7 +1696,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                 }
                 if let file = file {
                     for attribute in file.attributes {
-                        if case let .Video(duration, _, _, _, _, _) = attribute, duration >= 30 {
+                        if case let .Video(duration, _, _, _, _, _, _) = attribute, duration >= 30 {
                             hintSeekable = true
                             break
                         }
@@ -3706,7 +3706,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                             }
                             if displayDebugInfo, let content = item.content as? HLSVideoContent, let qualitySet = HLSQualitySet(baseFile: content.fileReference, codecConfiguration: HLSCodecConfiguration(context: strongSelf.context)), let qualityFile = qualitySet.qualityFiles[quality] {
                                 for attribute in qualityFile.media.attributes {
-                                    if case let .Video(_, _, _, _, _, videoCodec) = attribute, let videoCodec {
+                                    if case let .Video(_, _, _, _, _, videoCodec, _) = attribute, let videoCodec {
                                         qualityDebugText += " \(videoCodec)"
                                         if videoCodec == "av1" || videoCodec == "av01" {
                                             qualityDebugText += internal_isHardwareAv1Supported ? " (HW)" : " (SW)"
@@ -3740,7 +3740,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     }
                 }
             } else {
-                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
+                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, !VideoRawExportPolicy.requiresComposition(message), !VideoRawExportPolicy.requiresComposition(file), message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
                     items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Gallery_MenuSaveToGallery, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { c, _ in
                         guard let self else {
                             c?.dismiss(result: .default, completion: nil)
@@ -3887,7 +3887,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     })))
                 }
                 
-                if let (message, file, _) = strongSelf.contentInfo(), let file, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                if let (message, file, _) = strongSelf.contentInfo(), let file, !VideoRawExportPolicy.requiresComposition(message), !VideoRawExportPolicy.requiresComposition(file), !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
                     let context = strongSelf.context
                     items.append(.action(ContextMenuActionItem(text: (ForkPresentationLanguage.prefersRussianStrings ? "Копировать кадр" : "Copy frame"), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
                         f(.default)
@@ -3932,7 +3932,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     })))
                 }
                 
-                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
+                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, !VideoRawExportPolicy.requiresComposition(message), message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
                     let context = strongSelf.context
                     var videoReference: AnyMediaReference?
                     if let video = image.video {

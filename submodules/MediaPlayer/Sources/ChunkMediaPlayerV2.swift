@@ -251,9 +251,23 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     #endif
     
     private let renderSynchronizer: AVSampleBufferRenderSynchronizer
-    private var videoRenderer: AVSampleBufferDisplayLayer
+    private let videoRenderer: AVSampleBufferDisplayLayer?
+    private let frameOutput: MediaPlayerFrameOutput?
     private var audioRenderer: AVSampleBufferAudioRenderer?
     
+    /// Where video samples go: the display layer (its sample buffer renderer from iOS 17) or the frame output.
+    private var videoTarget: AVQueuedSampleBufferRendering {
+        if let frameOutput = self.frameOutput {
+            return frameOutput
+        }
+        let videoRenderer = self.videoRenderer!
+        if #available(iOS 17.0, *) {
+            return videoRenderer.sampleBufferRenderer
+        } else {
+            return videoRenderer
+        }
+    }
+
     private var didNotifySentVideoFrames: Bool = false
     
     private var partsState = ChunkMediaPlayerPartsState(duration: nil, content: .parts([]))
@@ -398,8 +412,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.renderSynchronizer = AVSampleBufferRenderSynchronizer()
         self.renderSynchronizer.setRate(0.0, time: CMTime(seconds: 0.0, preferredTimescale: 44000))
         
-        assert(!video || playerNode?.videoLayer != nil)
-        self.videoRenderer = playerNode?.videoLayer ?? AVSampleBufferDisplayLayer()
+        self.frameOutput = playerNode?.frameOutput
+        assert(!video || playerNode?.videoLayer != nil || playerNode?.frameOutput != nil)
+        self.videoRenderer = playerNode?.frameOutput == nil ? (playerNode?.videoLayer ?? AVSampleBufferDisplayLayer()) : nil
         
         switch source {
         case let .externalParts(partsState):
@@ -423,12 +438,14 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         })
         
         // An audio-only stream must never wait for preroll from an empty video layer.
-        if video {
+        if video, let videoRenderer = self.videoRenderer {
             if #available(iOS 17.0, *) {
-                self.renderSynchronizer.addRenderer(self.videoRenderer.sampleBufferRenderer)
+                self.renderSynchronizer.addRenderer(videoRenderer.sampleBufferRenderer)
             } else {
-                self.renderSynchronizer.addRenderer(self.videoRenderer)
+                self.renderSynchronizer.addRenderer(videoRenderer)
             }
+        } else if let frameOutput {
+            frameOutput.setTimebase(self.renderSynchronizer.timebase)
         }
     }
     
@@ -437,16 +454,12 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.updateTimer?.invalidate()
         self.audioSessionDisposable?.dispose()
         
-        if #available(iOS 17.0, *) {
-            self.videoRenderer.sampleBufferRenderer.stopRequestingMediaData()
-        } else {
-            self.videoRenderer.stopRequestingMediaData()
-        }
+        self.videoTarget.stopRequestingMediaData()
         
         // Conservatively release AVSampleBufferDisplayLayer reference on main thread to prevent deadlock
         let videoRenderer = self.videoRenderer
         Queue.mainQueue().after(1.0, {
-            let _ = videoRenderer.masksToBounds
+            let _ = videoRenderer?.masksToBounds
         })
         
         if let audioRenderer = self.audioRenderer {
@@ -991,6 +1004,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         let finishingRound = self.isRoundVideo && reachedEnd && !isTooShortToPlay
         if !finishingRound && (effectiveRate != 0.0 || needsAudioPrimer || (isTooShortToPlay && self.isPlaying)) {
             self.triggerRequestMediaData(now: now)
+        } else if let frameOutput, frameOutput.needsFrameForStandingClock {
+            self.triggerRequestMediaData(now: now, audio: false)
         }
         
         if isBuffering || waitingForAudio {
@@ -1242,11 +1257,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.updateInternalState()
         
         self.videoIsRequestingMediaData = false
-        if #available(iOS 17.0, *) {
-            self.videoRenderer.sampleBufferRenderer.stopRequestingMediaData()
-        } else {
-            self.videoRenderer.stopRequestingMediaData()
-        }
+        self.videoTarget.stopRequestingMediaData()
         if let audioRenderer = self.audioRenderer {
             self.audioIsRequestingMediaData = false
             audioRenderer.stopRequestingMediaData()
@@ -1269,11 +1280,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                 }
                 
                 if self.seekId == seekId {
-                    if #available(iOS 17.0, *) {
-                        self.videoRenderer.sampleBufferRenderer.flush()
-                    } else {
-                        self.videoRenderer.flush()
-                    }
+                    self.videoTarget.flush()
                     if let audioRenderer = self.audioRenderer {
                         audioRenderer.flush()
                     }
@@ -1343,20 +1350,15 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         return seconds.isFinite ? seconds : 0.0
     }
 
-    private func triggerRequestMediaData(now: Double) {
+    private func triggerRequestMediaData(now: Double, audio: Bool = true) {
         let loadedPartsMediaData = self.loadedPartsMediaData
 
         if self.videoEnabled, !self.videoIsRequestingMediaData, now >= self.videoRearmNotBefore {
             self.videoIsRequestingMediaData = true
             
-            let videoTarget: AVQueuedSampleBufferRendering
-            if #available(iOS 17.0, *) {
-                videoTarget = self.videoRenderer.sampleBufferRenderer
-            } else {
-                videoTarget = self.videoRenderer
-            }
+            let videoTarget = self.videoTarget
         
-            let didNotifySentVideoFrames = self.didNotifySentVideoFrames
+            let didNotifySentVideoFrames = self.didNotifySentVideoFrames || self.frameOutput != nil
             let seekId = self.seekId
             let onVideoSampleBuffer = self.onVideoSampleBuffer
             videoTarget.stopRequestingMediaData()
@@ -1411,7 +1413,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             })
         }
         
-        if !self.drainingRoundAudio, !self.audioIsRequestingMediaData, now >= self.audioRearmNotBefore, let audioRenderer = self.audioRenderer {
+        if audio, !self.drainingRoundAudio, !self.audioIsRequestingMediaData, now >= self.audioRearmNotBefore, let audioRenderer = self.audioRenderer {
             self.audioIsRequestingMediaData = true
             let loadedPartsMediaData = self.loadedPartsMediaData
             let audioTarget = audioRenderer

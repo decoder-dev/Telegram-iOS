@@ -302,7 +302,13 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             }, commit: { output in
                 let media = output.media(resource: LocalFileMediaResource(fileId: 1, size: output.size), previewRepresentations: [])
                 let asset = AVURLAsset(url: URL(fileURLWithPath: output.path))
+                let containsShapeMetadata = media.attributes.contains { attribute in
+                    if case let .Video(_, _, _, _, _, _, value) = attribute { return value != nil }
+                    return false
+                }
                 let evidence: [String: Any] = [
+                    "hasDisplayMetadata": containsShapeMetadata,
+                    "videoTrackCount": asset.tracks(withMediaType: .video).count,
                     "round": media.isInstantVideo, "duration": output.duration,
                     "width": output.dimensions.width, "height": output.dimensions.height,
                     "audio": !asset.tracks(withMediaType: .audio).isEmpty, "size": output.size,

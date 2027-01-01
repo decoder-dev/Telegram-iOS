@@ -885,6 +885,9 @@ public func standaloneSendMessage(account: Account, peerId: PeerId, text: String
                         }
                     }
             case let .file(data, mimeType, attributes):
+                guard canUploadVideoDisplayMetadata(attributes, isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) else {
+                    return .fail(.generic)
+                }
                 content = uploadedFile(account: account, data: data, mimeType: mimeType, attributes: attributes)
                     |> mapError { _ -> StandaloneSendMessageError in return .generic }
                     |> map { next -> StandaloneSendMessageEvent in

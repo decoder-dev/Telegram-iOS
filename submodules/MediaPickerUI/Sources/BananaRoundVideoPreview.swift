@@ -7,6 +7,8 @@ import Photos
 import TelegramCore
 import TelegramPresentationData
 import MediaEditor
+import DualRoundVideoModel
+import DualRoundVideoMessageData
 
 /// An already encoded local MP4. The consumer takes ownership of its path only when it
 /// returns true. The preview deletes it on every other terminal path.
@@ -16,9 +18,10 @@ public struct BananaRoundVideoOutput {
     public let dimensions: PixelDimensions
     public let size: Int64
     public let thumbnail: Data?
+    public let displayMetadata: TelegramMediaVideoDisplayMetadata?
 
     public func media(resource: LocalFileMediaResource, previewRepresentations: [TelegramMediaImageRepresentation]) -> TelegramMediaFile {
-        return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: "video/mp4", size: size, attributes: [.FileName(fileName: "video.mp4"), .Video(duration: duration, size: dimensions, flags: [.instantRoundVideo], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: [])
+        return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: "video/mp4", size: size, attributes: [.FileName(fileName: "video.mp4"), .Video(duration: duration, size: dimensions, flags: [.instantRoundVideo], preloadSize: nil, coverTime: nil, videoCodec: nil, displayMetadata: self.displayMetadata)], alternativeRepresentations: [])
     }
 }
 
@@ -50,9 +53,32 @@ private final class BananaRoundTrimSlider: UISlider {
 private final class BananaRoundPlayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { self.layer as! AVPlayerLayer }
+    var shape: DualRoundVideoShape = .circle {
+        didSet { if oldValue != self.shape { self.setNeedsLayout() } }
+    }
+    private var previousBounds = CGRect.null
+    private var previousShape: DualRoundVideoShape?
+    private let outline = CAShapeLayer()
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        self.layer.cornerRadius = min(self.bounds.width, self.bounds.height) * 0.5
+        guard self.previousBounds != self.bounds || self.previousShape != self.shape else { return }
+        self.previousBounds = self.bounds
+        self.previousShape = self.shape
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if self.shape == .circle {
+            self.layer.mask = nil
+            self.layer.cornerRadius = min(self.bounds.width, self.bounds.height) * 0.5
+        } else {
+            let canvas = CGRect(origin: .zero, size: self.bounds.size)
+            let square = DualRoundVideoLayout.square(in: canvas)
+            self.layer.cornerRadius = 0
+            self.outline.frame = canvas
+            self.outline.path = self.shape.profile.path(center: CGPoint(x: canvas.midX, y: canvas.midY), radius: square.width * 0.5)
+            self.layer.mask = self.outline
+        }
+        CATransaction.commit()
     }
 }
 
@@ -61,6 +87,8 @@ private final class BananaRoundPlayerView: UIView {
 public final class BananaRoundVideoPreview: UIView {
     private let russian: Bool
     private let commit: (BananaRoundVideoOutput) -> Bool
+    private let shapeButton = UIButton(type: .system)
+    private let canChooseShape: () -> Bool
     private let onCancel: (() -> Void)?
     private let validate: () -> Bool
     private var playRequest = 0
@@ -93,8 +121,45 @@ public final class BananaRoundVideoPreview: UIView {
 
     private func tr(_ en: String, _ ru: String) -> String { self.russian ? ru : en }
 
-    public init(presentationData: PresentationData, onCancel: (() -> Void)? = nil, validate: @escaping () -> Bool = { true }, commit: @escaping (BananaRoundVideoOutput) -> Bool) {
+    private func shapeName(_ shape: DualRoundVideoShape) -> String {
+        switch shape {
+        case .circle: return self.tr("Circle", "Круг")
+        case .heart: return self.tr("Heart", "Сердце")
+        case .hexagon: return self.tr("Hexagon", "Шестиугольник")
+        case .squircle: return self.tr("Rounded square", "Скруглённый квадрат")
+        }
+    }
+
+    @available(iOS 17.0, *)
+    private func setUpShapeMenu() {
+        let selected = self.playerView.shape
+        let name = self.shapeName(selected)
+        let title = self.tr("Shape", "Форма")
+        self.shapeButton.setTitle(title + ": " + name, for: .normal)
+        self.shapeButton.accessibilityLabel = title
+        self.shapeButton.accessibilityValue = name
+        self.playerView.accessibilityValue = name
+        self.shapeButton.menu = UIMenu(title: title, children: DualRoundVideoShape.allCases.map { shape in
+            UIAction(title: self.shapeName(shape), state: shape == selected ? .on : .off) { [weak self] _ in
+                guard let self, !self.cancelled, self.export == nil else { return }
+                // Capability and account entitlements can change while UIKit is displaying its menu.
+                guard shape == .circle || self.canChooseShape() else {
+                    self.playerView.shape = .circle
+                    self.setUpShapeMenu()
+                    self.shapeButton.isHidden = true
+                    UIAccessibility.post(notification: .announcement, argument: self.tr("Shapes are unavailable. Circle selected.", "Формы недоступны. Выбран круг."))
+                    return
+                }
+                self.playerView.shape = shape
+                self.setUpShapeMenu()
+            }
+        })
+        self.shapeButton.showsMenuAsPrimaryAction = true
+    }
+
+    public init(presentationData: PresentationData, canChooseShape: @escaping () -> Bool = { false }, onCancel: (() -> Void)? = nil, validate: @escaping () -> Bool = { true }, commit: @escaping (BananaRoundVideoOutput) -> Bool) {
         self.russian = String(presentationData.strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru"
+        self.canChooseShape = { BananaGalleryShapeSanitizer.nativeExportVerified && TelegramMediaVideoDisplayMetadata.supportsOutgoingShapes && canChooseShape() }
         self.commit = commit
         self.onCancel = onCancel
         self.validate = validate
@@ -169,6 +234,17 @@ public final class BananaRoundVideoPreview: UIView {
             preferredWidth
         ])
         stack.addArrangedSubview(container)
+        if #available(iOS 17.0, *), self.canChooseShape() {
+            self.playerView.accessibilityLabel = self.tr("Video preview", "Предпросмотр видео")
+            self.shapeButton.setTitleColor(accent, for: .normal)
+            self.shapeButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
+            self.shapeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            self.shapeButton.titleLabel?.numberOfLines = 0
+            self.shapeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            self.shapeButton.accessibilityIdentifier = "banana.roundVideo.shape"
+            self.setUpShapeMenu()
+            stack.addArrangedSubview(self.shapeButton)
+        }
 
         for label in [self.startLabel, self.endLabel, self.statusLabel] {
             label.font = .preferredFont(forTextStyle: .body)
@@ -400,6 +476,11 @@ public final class BananaRoundVideoPreview: UIView {
             self.fail(self.tr("Video messages are not available in this chat now.", "Сейчас кружки недоступны в этом чате."))
             return
         }
+        let selectedShape = self.playerView.shape
+        guard selectedShape == .circle || self.canChooseShape() else {
+            self.fail(self.tr("This shape is no longer available. Cancel and choose Circle.", "Эта форма больше недоступна. Нажмите «Отмена» и выберите круг."))
+            return
+        }
         self.pausePreview()
         let original = CGRect(origin: .zero, size: track.naturalSize)
         let oriented = original.applying(track.preferredTransform).standardized
@@ -425,6 +506,12 @@ public final class BananaRoundVideoPreview: UIView {
         composition.renderSize = dimensions
         composition.frameDuration = CMTime(value: 1, timescale: 30)
         composition.instructions = [instruction]
+        if selectedShape != .circle {
+            guard BananaGalleryShapeSanitizer.install(shape: selectedShape, on: composition) else {
+                self.fail(self.tr("Could not prepare this video shape. Nothing was sent.", "Не удалось подготовить форму. Ничего не отправлено."))
+                return
+            }
+        }
         session.videoComposition = composition
         session.audioMix = self.audioMix
         session.timeRange = CMTimeRange(start: CMTime(seconds: trimStart, preferredTimescale: 600), end: CMTime(seconds: trimEnd, preferredTimescale: 600))
@@ -437,6 +524,7 @@ public final class BananaRoundVideoPreview: UIView {
         session.metadata = []
         session.metadataItemFilter = .forSharing()
         session.fileLengthLimit = Self.maximumBytes
+        self.shapeButton.isEnabled = false
         self.export = session
         self.outputURL = url
         self.startSlider.isEnabled = false
@@ -450,7 +538,8 @@ public final class BananaRoundVideoPreview: UIView {
             var result: BananaRoundVideoOutput?
             if session.status == .completed {
                 let output = AVURLAsset(url: url)
-                if let video = output.tracks(withMediaType: .video).first {
+                let videoTracks = output.tracks(withMediaType: .video)
+                if videoTracks.count == 1, let video = videoTracks.first {
                     let size = video.naturalSize.applying(video.preferredTransform)
                     let width = abs(size.width).rounded()
                     let height = abs(size.height).rounded()
@@ -461,11 +550,20 @@ public final class BananaRoundVideoPreview: UIView {
                        (!requiresAudio || !output.tracks(withMediaType: .audio).isEmpty),
                        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                        let fileSize = attributes[.size] as? NSNumber, fileSize.int64Value > 0, fileSize.int64Value <= Self.maximumBytes {
-                        let generator = AVAssetImageGenerator(asset: output)
-                        generator.appliesPreferredTrackTransform = true
-                        generator.maximumSize = CGSize(width: 240, height: 240)
-                        let thumbnail = (try? generator.copyCGImage(at: .zero, actualTime: nil)).flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) }
-                        result = BananaRoundVideoOutput(path: url.path, duration: duration, dimensions: PixelDimensions(width: Int32(width), height: Int32(height)), size: fileSize.int64Value, thumbnail: thumbnail)
+                        let thumbnail: Data?
+                        if selectedShape == .circle {
+                            let generator = AVAssetImageGenerator(asset: output)
+                            generator.appliesPreferredTrackTransform = true
+                            generator.maximumSize = CGSize(width: 240, height: 240)
+                            thumbnail = (try? generator.copyCGImage(at: .zero, actualTime: nil)).flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) }
+                        } else {
+                            thumbnail = BananaGalleryShapeSanitizer.thumbnail(fromEncodedURL: url)
+                        }
+                        let events = BananaGalleryVideoShape.events(shape: selectedShape, width: Int32(width), height: Int32(height), tracks: videoTracks.count, timescale: video.naturalTimeScale, duration: duration)
+                        // Never silently downgrade an explicitly chosen shape to an ordinary video message.
+                        if selectedShape == .circle || (events != nil && thumbnail != nil) {
+                            result = BananaRoundVideoOutput(path: url.path, duration: duration, dimensions: PixelDimensions(width: Int32(width), height: Int32(height)), size: fileSize.int64Value, thumbnail: thumbnail, displayMetadata: events.map { TelegramMediaVideoDisplayMetadata($0) })
+                        }
                     }
                 }
             }
@@ -487,6 +585,11 @@ public final class BananaRoundVideoPreview: UIView {
                 guard self.validate() else {
                     try? FileManager.default.removeItem(at: url)
                     self.fail(self.tr("Video message was not sent. Return to the gallery and try again.", "Кружок не отправлен. Вернитесь в галерею и попробуйте снова."))
+                    return
+                }
+                guard selectedShape == .circle || self.canChooseShape() else {
+                    try? FileManager.default.removeItem(at: url)
+                    self.fail(self.tr("This shape is no longer available. Video message was not sent.", "Эта форма больше недоступна. Видеосообщение не отправлено."))
                     return
                 }
                 if let result, self.commit(result) {

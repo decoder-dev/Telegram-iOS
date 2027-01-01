@@ -1518,6 +1518,91 @@ public final class PostboxDecoder {
         }
     }
     
+    /// Validate field framing before a custom record decoder reads fixed-size fields.
+    /// Uses a private cursor: a failed probe must not advance the enclosing record.
+    private func visitBoundedFieldSpans(_ visit: (Int, Int, ValueType, Int, Int) -> Bool) -> Bool {
+        let bytes = self.buffer.memory.assumingMemoryBound(to: Int8.self)
+        let limit = self.buffer.length
+        var cursor = 0
+        while cursor < limit {
+            let keyLength = Int(bytes[cursor])
+            cursor += 1
+            guard keyLength >= 0, keyLength < limit - cursor else { return false }
+            let keyStart = cursor
+            cursor += keyLength
+            guard let type = ValueType(rawValue: bytes[cursor]) else { return false }
+            cursor += 1
+            let start = cursor
+            switch type {
+            case .ObjectArray, .ObjectDictionary, .BytesArray, .StringArray:
+                guard limit - start >= 4 else { return false }
+                var count: Int32 = 0
+                memcpy(&count, bytes + start, 4)
+                guard count >= 0 else { return false }
+            default:
+                break
+            }
+            guard Self.skipValue(bytes, offset: &cursor, length: limit, valueType: type),
+                  visit(keyStart, keyLength, type, start, cursor) else { return false }
+        }
+        return true
+    }
+
+    public func hasValidFieldSpans() -> Bool {
+        return self.visitBoundedFieldSpans { _, _, _, _, _ in true }
+    }
+
+    /// Nil means a genuinely missing/explicit-nil field. Wrong types, duplicate
+    /// fields or invalid spans retain the caller's invalid-presence marker.
+    public func decodeBoundedOptionalObjectForKey<T>(_ key: String, malformed: @autoclosure () -> T, decoder: (PostboxDecoder) -> T) -> T? {
+        let keyBytes = Array(key.utf8)
+        var found = false
+        var objectRange: Range<Int>?
+        let valid = keyBytes.withUnsafeBytes { target in
+            self.visitBoundedFieldSpans { keyStart, keyLength, type, start, end in
+                guard keyLength == target.count,
+                      keyLength == 0 || memcmp(self.buffer.memory + keyStart, target.baseAddress!, keyLength) == 0 else { return true }
+                guard !found else { return false }
+                found = true
+                switch type {
+                case .Nil: return true
+                case .Object:
+                    objectRange = start + 8 ..< end
+                    return true
+                default: return false
+                }
+            }
+        }
+        guard valid else { return malformed() }
+        guard let range = objectRange else { return nil }
+        return decoder(PostboxDecoder(buffer: ReadBuffer(memory: self.buffer.memory + range.lowerBound, length: range.count, freeWhenDone: false)))
+    }
+
+    /// A bounded, all-or-nothing ObjectArray decode. Check count and each element's
+    /// byte span before allocating or constructing its decoder. No existing callers
+    /// change behavior; metadata readers can impose their own protocol limit.
+    public func decodeBoundedObjectArrayWithCustomDecoderForKey<T>(_ key: String, maximumCount: Int, decoder: (PostboxDecoder) throws -> T) throws -> [T]? {
+        guard maximumCount >= 0,
+              PostboxDecoder.positionOnKey(self.buffer.memory, offset: &self.offset, maxOffset: self.buffer.length, length: self.buffer.length, key: key, valueType: .ObjectArray),
+              let count = self.readLengthIfValid(), count <= maximumCount,
+              self.canHold(count: count, minimumElementSize: 8) else {
+            return nil
+        }
+        var array: [T] = []
+        array.reserveCapacity(count)
+        for _ in 0 ..< count {
+            // Type hash is recorded on the wire, but custom decoders choose the type.
+            guard self.readInt32IfAvailable() != nil,
+                  let length = self.readLengthIfValid(), self.hasBytes(length) else {
+                return nil
+            }
+            let inner = PostboxDecoder(buffer: ReadBuffer(memory: self.buffer.memory + self.offset, length: length, freeWhenDone: false))
+            self.offset += length
+            array.append(try decoder(inner))
+        }
+        return array
+    }
+
     public func decodeObjectArrayWithCustomDecoderForKey<T>(_ key: String, decoder: (PostboxDecoder) throws -> T) throws -> [T] {
         if PostboxDecoder.positionOnKey(self.buffer.memory, offset: &self.offset, maxOffset: self.buffer.length, length: self.buffer.length, key: key, valueType: .ObjectArray) {
             var length: Int32 = 0

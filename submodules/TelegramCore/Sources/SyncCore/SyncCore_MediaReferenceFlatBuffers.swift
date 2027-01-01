@@ -15,7 +15,7 @@ public extension MessageId {
 }
 
 public extension MessageReference {
-    init(flatBuffersObject: TelegramCore_MessageReference) throws {
+    init(flatBuffersObject: TelegramCore_MessageReference, requiresCompositionForRawExport: Bool = false) throws {
         self.init(content: .message(
             peer: try PeerReference(flatBuffersObject: flatBuffersObject.peer),
             author: try flatBuffersObject.author.flatMap { try PeerReference(flatBuffersObject: $0) },
@@ -23,7 +23,8 @@ public extension MessageReference {
             timestamp: flatBuffersObject.timestamp,
             incoming: flatBuffersObject.incoming,
             secret: flatBuffersObject.secret,
-            threadId: flatBuffersObject.threadId == Int64.min ? nil : flatBuffersObject.threadId)
+            threadId: flatBuffersObject.threadId == Int64.min ? nil : flatBuffersObject.threadId),
+            requiresCompositionForRawExport: requiresCompositionForRawExport
         )
     }
     
@@ -82,9 +83,9 @@ public extension PartialMediaReference {
                 throw FlatBuffersError.missingRequiredField()
             }
             if let message = value.message {
-                self = .message(message: try MessageReference(flatBuffersObject: message))
+                self = .message(message: try MessageReference(flatBuffersObject: message, requiresCompositionForRawExport: value.requiresCompositionForRawExport))
             } else {
-                self = .message(message: MessageReference(content: .none))
+                self = .message(message: MessageReference(content: .none, requiresCompositionForRawExport: value.requiresCompositionForRawExport))
             }
         case .partialmediareferenceWebpage:
             guard let value = flatBuffersObject.value(type: TelegramCore_PartialMediaReference_WebPage.self) else {
@@ -127,6 +128,9 @@ public extension PartialMediaReference {
         case let .message(message):
             let messageOffset = message.encodeToFlatBuffers(builder: &builder)
             let start = TelegramCore_PartialMediaReference_Message.startPartialMediaReference_Message(&builder)
+            if message.requiresCompositionForRawExport {
+                TelegramCore_PartialMediaReference_Message.add(requiresCompositionForRawExport: true, &builder)
+            }
             if let messageOffset {
                 TelegramCore_PartialMediaReference_Message.add(message: messageOffset, &builder)
             }

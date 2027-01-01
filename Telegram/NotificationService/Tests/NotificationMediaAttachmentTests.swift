@@ -36,6 +36,12 @@ final class NotificationMediaAttachmentTests: XCTestCase {
         XCTAssertNil(notificationMediaAttachment(payloadMedia: photo, message: message))
     }
 
+    func testLegacyDisplayMarkSuppressesAnUnmarkedPayloadThumbnail() {
+        let preview = self.photo(1)
+        let message = self.message([DerivedDataMessageAttribute(data: ["dualRoundVideo": CodableEntry(data: Data())])], media: [preview])
+        XCTAssertNil(notificationMediaAttachment(payloadMedia: preview, message: message))
+    }
+
     func testPlainMessagePrefersThePayloadsMedia() {
         let payload = self.photo(1)
         let stored = self.photo(2)

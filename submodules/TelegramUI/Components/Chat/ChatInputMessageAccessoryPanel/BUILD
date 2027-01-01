@@ -26,6 +26,7 @@ swift_library(
         "//submodules/TelegramUI/Components/CompositeTextNode",
         "//submodules/ChatInterfaceState",
         "//submodules/TelegramNotices",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
     ],
     visibility = [
         "//visibility:public",

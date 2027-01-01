@@ -790,6 +790,7 @@ final class InstantPageV2MediaAudioView: UIView, InstantPageItemView {
         self.audioNode.play = {
             guard let wrapper = wrapperRef.view else { return }
             if !audioFile.isMusic && !audioFile.isVoice {
+                guard renderContextRef.message?.requiresCompositionForRawExport != true, !VideoRawExportPolicy.requiresComposition(audioFile) else { return }
                 guard renderContextRef.context.account.postbox.mediaBox.completedResourcePath(audioFile.resource) != nil else { return }
                 let data = renderContextRef.context.sharedContext.currentPresentationData.with { $0 }
                 let controller = InstantPageDocumentPreviewController(theme: data.theme, strings: data.strings, postbox: renderContextRef.context.account.postbox, file: audioFile, canShare: renderContextRef.canShareDocuments)

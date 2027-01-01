@@ -15,6 +15,8 @@ public enum FetchMediaDataState {
 }
 
 public func fetchMediaData(context: AccountContext, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, mediaReference: AnyMediaReference, forceVideo: Bool = false) -> Signal<(FetchMediaDataState, Bool), NoError> {
+    // This utility returns raw resource paths to Photos, Files, clipboard and editors.
+    guard !VideoRawExportPolicy.requiresComposition(mediaReference) else { return .complete() }
     var resource: TelegramMediaResource?
     var isImage = true
     var fileExtension: String?
@@ -98,6 +100,8 @@ public func fetchMediaData(context: AccountContext, userLocation: MediaResourceU
 }
 
 public func saveToCameraRoll(context: AccountContext, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, mediaReference: AnyMediaReference, video: AnyMediaReference? = nil) -> Signal<Float, NoError> {
+    guard !VideoRawExportPolicy.requiresComposition(mediaReference),
+          !(video.map(VideoRawExportPolicy.requiresComposition) ?? false) else { return .complete() }
     let mediaData: Signal<(FetchMediaDataState, Bool), NoError> = fetchMediaData(context: context, userLocation: userLocation, customUserContentType: customUserContentType, mediaReference: mediaReference)
     // A live photo saves as a live photo from every entry point, not only from the video gallery:
     // the context menu, the share sheet and the image gallery passed no paired video and saved the

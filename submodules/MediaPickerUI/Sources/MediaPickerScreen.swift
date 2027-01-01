@@ -361,6 +361,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     private let moreButtonNode: MoreButtonNode
     private let selectedButtonNode: SelectedButtonNode
     
+    private var roundVideoCanChooseShape: () -> Bool = { false }
     private var roundVideoCanSend: (() -> Bool)?
     private var roundVideoCommit: ((BananaRoundVideoOutput, @escaping () -> Void) -> Bool)?
     private let roundVideoAccountDisposable = MetaDisposable()
@@ -373,7 +374,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         return (legacy.forcedCaption?.length ?? 0) == 0
     }
 
-    public func configureRoundVideo(canSend: @escaping () -> Bool, commit: @escaping (BananaRoundVideoOutput, @escaping () -> Void) -> Bool) {
+    public func configureRoundVideo(canSend: @escaping () -> Bool, canChooseShape: @escaping () -> Bool = { false }, commit: @escaping (BananaRoundVideoOutput, @escaping () -> Void) -> Bool) {
+        self.roundVideoCanChooseShape = canChooseShape
         self.roundVideoCanSend = canSend
         self.roundVideoCommit = commit
         let accountId = self.context.account.id
@@ -1899,7 +1901,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             let wasGallery = self.hasGallery
             self.hasGallery = true
             self.updateIsCameraActive()
-            let preview = BananaRoundVideoPreview(presentationData: self.presentationData, onCancel: { [weak self, weak host] in
+            let preview = BananaRoundVideoPreview(presentationData: self.presentationData, canChooseShape: controller.roundVideoCanChooseShape, onCancel: { [weak self, weak host] in
                 guard let self else { return }
                 self.hasGallery = wasGallery
                 if host?.window != nil, self.controller?.roundVideoAccountIsCurrent == true { self.updateIsCameraActive() }
@@ -3909,7 +3911,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 mediaPicker.legacyCompletion = strongSelf.legacyCompletion
                 mediaPicker.preparedCompletion = strongSelf.preparedCompletion
                 if let canSend = strongSelf.roundVideoCanSend, let commit = strongSelf.roundVideoCommit {
-                    mediaPicker.configureRoundVideo(canSend: canSend, commit: commit)
+                    mediaPicker.configureRoundVideo(canSend: canSend, canChooseShape: strongSelf.roundVideoCanChooseShape, commit: commit)
                 }
                 mediaPicker.customSelection = strongSelf.customSelection
                 mediaPicker.dismissAll = { [weak self] in
