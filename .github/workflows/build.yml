@@ -178,7 +178,7 @@ jobs:
     # The runner architecture is independent of the ARM64 iPhone archive target.
     name: Build IPA (${{ inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27') }})
     runs-on: ${{ (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode27' && 'xcode-27' || (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 240
+    # A cold Intel archive reached 15,974/16,313 actions before the four-hour cutoff.\n    # Allow the hosted runner's six-hour job window without skipping validation.\n    timeout-minutes: 360
     permissions:
       contents: read
     outputs:
