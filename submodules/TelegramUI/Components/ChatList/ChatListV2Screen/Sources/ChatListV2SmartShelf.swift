@@ -16,6 +16,11 @@ final class ChatListV2SmartShelfState {
     private let activeDisposable = MetaDisposable()
     private let bookmarksSettingDisposable = MetaDisposable()
     private let protectionDisposable = MetaDisposable()
+    private let privacyPresentationDisposable = MetaDisposable()
+    private var requiredProtectionRevision: String?
+    private var isPrivacyPresentationReady: Bool {
+        return self.requiredProtectionRevision == nil || self.page?.current?.protectionPresentationRevision == self.requiredProtectionRevision
+    }
     private var bookmarkObserver: NSObjectProtocol?
     private var visible = false
     private var presentationEligible = false
@@ -40,6 +45,7 @@ final class ChatListV2SmartShelfState {
         self.activeDisposable.dispose()
         self.bookmarksSettingDisposable.dispose()
         self.protectionDisposable.dispose()
+        self.privacyPresentationDisposable.dispose()
         if let bookmarkObserver = self.bookmarkObserver {
             NotificationCenter.default.removeObserver(bookmarkObserver)
         }
@@ -50,6 +56,21 @@ final class ChatListV2SmartShelfState {
         self.visible = true
         self.presentationEligible = eligible
         self.page = page
+        self.privacyPresentationDisposable.set(ArchiveProtectionPresentationFence.requiredRevision(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId).startStrict(next: { [weak self] revision in
+            guard let self, self.requiredProtectionRevision != revision else { return }
+            self.requiredProtectionRevision = revision
+            self.generation += 1
+            self.protectionDisposable.set(nil)
+            self.checkedProtection = nil
+            self.checkedLaterIds = []
+            self.subscribedIds = []
+            self.subscribedLaterIds = []
+            self.chats = []
+            self.setDestinations([])
+            if self.isPrivacyPresentationReady, let source = self.page?.current?.smartShelfSource {
+                self.update(source: source)
+            }
+        }))
         self.activeDisposable.set((combineLatest(
             self.context.sharedContext.applicationBindings.applicationIsActive,
             self.context.sharedContext.appLockContext.isPasscodeLocked
@@ -80,7 +101,9 @@ final class ChatListV2SmartShelfState {
         self.visible = false
         self.foregroundUnlocked = false
         self.activeDisposable.set(nil)
+        self.privacyPresentationDisposable.set(nil)
         self.setActive(false)
+        self.requiredProtectionRevision = nil
         self.page = nil
     }
 
@@ -131,7 +154,7 @@ final class ChatListV2SmartShelfState {
     }
 
     private func update(source: EngineChatList) {
-        guard self.active else { return }
+        guard self.active, self.isPrivacyPresentationReady else { return }
         // The page publishes only its ready recent edge, not each relocated
         // window while scrolling. Match the Focus Queue's same bounded metadata.
         var seen = Set<EnginePeer.Id>()
@@ -161,7 +184,7 @@ final class ChatListV2SmartShelfState {
     }
 
     private func refreshProtection() {
-        guard self.active else { return }
+        guard self.active, self.isPrivacyPresentationReady else { return }
         // Include all loaded candidates (not just currently unread ones), so
         // an ordinary read/draft change reuses the same protection subscription.
         // Bookmarks are a second bounded set of explicit known peer IDs.
@@ -193,6 +216,7 @@ final class ChatListV2SmartShelfState {
     }
 
     private func updateDestinations() {
+        guard self.isPrivacyPresentationReady else { self.setDestinations([]); return }
         let accountId = self.context.account.id.int64
         let input = BananaSmartShelfInput(accountId: accountId, chats: self.chats, laterPeerIds: self.laterIds.map { $0.toInt64() })
         self.setDestinations(input.destinations(accountId: accountId, protectedPeerIds: self.checkedProtection, eligibleLaterPeerIds: self.checkedLaterIds))

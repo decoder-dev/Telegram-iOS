@@ -83,11 +83,18 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
             }
         } else {
             items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.setPassword, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
-                f(.default)
+                f(.dismissWithoutContent)
                 guard let chatListController, isCurrent() else {
                     return
                 }
-                setArchivePassword(context: context, expectedGeneration: expectedGeneration, unlockSession: expectedGeneration == nil, present: { controller in
+                // Initial enrollment is not authorization to expose any newly
+                // protected content. Retire even a leftover stock reveal or
+                // stale unlock before binding the confirmation's generation.
+                if ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+                    ArchiveLockSession.shared.relock()
+                }
+                guard let setupGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else { return }
+                setArchivePassword(context: context, expectedGeneration: setupGeneration, unlockSession: false, requiresUnconfigured: true, present: { controller in
                     chatListController.present(controller, in: .window(.root))
                 }, completion: { _ in })
             })))
@@ -134,7 +141,7 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
     return .action(ContextMenuActionItem(text: isLocked ? ArchiveLockLocalizedString.individualChatRemove : ArchiveLockLocalizedString.individualChatAdd, icon: { theme in
         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
     }, action: { [weak controller] _, dismiss in
-        dismiss(.default)
+        dismiss(isLocked ? .default : .dismissWithoutContent)
         guard let controller, let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId), expectedGeneration == nil || expectedGeneration == generation else {
             return
         }
@@ -145,14 +152,34 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
             guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
                 return
             }
+            // Adding a lock while an Archive session is authorized must
+            // revoke that authorization BEFORE the new row can become visible.
+            // Removal keeps its original generation and password proof.
+            var mutationGeneration = generation
+            var ticket: ArchiveProtectionPresentationFence.Ticket?
+            var releaseCommitCover: (() -> Void)?
+            if !isLocked {
+                ArchiveLockSession.shared.relock()
+                guard let freshGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId),
+                      let freshTicket = ArchiveProtectionPresentationFence.begin(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: freshGeneration) else { return }
+                mutationGeneration = freshGeneration
+                ticket = freshTicket
+                releaseCommitCover = beginArchiveProtectionCommitCover(context: context)
+            }
             let _ = (updateChatArchiveSettings(engine: context.engine) { current in
-                current.isPasswordConfigured ? current.withUpdatedIndividualLock(peerId, locked: !isLocked) : current
+                var updated = current.isPasswordConfigured ? current.withUpdatedIndividualLock(peerId, locked: !isLocked) : current
+                // Even an intervening password removal may only clear the
+                // fence with a receipt from this account's durable transaction.
+                if let ticket { updated.protectionPresentationRevision = ticket.revision }
+                return updated
             }
             |> deliverOnMainQueue).startStandalone(completed: {
+                if let ticket { ArchiveProtectionPresentationFence.markDurablyCommitted(ticket) }
+                releaseCommitCover?()
                 if !isLocked {
                     clearStaleArchiveNotifications(context: context, peerIds: [peerId])
                 }
-                guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation else {
+                guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == mutationGeneration else {
                     return
                 }
                 ArchiveLockSession.shared.relock()
@@ -168,8 +195,12 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
         } else if archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings) {
             updateLock()
         } else {
-            setArchivePassword(context: context, firstLockedPeer: peerId, expectedGeneration: generation, unlockSession: false, present: present, completion: { didSet in
-                if didSet, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == generation {
+            if ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
+                ArchiveLockSession.shared.relock()
+            }
+            guard let setupGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else { return }
+            setArchivePassword(context: context, firstLockedPeer: peerId, expectedGeneration: setupGeneration, unlockSession: false, present: present, completion: { didSet in
+                if didSet, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == setupGeneration {
                     ArchiveLockSession.shared.relock()
                 }
             })

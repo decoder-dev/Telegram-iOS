@@ -17,6 +17,7 @@ import TelegramNotices
 /// One page's rows, in display order (top first).
 struct ChatListV2PageUpdate {
     let items: [CoreListItem]
+    let protectionPresentationRevision: String?
     /// Each row's entry, in display order.
     let entries: [ChatListNodeEntry]
     /// The root's history preload: the top 30 chats when the window is at the top (`ChatListNode.fillPreloadItems`).
@@ -72,6 +73,7 @@ private func chatListV2TopRows(_ displayEntries: [ChatListNodeEntry]) -> [ChatLi
 
 /// The same stored targets and scoped unlock drive every V2 row and sub-list.
 private struct ChatListV2ArchiveRows: Equatable {
+    let protectionPresentationRevision: String?
     let hidden: Bool
     let folder: ArchiveFolderPresentation
     let archiveLocked: Bool
@@ -275,8 +277,8 @@ final class ChatListV2PageData {
         let fullyHideArchive = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
         |> map { $0.hideArchive }
         |> distinctUntilChanged
-        let archiveRowsSignal = combineLatest(archiveSettings, archivePasswordProtectionSignal(context: context), ArchiveLockSession.shared.unlockedSignal, ArchiveLockSession.shared.folderPresentationSignal, ArchiveLockSession.shared.authorizationGenerationSignal, fullyHideArchive)
-        |> map { settings, passwordProtected, unlocked, _, _, fullyHideArchive -> ChatListV2ArchiveRows in
+        let archiveRowsSignal = combineLatest(archiveSettings, archivePasswordProtectionSignal(context: context), ArchiveLockSession.shared.unlockedSignal, ArchiveLockSession.shared.folderPresentationSignal, ArchiveLockSession.shared.authorizationGenerationSignal, fullyHideArchive, ArchiveProtectionPresentationFence.state(accountId: context.account.id.int64, accountPeerId: accountPeerId))
+        |> map { settings, passwordProtected, unlocked, _, _, fullyHideArchive, presentationFence -> ChatListV2ArchiveRows in
             let accountId = context.account.id.int64
             // Never borrow another login's unlock or ten-tap reveal.
             let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
@@ -285,6 +287,7 @@ final class ChatListV2PageData {
             let folderProtected = protected && settings.locksArchive
             let folderPresentation: ArchiveFolderPresentation = folderProtected ? (revealed ? .expanded : .omitted) : (fullyHideArchive ? .omitted : .expanded)
             return ChatListV2ArchiveRows(
+                protectionPresentationRevision: presentationFence.presentedRevision(stored: settings.protectionPresentationRevision),
                 hidden: settings.isHiddenByDefault,
                 folder: folderPresentation,
                 archiveLocked: folderProtected && !authorized,
@@ -552,7 +555,7 @@ final class ChatListV2PageData {
             // interactive; a new view, `.UpdateVisible` and `.FillHole` are not.
             let facts = chatListV2AnimationFacts(entries: entries, isLoading: isLoading, state: state, location: location, hidesArchiveByDefault: hideArchivedFolderByDefault)
             let isInteractive = animationHistory.list === update.list || update.type == .Generic
-            let privacyChanged = (animationHistory.archiveRows.map { $0.archiveLocked != archiveRows.archiveLocked || $0.savedMessagesLocked != archiveRows.savedMessagesLocked || $0.lockedPeers != archiveRows.lockedPeers } ?? false)
+            let privacyChanged = (animationHistory.archiveRows.map { $0.protectionPresentationRevision != archiveRows.protectionPresentationRevision || $0.archiveLocked != archiveRows.archiveLocked || $0.savedMessagesLocked != archiveRows.savedMessagesLocked || $0.lockedPeers != archiveRows.lockedPeers } ?? false)
                 || animationHistory.archiveMembership != archiveMembership || animationHistory.scopeBlocked != scopeBlocked
             let isAnimated = !privacyChanged && chatListV2AnimatesUpdate(previous: animationHistory.facts, current: facts, removing: removingItemId.with { $0 }, isInteractive: isInteractive, folderChange: animationHistory.facts == nil ? .same : chatListV2FolderChange(from: animationHistory.filter, to: viewFilter))
             animationHistory.archiveRows = archiveRows
@@ -574,7 +577,7 @@ final class ChatListV2PageData {
             } else {
                 smartShelfSource = nil
             }
-            return (ChatListV2PageUpdate(items: items, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor, smartShelfSource: smartShelfSource), request)
+            return (ChatListV2PageUpdate(items: items, protectionPresentationRevision: archiveRows.protectionPresentationRevision, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor, smartShelfSource: smartShelfSource), request)
         }
         |> deliverOnMainQueue).startStrict(next: { [weak self] updateAndRequest in
             guard let self, let (update, request) = updateAndRequest else {
@@ -622,7 +625,7 @@ final class ChatListV2PageData {
             }
             self.dataReady.set(true)
             self.onUpdate?(update)
-            if let source = update.smartShelfSource, previous?.smartShelfSource !== source {
+            if let source = update.smartShelfSource, previous?.smartShelfSource !== source || previous?.protectionPresentationRevision != update.protectionPresentationRevision {
                 self.onSmartShelfSourceUpdated?(source)
             }
         })

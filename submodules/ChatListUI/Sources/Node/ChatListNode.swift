@@ -1315,6 +1315,7 @@ private func mappedChatListNodeViewListTransition(
 
 /// Which rows of the chat list the lock hides: the Archive row's contents and the Saved Messages row.
 private struct ChatListLockedRows: Equatable {
+    var protectionPresentationRevision: String?
     var archive: Bool
     var savedMessages: Bool
     var individual: Set<EnginePeer.Id>
@@ -1438,6 +1439,26 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
 
 public final class ChatListNode: ListViewImpl {
     private let forkLiveToken = ForkLiveToken(kind: "chat list node")
+    private var requiredProtectionRevision: String?
+    private var appliedProtectionRevision: String?
+    private var protectionPresentationDisposable: Disposable?
+
+    private var privacyMaskPrior: (hidden: Bool, accessibilityHidden: Bool, interactionEnabled: Bool)?
+
+    private func updateProtectionPresentation() {
+        let blocked = self.requiredProtectionRevision != nil && self.requiredProtectionRevision != self.appliedProtectionRevision
+        if blocked, self.privacyMaskPrior == nil {
+            self.privacyMaskPrior = (self.isHidden, self.view.accessibilityElementsHidden, self.view.isUserInteractionEnabled)
+            self.isHidden = true
+            self.view.accessibilityElementsHidden = true
+            self.view.isUserInteractionEnabled = false
+        } else if !blocked, let prior = self.privacyMaskPrior {
+            self.privacyMaskPrior = nil
+            self.isHidden = prior.hidden
+            self.view.accessibilityElementsHidden = prior.accessibilityHidden
+            self.view.isUserInteractionEnabled = prior.interactionEnabled
+        }
+    }
 
     public enum OpenStoriesSubject {
         case peer(EnginePeer.Id)
@@ -2358,23 +2379,22 @@ public final class ChatListNode: ListViewImpl {
         // rebuild the entry instead of leaving a previously laid-out preview on screen.
         // The Saved Messages row follows its own lock: with only Saved Messages locked it used to stay in the list with
         // its last message, and with only the Archive locked it was hidden for nothing.
-        let individualLocks = context.engine.data.subscribe(
+        let protectionSettings = context.engine.data.subscribe(
             TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
         )
-        |> map { preference -> Set<EnginePeer.Id> in
-            guard let settings = preference?.get(ChatArchiveSettings.self), settings.isPasswordConfigured else {
-                return []
-            }
-            return settings.individuallyLockedPeers
+        |> map { preference -> ChatArchiveSettings in
+            return preference?.get(ChatArchiveSettings.self) ?? .default
         }
         let archiveFolderContentsHidden = combineLatest(
             ArchiveLockSession.shared.unlockedSignal,
-            archiveFolderLockSignal(context: context),
-            savedMessagesLockSignal(context: context),
-            individualLocks
+            archivePasswordProtectionSignal(context: context),
+            protectionSettings,
+            ArchiveProtectionPresentationFence.state(accountId: context.account.id.int64, accountPeerId: context.account.peerId)
         )
-        |> map { unlocked, isPasswordProtected, isSavedMessagesLocked, individual -> ChatListLockedRows in
-            return ChatListLockedRows(archive: isPasswordProtected && !unlocked, savedMessages: isSavedMessagesLocked && !unlocked, individual: unlocked ? [] : individual)
+        |> map { unlocked, passwordProtected, settings, presentationFence -> ChatListLockedRows in
+            let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId)
+            let protected = settings.isPasswordConfigured || passwordProtected
+            return ChatListLockedRows(protectionPresentationRevision: presentationFence.presentedRevision(stored: settings.protectionPresentationRevision), archive: protected && settings.locksArchive && !authorized, savedMessages: protected && settings.locksSavedMessages && !authorized, individual: protected && !authorized ? settings.individuallyLockedPeers : [])
         }
         |> distinctUntilChanged
         
@@ -2942,7 +2962,7 @@ public final class ChatListNode: ListViewImpl {
                 entries = [.HeaderEntry]
             }
             
-            let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
+            let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter, protectionPresentationRevision: archiveFolderContentsHidden.protectionPresentationRevision)
             let previousView = previousView.swap(processedView)
             let previousState = previousState.swap(state)
             
@@ -3678,6 +3698,11 @@ public final class ChatListNode: ListViewImpl {
                 return state
             }
         })
+        self.protectionPresentationDisposable = ArchiveProtectionPresentationFence.requiredRevision(accountId: context.account.id.int64, accountPeerId: context.account.peerId).startStrict(next: { [weak self] revision in
+            guard let self else { return }
+            self.requiredProtectionRevision = revision
+            self.updateProtectionPresentation()
+        })
     }
 
     override public func didEnterHierarchy() {
@@ -3691,6 +3716,7 @@ public final class ChatListNode: ListViewImpl {
     }
 
     deinit {
+        self.protectionPresentationDisposable?.dispose()
         self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         if let TelegramShadowBanObserver = self.TelegramShadowBanObserver {
             NotificationCenter.default.removeObserver(TelegramShadowBanObserver)
@@ -3911,9 +3937,28 @@ public final class ChatListNode: ListViewImpl {
             // be consumed. Upstream has no filter anywhere along this path and does not need one:
             // `mapToSignal` disposes the previous `chatListViewForLocation` when the location
             // changes, so a superseded view cannot arrive after the switch in the first place.
+            let revision = transition.chatListView.protectionPresentationRevision
+            if let required = self.requiredProtectionRevision, revision != required {
+                self.appliedProtectionRevision = nil
+                self.updateProtectionPresentation()
+            }
             let completion: (ListViewDisplayedItemRange) -> Void = { [weak self] visibleRange in
                 if let strongSelf = self {
                     strongSelf.chatListView = transition.chatListView
+                    if let required = strongSelf.requiredProtectionRevision, required == revision, strongSelf.appliedProtectionRevision != revision {
+                        // The synchronous full replacement is now committed.
+                        // Prior animated scrolls can still own detached row
+                        // nodes; hide those before uncovering this list.
+                        strongSelf.purgePrivacyCrossfadeSnapshots()
+                        var live = Set<ObjectIdentifier>()
+                        strongSelf.forEachItemNode { live.insert(ObjectIdentifier($0)) }
+                        for node in strongSelf.subnodes ?? [] where node is ChatListItemNode && !live.contains(ObjectIdentifier(node)) {
+                            node.isHidden = true
+                            node.view.accessibilityElementsHidden = true
+                        }
+                    }
+                    strongSelf.appliedProtectionRevision = revision
+                    strongSelf.updateProtectionPresentation()
                     
                     if strongSelf.fillPreloadItems {
                         let filteredEntries = transition.chatListView.filteredEntries

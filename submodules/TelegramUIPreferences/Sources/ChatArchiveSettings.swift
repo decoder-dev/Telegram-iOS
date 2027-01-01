@@ -28,6 +28,10 @@ public struct ChatArchiveSettings: Equatable, Codable {
     public var locksArchive: Bool
     public var locksSavedMessages: Bool
     public var individuallyLockedPeers: Set<EnginePeer.Id>
+    /// Opaque presentation receipt, written in the same transaction as a new
+    /// lock. Preserve across other settings writes; old archives decode nil.
+    /// Never contains a credential, peer identifier or authentication decision.
+    public var protectionPresentationRevision: String?
 
     public func locksPeer(_ peerId: EnginePeer.Id) -> Bool {
         return self.isPasswordConfigured && self.individuallyLockedPeers.contains(peerId)
@@ -47,7 +51,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
         return ChatArchiveSettings(isHiddenByDefault: false, hiddenPsaPeerId: nil, legacyLockPasswordHash: nil, useBiometrics: false, isPasswordConfigured: false)
     }
 
-    public init(isHiddenByDefault: Bool, hiddenPsaPeerId: EnginePeer.Id?, legacyLockPasswordHash: String? = nil, useBiometrics: Bool = false, isPasswordConfigured: Bool = false, passwordVerifier: String? = nil, biometricsDomainState: Data? = nil, locksArchive: Bool = true, locksSavedMessages: Bool = true, individuallyLockedPeers: Set<EnginePeer.Id> = []) {
+    public init(isHiddenByDefault: Bool, hiddenPsaPeerId: EnginePeer.Id?, legacyLockPasswordHash: String? = nil, useBiometrics: Bool = false, isPasswordConfigured: Bool = false, passwordVerifier: String? = nil, biometricsDomainState: Data? = nil, locksArchive: Bool = true, locksSavedMessages: Bool = true, individuallyLockedPeers: Set<EnginePeer.Id> = [], protectionPresentationRevision: String? = nil) {
         self.isHiddenByDefault = isHiddenByDefault
         self.hiddenPsaPeerId = hiddenPsaPeerId
         self.legacyLockPasswordHash = legacyLockPasswordHash
@@ -56,6 +60,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
         self.passwordVerifier = passwordVerifier
         self.biometricsDomainState = biometricsDomainState
         self.individuallyLockedPeers = individuallyLockedPeers
+        self.protectionPresentationRevision = protectionPresentationRevision
         self.locksArchive = locksArchive
         self.locksSavedMessages = locksSavedMessages
     }
@@ -86,6 +91,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
         self.locksSavedMessages = locksSavedMessages
         self.individuallyLockedPeers = Set((try container.decodeIfPresent([Int64].self, forKey: "individuallyLockedPeers") ?? []).map(EnginePeer.Id.init))
         self.locksArchive = locksArchive
+        self.protectionPresentationRevision = try container.decodeIfPresent(String.self, forKey: "protectionPresentationRevision")
         // Extensions must redact before the main app has migrated the legacy credential.
         self.isPasswordConfigured = self.isPasswordConfigured || self.legacyLockPasswordHash != nil || self.passwordVerifier != nil
     }
@@ -109,18 +115,19 @@ public struct ChatArchiveSettings: Equatable, Codable {
         try container.encode((self.locksArchive ? 1 : 0) as Int32, forKey: "locksArchive")
         try container.encode((self.locksSavedMessages ? 1 : 0) as Int32, forKey: "locksSavedMessages")
         try container.encode(self.individuallyLockedPeers.map { $0.toInt64() }.sorted(), forKey: "individuallyLockedPeers")
+        try container.encodeIfPresent(self.protectionPresentationRevision, forKey: "protectionPresentationRevision")
     }
 
     public func clearingLegacyPasswordHash() -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: nil, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: nil, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers, protectionPresentationRevision: self.protectionPresentationRevision)
     }
 
     public func withUpdatedUseBiometrics(_ useBiometrics: Bool) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers, protectionPresentationRevision: self.protectionPresentationRevision)
     }
 
     public func withUpdatedIsPasswordConfigured(_ isPasswordConfigured: Bool) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: isPasswordConfigured ? self.useBiometrics : false, isPasswordConfigured: isPasswordConfigured, passwordVerifier: isPasswordConfigured ? self.passwordVerifier : nil, biometricsDomainState: isPasswordConfigured ? self.biometricsDomainState : nil, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: isPasswordConfigured ? self.individuallyLockedPeers : [])
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: isPasswordConfigured ? self.useBiometrics : false, isPasswordConfigured: isPasswordConfigured, passwordVerifier: isPasswordConfigured ? self.passwordVerifier : nil, biometricsDomainState: isPasswordConfigured ? self.biometricsDomainState : nil, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: isPasswordConfigured ? self.individuallyLockedPeers : [], protectionPresentationRevision: self.protectionPresentationRevision)
     }
 
     /// Change what the password locks. At least one stays locked: asking for neither keeps the Archive.
@@ -148,7 +155,92 @@ public struct ChatArchiveSettings: Equatable, Codable {
     }
 
     public func withUpdatedPasswordVerifier(_ passwordVerifier: String?) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured || passwordVerifier != nil, passwordVerifier: passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured || passwordVerifier != nil, passwordVerifier: passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers, protectionPresentationRevision: self.protectionPresentationRevision)
+    }
+}
+
+/// A one-shot, account-scoped presentation barrier for a newly configured
+/// lock. Publishing is synchronous on the main queue: existing lists stop
+/// exposing their old rendered previews before UIKit can dismiss the alert.
+/// Each list independently accepts only its own actual committed receipt, not
+/// a timer or a newer account's authorization. Keep the latest revision for a
+/// retained page that wasn't on screen during the commit.
+public enum ArchiveProtectionPresentationFence {
+    fileprivate struct Entry: Equatable {
+        let peerId: EnginePeer.Id
+        let revision: String
+        var committed: Bool
+    }
+
+    public struct Ticket {
+        fileprivate let accountId: Int64
+        fileprivate let entry: Entry
+        fileprivate let previous: Entry?
+        fileprivate let requiresLocked: Bool
+        public var revision: String { self.entry.revision }
+    }
+
+    // Both begin and rollback, and list subscription creation, run on main.
+    // ValuePromise delivers observers synchronously on the publishing queue.
+    private static var entries: [Int64: Entry] = [:]
+    private static let revisions = ValuePromise<[Int64: Entry]>([:], ignoreRepeated: true)
+
+    public struct State: Equatable {
+        public let revision: String?
+        public let committed: Bool
+
+        public func presentedRevision(stored: String?) -> String? {
+            guard let revision = self.revision else { return stored }
+            return self.committed && stored == revision ? stored : nil
+        }
+    }
+
+    public static func state(accountId: Int64, accountPeerId: EnginePeer.Id) -> Signal<State, NoError> {
+        return self.revisions.get()
+        |> map { entries -> State in
+            guard let entry = entries[accountId], entry.peerId == accountPeerId else { return State(revision: nil, committed: false) }
+            return State(revision: entry.revision, committed: entry.committed)
+        }
+        |> distinctUntilChanged
+    }
+
+    public static func requiredRevision(accountId: Int64, accountPeerId: EnginePeer.Id) -> Signal<String?, NoError> {
+        return self.state(accountId: accountId, accountPeerId: accountPeerId)
+        |> map { $0.revision }
+        |> distinctUntilChanged
+    }
+
+    public static func begin(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64, requiresLocked: Bool = true) -> Ticket? {
+        guard Thread.isMainThread, ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == generation else { return nil }
+        let entry = Entry(peerId: accountPeerId, revision: UUID().uuidString, committed: false)
+        let ticket = Ticket(accountId: accountId, entry: entry, previous: self.entries[accountId], requiresLocked: requiresLocked)
+        self.entries[accountId] = entry
+        self.revisions.set(self.entries)
+        return ticket
+    }
+
+    /// Only the durable transaction may release a revision for rendering.
+    /// Initial context-menu setup/add must not inherit an old global unlock.
+    public static func markDurablyCommitted(_ ticket: Ticket) {
+        guard Thread.isMainThread, self.entries[ticket.accountId] == ticket.entry else { return }
+        let session = ArchiveLockSession.shared
+        if ticket.requiresLocked && (session.isUnlocked(accountId: ticket.accountId, accountPeerId: ticket.entry.peerId) || session.isExplicitlyRevealed(accountId: ticket.accountId, accountPeerId: ticket.entry.peerId)) {
+            session.relock()
+        }
+        // A synchronous re-lock observer may have started another fence.
+        guard self.entries[ticket.accountId] == ticket.entry else { return }
+        var entry = ticket.entry
+        entry.committed = true
+        self.entries[ticket.accountId] = entry
+        self.revisions.set(self.entries)
+    }
+
+    /// Only a failed credential write can roll back this exact fence. Never
+    /// roll back a successful write on account switch, background or timeout.
+    public static func rollbackFailedWrite(_ ticket: Ticket) {
+        guard Thread.isMainThread, self.entries[ticket.accountId] == ticket.entry else { return }
+        self.entries[ticket.accountId] = ticket.previous
+        self.revisions.set(self.entries)
     }
 }
 

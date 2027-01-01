@@ -374,6 +374,7 @@ if [ "$QA_PHASE" = gift ]; then
   exit 0
 fi
 if [ "$QA_PHASE" = archive-containment ]; then
+  echo "archive-containment mobile $DEVICE_TYPE $UDID" >> "$QA_OUT/environment.txt"
   export BANANA_QA_SCOPE=archive-containment
   export BANANA_QA_APPEARANCE=both
   run_interaction_phase

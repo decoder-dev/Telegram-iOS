@@ -202,7 +202,8 @@ public final class ChatListV2ListView: UIView {
     /// A data or layout pass. Resting inside the header's fold, the first row keeps its offset (`chatListV2RestPin`);
     /// otherwise CoreList anchors as usual. `scrollToOffset` instead scrolls in the same pass (a new window at the top,
     /// arriving with the scroll to it), travelling in `direction` when no row survives.
-    public func update(size: CGSize, insets: UIEdgeInsets, items: [CoreListItem], transition: CoreListTransition, scrollToOffset: CGFloat? = nil, direction: CoreListScrollTarget.Direction? = nil) {
+    @discardableResult
+    public func update(size: CGSize, insets: UIEdgeInsets, items: [CoreListItem], transition: CoreListTransition, scrollToOffset: CGFloat? = nil, direction: CoreListScrollTarget.Direction? = nil, replaceForPrivacy: Bool = false) -> Bool {
         let pin = items.isEmpty ? nil : chatListV2RestPin(offset: self.settledOffset, isMoving: self.isMoving)
         self.coreList.frame = CGRect(origin: CGPoint(), size: size)
         self.topFillMirror.frame = self.coreList.frame
@@ -219,15 +220,20 @@ public final class ChatListV2ListView: UIView {
         } else {
             target = pin.map { self.scrollTarget(toOffset: $0) }
         }
-        self.coreList.applyChanges(
-            items: items,
-            newSize: size,
-            newInsets: self.coreListInsets,
-            scrollTo: target,
-            minimumContentHeight: minimumContentHeight,
-            transition: transition
-        )
-        self.reportPass(transition: transition)
+        if replaceForPrivacy {
+            guard self.coreList.replaceItemsForPrivacy(items, size: size, insets: self.coreListInsets, minimumContentHeight: minimumContentHeight) else { return false }
+        } else {
+            self.coreList.applyChanges(
+                items: items,
+                newSize: size,
+                newInsets: self.coreListInsets,
+                scrollTo: target,
+                minimumContentHeight: minimumContentHeight,
+                transition: transition
+            )
+        }
+        self.reportPass(transition: replaceForPrivacy ? .immediate : transition)
+        return true
     }
 
     /// Whether a list shorter than the screen still scrolls far enough to fold the search field (`update`); the chat side

@@ -435,6 +435,19 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private final var items: [ListViewItem] = []
     private final var itemNodes: [ListViewItemNode] = []
+    private let privacyCrossfadeSnapshots = NSHashTable<UIView>.weakObjects()
+
+    /// Only remove snapshot views that this list itself created for a
+    /// crossfade. A new privacy receipt must never uncover an old screenshot.
+    public func purgePrivacyCrossfadeSnapshots() {
+        for view in self.privacyCrossfadeSnapshots.allObjects {
+            view.isHidden = true
+            view.accessibilityElementsHidden = true
+            view.layer.removeAllAnimations()
+            view.removeFromSuperview()
+        }
+        self.privacyCrossfadeSnapshots.removeAllObjects()
+    }
     private final var itemHeaderNodes: [VisibleHeaderNodeId: ListViewItemHeaderNode] = [:]
     
     public final var itemHeaderNodesAlpha: CGFloat = 1.0
@@ -2889,6 +2902,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         var snapshotView: UIView?
         if animateCrossfade {
             snapshotView = self.view.snapshotView(afterScreenUpdates: false)
+            if let snapshotView { self.privacyCrossfadeSnapshots.add(snapshotView) }
         }
         if animateTopItemVerticalOrigin {
             previousTopItemVerticalOrigin = self.topItemVerticalOrigin()

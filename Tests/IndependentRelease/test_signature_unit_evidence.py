@@ -16,13 +16,15 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
         new_cases = (
             "RowPreviewSourceTests/testRecognizesOnlyTheExactSourceAndItsCurrentAccount",
             "RowPreviewSourceTests/testReuseDoesNotKeepTheOldChatOrFollowAnotherRowsSource",
+            "ArchiveSessionTests/testPresentationFenceIsSynchronousAndScopedToExactLogin",
+            "ArchiveSettingsTests/testOpaqueProtectionPresentationRevisionSurvivesEveryOtherWrite",
         )
         def log(cases):
             return "".join(
                 f"Test Case '-[ArchiveSessionTests.{suite} {method}]' passed (0.01 seconds).\n"
                 for suite, method in (case.split("/") for case in cases)
-            ) + "Executed 28 tests, with 0 failures (0 unexpected)\n"
-        self.assertEqual(len(METHODS), 28)
+            ) + "Executed 30 tests, with 0 failures (0 unexpected)\n"
+        self.assertEqual(len(METHODS), 30)
         for case in new_cases:
             with self.subTest(case=case):
                 self.assertEqual(METHODS.count(case), 1)
@@ -59,8 +61,10 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
             "Archive password persistence failure/retry, mismatches and 20 prompt release cycles: passed",
             "First chat lock protects only the selected chat: passed",
             "Obsolete confirmation cannot write/unlock; management-only proof does not open session: passed",
+            "Credential confirmation waits for durable policy; exact presentation fence survives account switch and rolls back storage failure: passed",
+            "Fresh generic enrollment normalizes only an empty target set; valid prior scopes and existing individual/owner behavior preserved: passed",
         ))
-        files["archive-wiring.log"] = "V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed"
+        files["archive-wiring.log"] = "V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed\nInitial enrollment presentation fence and exact durable render receipt: passed"
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "unit.zip"
             def archive(data):
@@ -71,7 +75,7 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
             digest = archive(files)
             result = verify(path, digest, sha, "native-id")
             self.assertEqual(result["tests"], 4)
-            self.assertEqual(result["archive_lock_tests"], 28)
+            self.assertEqual(result["archive_lock_tests"], 30)
             for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log","photo-contrast-bazel-testlogs/test.log","photo-contrast-unit.log","legacy-photo-bazel-testlogs/test.log","legacy-photo-unit.log","archive-lock-unit.log","archive-password-flow.log","archive-wiring.log"):
                 digest = archive({**files, changed: "invalid"})
                 with self.assertRaises(ValueError):

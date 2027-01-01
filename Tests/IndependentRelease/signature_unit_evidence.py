@@ -61,11 +61,13 @@ def verify(archive, digest, sha, build_id):
             "Full-screen unlock: wrong password, cooldown, success, close, 20 release cycles, no host and owner reset: passed",
             "Archive password persistence failure/retry, mismatches and 20 prompt release cycles: passed",
             "First chat lock protects only the selected chat: passed",
+            "Credential confirmation waits for durable policy; exact presentation fence survives account switch and rolls back storage failure: passed",
+            "Fresh generic enrollment normalizes only an empty target set; valid prior scopes and existing individual/owner behavior preserved: passed",
             "Obsolete confirmation cannot write/unlock; management-only proof does not open session: passed",
         ):
             if marker not in password_flow:
                 raise ValueError("Missing extracted password flow regression proof")
-        if "V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed" not in read("archive-wiring.log"):
+        if not all(marker in read("archive-wiring.log") for marker in ("V2 protected rows, strict authorization, reference-only menus and scoped relock wiring: passed", "Initial enrollment presentation fence and exact durable render receipt: passed")):
             raise ValueError("Missing Archive lock structural regression proof")
     return {"status": "VERIFIED_UNIT", "commit": sha, "build_id": build_id,
             "native_test": "SmartShelfProtectionTests/testCachedRestrictionTransitionsFailClosed",

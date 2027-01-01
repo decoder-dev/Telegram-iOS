@@ -11,24 +11,31 @@ import math
 from pathlib import Path
 import re
 import struct
+import sys
+# Same exact native HID parser used by the actual Settings preflight.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from system_settings_toggle import physical_step, physical_transcript
 from zipfile import ZipFile, BadZipFile
 
 ARCHIVE = "Archived Chats"
 SAVED = "Saved Messages"
 PEER = "Мария Козлова"
+SECOND_PEER = "Виктор Кравцов"
+SECOND_SECRET = "Спасибо, посмотрю вечером"
 ARCHIVED = "Заметки о поездке"
 ARCHIVE_SECRETS = (ARCHIVED, "Robin", "Фотографии с поездки — в альбоме.", "Offline search fixture")
 SAVED_SECRETS = ("https://example.com/design", "Эскиз интерфейса", "Список чатов: системная типографика")
 INDIVIDUAL_SECRETS = ("Жду фотографий с поездки", "Как идёт работа над новым дизайном")
 CASES = ("archive-scope-containment", "individual-preview-containment")
 ARCHIVE_CHECKPOINTS = (
-    "before", "ordinary-archive", "cold-hidden", "settings-hidden", "settings-revealed",
+    "before", "ordinary-archive", "warm", "cold-hidden", "settings-hidden", "settings-revealed",
     "revealed", "tap-locked", "tap-cancelled", "preview-locked", "preview-cancelled",
     "unlocked", "relocked", "saved-locked", "saved-cancelled", "saved-unlocked", "saved-relocked",
     "management-menu", "management-prompt", "management-removed",
 )
 INDIVIDUAL_CHECKPOINTS = (
-    "before", "redacted", "reference-menu", "remove-locked", "remove-cancelled", "unlocked", "relocked",
+    "before", "warm", "redacted", "second-before", "second-warm", "reference-menu", "remove-locked", "remove-cancelled", "unlocked", "relocked",
+    "generic-before", "generic-warm", "generic-settled",
 )
 
 
@@ -168,12 +175,68 @@ def verify_reveal_input(log, settings_tree):
     return (x,y,w,h),max(start-end for end,start in zip(receipts,starts[1:]))
 
 
+def verify_warm_transition(trace, log, scenario, action, forbidden, required, omit=(), *, udid):
+    """Bind the one physical contact, actual pre-input control and *all*
+    observed post-dismiss AX reads to the real full scenario recording.
+    The independent visual reviewer must additionally review the entire
+    native confirm/menu-dismiss interval, including frames between AX reads.
+    """
+    if (not isinstance(trace,dict)
+            or set(trace)!={"scenario","action","udid","argv","target","step","before","submit_ms","receipt_ms","samples"}
+            or trace["udid"]!=udid
+            or trace["scenario"]!=scenario or trace["action"]!=action
+            or type(trace["submit_ms"]) is not int or type(trace["receipt_ms"]) is not int
+            or not 0<=trace["submit_ms"]<=trace["receipt_ms"]<=trace["submit_ms"]+40000):
+        raise ValueError("Invalid native warm input provenance")
+    target=trace["target"]
+    if not isinstance(target,list) or len(target)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) for v in target) or min(target[2:])<=0:
+        raise ValueError("Invalid actual warm target geometry")
+    x,y,w,h=target
+    point=(round(x+w/2),round(y+h/2))
+    if trace["step"]!=physical_step(point) or trace["argv"]!=["batch","--udid",udid,"--verbose","--step",trace["step"]]:
+        raise ValueError("Warm native input does not address actual target center")
+    matches=[n for n in visible(trace["before"]) if n.get("type")=="Button" and n.get("AXLabel")==action and n.get("enabled") is True
+             and [n["frame"].get(k) for k in ("x","y","width","height")]==target]
+    if len(matches)!=1:
+        raise ValueError("Warm native input has no exact real enabled target")
+    if action=="Done":
+        label(trace["before"],"Confirm Password")
+        fields=[n for n in visible(trace["before"]) if "archive.password.confirm" in (n.get("AXUniqueId"),n.get("AXIdentifier"))
+                and n.get("type") in ("SecureTextField","TextField") and re.fullmatch(r"[•●*]{4}|4 characters?",str(n.get("AXValue") or ""))]
+        if len(fields)!=1:
+            raise ValueError("Warm input lacks genuine masked confirmation")
+    physical_transcript(log,udid,point)
+    samples=trace["samples"]
+    if not isinstance(samples,list) or not samples:
+        raise ValueError("Missing actual warm native AX observations")
+    previous=trace["receipt_ms"]
+    dismissed=False
+    for sample in samples:
+        if not isinstance(sample,dict) or set(sample)!={"elapsed_ms","tree"} or type(sample["elapsed_ms"]) is not int or not previous<=sample["elapsed_ms"]<=trace["receipt_ms"]+41000 or not visible(sample["tree"]):
+            raise ValueError("Invalid or empty actual warm native AX observation")
+        previous=sample["elapsed_ms"]
+        tree=sample["tree"]
+        still_present=any(n.get("AXLabel")==("Confirm Password" if action=="Done" else "Lock Chat") for n in visible(tree))
+        if still_present:
+            if dismissed:
+                raise ValueError("Warm native confirmation unexpectedly reappeared")
+        else:
+            dismissed=True
+            forbid(tree,forbidden)
+            for hidden in omit:
+                no_row(tree,hidden)
+    if not dismissed:
+        raise ValueError("Missing actual native warm dismissal")
+    for name in required:
+        row(samples[-1]["tree"],name)
+
+
 def verify_archive(trees):
     before=trees["before"]
     if ARCHIVED not in text(row(before,ARCHIVE)) or SAVED_SECRETS[0] not in text(row(before,SAVED)):
         raise ValueError("Missing actual unprotected lookup/preview positive control")
     row(trees["ordinary-archive"],ARCHIVED)
-    for key in ("cold-hidden","relocked"):
+    for key in ("warm","cold-hidden","relocked"):
         tree=trees[key]
         row(tree,PEER)
         no_row(tree,ARCHIVE)
@@ -220,15 +283,37 @@ def verify_archive(trees):
 def verify_individual(trees):
     if INDIVIDUAL_SECRETS[0] not in text(row(trees["before"],PEER)):
         raise ValueError("Missing native individual pre-lock preview positive control")
-    for key in ("redacted","remove-cancelled","relocked"):
+    for key in ("warm","redacted","remove-cancelled","relocked"):
         row(trees[key],PEER)
         forbid(trees[key],INDIVIDUAL_SECRETS)
+    # Initial individual enrollment and a later explicit second lock must
+    # preserve the ordinary Archive/Saved scopes. A cold restart cannot hide
+    # a bad warm transition or replace these positive controls.
+    for key in ("warm","second-before","second-warm"):
+        if ARCHIVED not in text(row(trees[key],ARCHIVE)) or SAVED_SECRETS[0] not in text(row(trees[key],SAVED)):
+            raise ValueError("Individual enrollment broadened the Archive/Saved scope")
+    if SECOND_SECRET not in text(row(trees["second-before"],SECOND_PEER)):
+        raise ValueError("Missing actual second peer positive preview control")
+    row(trees["second-warm"],PEER)
+    row(trees["second-warm"],SECOND_PEER)
+    forbid(trees["second-warm"],INDIVIDUAL_SECRETS+(SECOND_SECRET,))
     label(trees["reference-menu"],"Remove Chat Lock")
     forbid(trees["reference-menu"],INDIVIDUAL_SECRETS)
     password_screen(trees["remove-locked"],"Locked Chat")
     forbid(trees["remove-locked"],INDIVIDUAL_SECRETS)
     if not any(str(n.get("AXUniqueId") or "").startswith("message.") and INDIVIDUAL_SECRETS[0] in text(n) for n in visible(trees["unlocked"])):
         raise ValueError("Missing real previously protected chat history after authentication")
+    before=trees["generic-before"]
+    if ARCHIVED not in text(row(before,ARCHIVE)) or SAVED_SECRETS[0] not in text(row(before,SAVED)):
+        raise ValueError("Missing ordinary Archive and Saved previews after actual password removal")
+    if INDIVIDUAL_SECRETS[0] not in text(row(before,PEER)) or SECOND_SECRET not in text(row(before,SECOND_PEER)):
+        raise ValueError("Actual individual-only password removal did not restore both peer previews")
+    for key in ("generic-warm","generic-settled"):
+        tree=trees[key]
+        no_row(tree,ARCHIVE)
+        forbid(tree,ARCHIVE_SECRETS)
+        if SAVED_SECRETS[0] not in text(row(tree,SAVED)) or INDIVIDUAL_SECRETS[0] not in text(row(tree,PEER)) or SECOND_SECRET not in text(row(tree,SECOND_PEER)):
+            raise ValueError("Fresh generic setup did not preserve ordinary Saved and individual peer scope")
 
 
 def verify_route(route, tablet=False):
@@ -308,6 +393,11 @@ def verify(artifact,digest,commit,build_id):
             ax(stem)
             if prefix(stem+".mp4",12)[4:8]!=b"ftyp":
                 raise ValueError("Invalid native scenario video")
+        environment=read("environment.txt").decode().splitlines()
+        phones=[m[1] for line in environment if (m:=re.fullmatch(r"archive-containment mobile com\.apple\.CoreSimulator\.SimDeviceType\.iPhone[^ ]* ([0-9A-Fa-f-]{36})",line))]
+        tablets=[m[1] for line in environment if (m:=re.fullmatch(r"archive-containment tablet com\.apple\.CoreSimulator\.SimDeviceType\.iPad[^ ]* ([0-9A-Fa-f-]{36})",line))]
+        if len(phones)!=1 or len(tablets)!=1 or phones[0].casefold()==tablets[0].casefold():
+            raise ValueError("Exact disposable archive phone and separate tablet are not proven")
         for appearance in ("light","dark"):
             for stem,stages in (("archive-containment",("initial","cold")),("individual-containment",("initial",))):
                 for stage in stages:
@@ -339,6 +429,14 @@ def verify(artifact,digest,commit,build_id):
                         raise ValueError("Invalid recovery: no proven driver stall on the same hidden Settings target")
             verify_archive(archive_trees)
             verify_individual({k:ax(f"interactions/{appearance}-individual-containment-{k}") for k in INDIVIDUAL_CHECKPOINTS})
+            for stem,scenario,action,forbidden,required,omit in (
+                ("archive-containment","archive-scope-containment","Done",ARCHIVE_SECRETS+SAVED_SECRETS,(PEER,),(ARCHIVE,SAVED)),
+                ("individual-containment","individual-preview-containment","Done",INDIVIDUAL_SECRETS,(PEER,ARCHIVE,SAVED),()),
+                ("individual-containment-second","individual-preview-containment","Lock Chat",INDIVIDUAL_SECRETS+(SECOND_SECRET,),(PEER,SECOND_PEER,ARCHIVE,SAVED),()),
+                ("individual-containment-generic","individual-preview-containment","Done",ARCHIVE_SECRETS,(PEER,SECOND_PEER,SAVED),(ARCHIVE,)),
+            ):
+                warm=f"interactions/{appearance}-{stem}-warm-input"
+                verify_warm_transition(obj(warm+".json"),read(warm+".log").decode(),f"{appearance}-{scenario}",action,forbidden,required,omit,udid=phones[0])
         layout="layouts/tablet/"
         if not any(re.fullmatch(r"archive-containment tablet com\.apple\.CoreSimulator\.SimDeviceType\.iPad[^ ]* [0-9A-Fa-f-]{36}",line) for line in read("environment.txt").decode().splitlines()):
             raise ValueError("Actual selected iPad simulator model not proven")

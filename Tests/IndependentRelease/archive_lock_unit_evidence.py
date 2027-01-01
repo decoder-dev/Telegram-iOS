@@ -29,11 +29,13 @@ METHODS = (
     'ArchiveSessionTests/testDeferredAuthorizationCannotUnlockAfterRelockOrSamePeerRebind',
     'ArchiveSessionTests/testAtoBtoADoesNotCarryTheUnlockOfAnIdenticalPeerId',
     'ArchiveSessionTests/testIndividualChatRelocksWithoutRequiringArchiveProtection',
+    'ArchiveSessionTests/testPresentationFenceIsSynchronousAndScopedToExactLogin',
     'ArchiveSettingsTests/testLegacyCredentialSurvivesUnrelatedSettingsWrite',
     'ArchiveSettingsTests/testSuccessfulMigrationAndRemovalDoNotRestoreLegacyCredential',
     'ArchiveSettingsTests/testLockTargetsDefaultToBothAndSurviveEveryOtherWrite',
     'ArchiveSettingsTests/testAtLeastOneTargetStaysLockedAndNothingIsLockedWithoutAPassword',
     'ArchiveSettingsTests/testIndividualChatLockPreservesItsScopeAndRoundTrips',
+    'ArchiveSettingsTests/testOpaqueProtectionPresentationRevisionSurvivesEveryOtherWrite',
     'RowPreviewSourceTests/testRecognizesOnlyTheExactSourceAndItsCurrentAccount',
     'RowPreviewSourceTests/testReuseDoesNotKeepTheOldChatOrFollowAnotherRowsSource',
 )

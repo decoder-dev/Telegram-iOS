@@ -53,6 +53,19 @@ public enum ArchivePasswordKeychain {
         }
     }
 
+    /// First enrollment may only add a genuinely absent item. A generic
+    /// update would let an obsolete setup prompt overwrite an existing lock.
+    /// Return the exact salted verifier only after the atomic Keychain add.
+    public static func storeNewPassword(password: String, peerId: EnginePeer.Id) -> String? {
+        guard let blob = makePBKDF2StoredBlob(password: password) else { return nil }
+        var query = self.query(peerId: peerId)
+        // No negative inference from a failed data/verifier read.
+        guard SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound else { return nil }
+        query[kSecValueData as String] = Data(blob.utf8)
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { return nil }
+        return blob
+    }
+
     /// Hash and store a plaintext password with PBKDF2-HMAC-SHA256 and a random per-password salt.
     @discardableResult
     public static func store(password: String, peerId: EnginePeer.Id) -> Bool {

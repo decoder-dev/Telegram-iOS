@@ -7,14 +7,15 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 from Tests.IndependentRelease.archive_containment_evidence import (
-    ARCHIVE, SAVED, PEER, ARCHIVED, ARCHIVE_SECRETS, SAVED_SECRETS, INDIVIDUAL_SECRETS,
+    ARCHIVE, SAVED, PEER, ARCHIVED, ARCHIVE_SECRETS, SAVED_SECRETS, INDIVIDUAL_SECRETS, SECOND_PEER, SECOND_SECRET,
     CASES, ARCHIVE_CHECKPOINTS, INDIVIDUAL_CHECKPOINTS, verify, verify_archive,
-    verify_individual, verify_route, verify_tablet,
+    verify_individual, verify_route, verify_tablet, verify_warm_transition,
 )
 SHA="a"*40
 BUILD="native-build"
 PNG=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+b"\0\0\0\1\0\0\0\1"+b"\0"*9
 MOV=b"\x00\x00\x00\x0cftypisom"
+PHONE_UDID="00000000-0000-0000-0000-000000000002"
 
 
 def node(label="",value=None,kind="Button",ident=None,x=0,w=250):
@@ -53,7 +54,7 @@ def archive_trees():
     trees={
         "before":[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])],
         "ordinary-archive":[node(ARCHIVED)],
-        "cold-hidden":[node(PEER)],"relocked":[node(PEER)],
+        "warm":[node(PEER)],"cold-hidden":[node(PEER)],"relocked":[node(PEER)],
         "settings-hidden":settings_tree(node("Devices")),"saved-relocked":settings_tree(node("Devices")),
         "settings-revealed":[node("Devices"),node(SAVED)],
         "revealed":[node(ARCHIVE)],"tap-cancelled":[node(ARCHIVE)],"preview-cancelled":[node(ARCHIVE)],
@@ -69,12 +70,31 @@ def archive_trees():
 
 
 def individual_trees():
-    trees={"before":[node(PEER,INDIVIDUAL_SECRETS[0])],"redacted":[node(PEER)],
+    ordinary=[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])]
+    trees={"before":[node(PEER,INDIVIDUAL_SECRETS[0])],"warm":[node(PEER),*ordinary],"redacted":[node(PEER)],
+           "second-before":[node(PEER),node(SECOND_PEER,SECOND_SECRET),*ordinary],
+           "second-warm":[node(PEER),node(SECOND_PEER),*ordinary],
+           "generic-before":[node(PEER,INDIVIDUAL_SECRETS[0]),node(SECOND_PEER,SECOND_SECRET),*ordinary],
+           "generic-warm":[node(PEER,INDIVIDUAL_SECRETS[0]),node(SECOND_PEER,SECOND_SECRET),node(SAVED,SAVED_SECRETS[0])],
+           "generic-settled":[node(PEER,INDIVIDUAL_SECRETS[0]),node(SECOND_PEER,SECOND_SECRET),node(SAVED,SAVED_SECRETS[0])],
            "reference-menu":[node("Remove Chat Lock")],"remove-locked":locked("Locked Chat"),
            "remove-cancelled":[node(PEER)],"unlocked":[node("",INDIVIDUAL_SECRETS[0],ident="message.1001")],
            "relocked":[node(PEER)]}
     assert set(trees)==set(INDIVIDUAL_CHECKPOINTS)
     return trees
+
+
+def warm_trace(scenario,action,final_tree):
+    control=node(action)
+    before=[control]
+    if action=="Done":
+        before.extend([node("Confirm Password",kind="StaticText"),node("Password","••••",kind="SecureTextField",ident="archive.password.confirm")])
+    step="tap -x 125 -y 105 --tap-style physical"
+    return dict(scenario=scenario,action=action,udid=PHONE_UDID,argv=["batch","--udid",PHONE_UDID,"--verbose","--step",step],target=[0,80,250,50],step=step,
+                before=before,submit_ms=500,receipt_ms=600,samples=[dict(elapsed_ms=700,tree=final_tree)])
+
+
+WARM_LOG=f"Target (FBSimulator) obtained: {PHONE_UDID}\nPerforming HID event...\nSending Touch down at (125,105)\nDelay 0.25s\nSending Touch up at (125,105)\nHID event performed successfully.\n✓ Batch completed successfully (1 steps)\n"
 
 
 def route(tablet=False):
@@ -90,7 +110,7 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
     def fixture(self):
         members={"commit.txt":SHA,"status.txt":"stage=complete\nstatus=0",
                  "phase.txt":"archive-containment","interaction-scope.txt":"--archive-containment",
-                 "interaction-status.txt":"0","environment.txt":SHA+"\nXcode 26.6\narchive-containment tablet com.apple.CoreSimulator.SimDeviceType.iPad-Pro 00000000-0000-0000-0000-000000000001\n",
+                 "interaction-status.txt":"0","environment.txt":SHA+"\nXcode 26.6\narchive-containment mobile com.apple.CoreSimulator.SimDeviceType.iPhone-17 00000000-0000-0000-0000-000000000002\narchive-containment tablet com.apple.CoreSimulator.SimDeviceType.iPad-Pro 00000000-0000-0000-0000-000000000001\n",
                  "shard-provenance.json":json.dumps(dict(commit=SHA,buildId=BUILD,phase="archive-containment",ipaSha256="b"*64)),
                  "preflight.log":"p"*64,"simulator-build.log":"b"*64}
         def shot(stem,tree):
@@ -114,6 +134,15 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
             for stem,trees in (("archive-containment",archive_trees()),("individual-containment",individual_trees())):
                 for k,v in trees.items():
                     shot(f"interactions/{a}-{stem}-{k}",v)
+            for stem,scenario,action,tree in (
+                ("archive-containment","archive-scope-containment","Done",archive_trees()["warm"]),
+                ("individual-containment","individual-preview-containment","Done",individual_trees()["warm"]),
+                ("individual-containment-second","individual-preview-containment","Lock Chat",individual_trees()["second-warm"]),
+                ("individual-containment-generic","individual-preview-containment","Done",individual_trees()["generic-warm"]),
+            ):
+                name=f"interactions/{a}-{stem}-warm-input"
+                members[name+".json"]=json.dumps(warm_trace(f"{a}-{scenario}",action,tree))
+                members[name+".log"]=WARM_LOG
         members["interactions/results.json"]=json.dumps(results)
         layout="layouts/tablet/"
         members[layout+"interaction-scope.txt"]="--archive-containment-tablet"
@@ -134,6 +163,47 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
                 for name,value in members.items():
                     z.writestr(name,value)
             return verify(path,hashlib.sha256(path.read_bytes()).hexdigest(),SHA,BUILD)
+
+    def test_warm_transition_rejects_old_post_dismiss_preview_and_stale_or_missing_input(self):
+        good=warm_trace("light-archive-scope-containment","Done",[node(PEER)])
+        args=("light-archive-scope-containment","Done",ARCHIVE_SECRETS+SAVED_SECRETS,(PEER,),(ARCHIVE,SAVED))
+        verify_warm_transition(good,WARM_LOG,*args,udid=PHONE_UDID)
+        for patch in (
+            {"samples":[]},
+            {"samples":[dict(elapsed_ms=700,tree=[node(ARCHIVE,ARCHIVED),node(PEER)]),*good["samples"]]},
+            {"samples":[dict(elapsed_ms=599,tree=[node(PEER)])]},
+            {"samples":[dict(elapsed_ms=700,tree=[])]},
+            {"before":[node("Done")]},
+            {"step":"tap -x 1 -y 1 --tap-style physical"},
+            {"udid":"wrong-device"},
+            {"argv":["batch","--udid","wrong-device","--step",good["step"]]},
+            {"scenario":"different-scenario"},
+        ):
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                verify_warm_transition({**good,**patch},WARM_LOG,*args,udid=PHONE_UDID)
+        for log in (WARM_LOG+WARM_LOG,WARM_LOG.replace("HID event performed successfully.",""),WARM_LOG.replace("(125,105)","(126,105)"),WARM_LOG.replace(PHONE_UDID,"wrong-device"),WARM_LOG.replace("Delay 0.25s","Delay 0.10s")):
+            with self.assertRaises(ValueError):
+                verify_warm_transition(good,log,*args,udid=PHONE_UDID)
+        missing=self.fixture()
+        del missing["interactions/dark-archive-containment-warm-input.json"]
+        with self.assertRaises((KeyError,ValueError)):
+            self.inspect(missing)
+
+    def test_generic_reenrollment_preserves_saved_and_individual_preview_scope(self):
+        good=individual_trees()
+        verify_individual(good)
+        for key,tree in (
+            ("generic-before",[node(PEER),node(SECOND_PEER,SECOND_SECRET),node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])]),
+            ("generic-warm",[*good["generic-warm"],node(ARCHIVE,ARCHIVED)]),
+            ("generic-warm",[node(PEER,INDIVIDUAL_SECRETS[0]),node(SECOND_PEER,SECOND_SECRET)]),
+            ("generic-settled",[node(PEER),node(SECOND_PEER,SECOND_SECRET),node(SAVED,SAVED_SECRETS[0])]),
+        ):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                verify_individual({**good,key:tree})
+        missing=self.fixture()
+        del missing["interactions/light-individual-containment-generic-warm-input.json"]
+        with self.assertRaises((KeyError,ValueError)):
+            self.inspect(missing)
 
     def test_exact_complete_and_missing_checkpoint(self):
         self.assertEqual(self.inspect(self.fixture())["native_interactions"],5)

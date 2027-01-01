@@ -1263,6 +1263,7 @@ public final class CoreVirtualListView: UIView {
     var currentPassTransition: CoreListTransition = .immediate
     private var dirtyFlushScheduled = false
     private var isApplyingChanges = false
+    private var deferredChangesGeneration: UInt64 = 0
     var defaultDirtyDuration: TimeInterval = 0.3
 
     init(frame: CGRect = .zero,
@@ -1421,8 +1422,10 @@ public final class CoreVirtualListView: UIView {
                       transition: CoreListTransition) {
         let animationDuration = transition.duration
         if isApplyingChanges {
+            let generation = self.deferredChangesGeneration
             scheduler.schedule { [weak self] in
-                self?.applyChanges(items: newItems,
+                guard let self, self.deferredChangesGeneration == generation else { return }
+                self.applyChanges(items: newItems,
                                    newSize: newSize,
                                    newInsets: newInsets,
                                    scrollTo: scrollTo,
@@ -3036,6 +3039,27 @@ public final class CoreVirtualListView: UIView {
     func setBoundsOriginY(_ y: CGFloat) {
         applyEngineShift(y - engine.offset)
         previousOffset = engine.offset
+    }
+
+    /// A rare privacy-policy commit. Do not let the caller unveil an old
+    /// rendered row or an exit/ghost/crossing carry. Unlike an ordinary diff,
+    /// replace the complete presentation and invalidate deferred old passes.
+    /// False means the caller must remain covered and retry on the main turn.
+    @discardableResult
+    public func replaceItemsForPrivacy(_ items: [CoreListItem], size: CGSize, insets: UIEdgeInsets, minimumContentHeight: CGFloat) -> Bool {
+        guard !self.isApplyingChanges else { return false }
+        self.deferredChangesGeneration &+= 1
+        self.applyChanges(items: items, newSize: size, newInsets: insets, minimumContentHeight: minimumContentHeight, transition: .immediate)
+        // This pass is known to have run synchronously. Rebuild removes every
+        // old item/exit/ghost/carousel/crossing view even if a prior animation
+        // had retained it, and re-creates only items in the protected model.
+        self.deferredChangesGeneration &+= 1
+        self.isApplyingChanges = true
+        self.attachmentContainer.subviews.forEach { $0.removeFromSuperview() }
+        self.rebuildFromScratch()
+        self.isApplyingChanges = false
+        self.deferredChangesGeneration &+= 1
+        return true
     }
 
     private func rebuildFromScratch() {

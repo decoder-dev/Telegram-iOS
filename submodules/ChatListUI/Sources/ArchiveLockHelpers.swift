@@ -862,6 +862,7 @@ private func presentArchivePasswordAlert(
     onSuccess: @escaping () -> Void,
     onCancel: @escaping () -> Void,
     capturePassword: ((String) -> Bool)? = nil,
+    capturePasswordAsync: ((String, @escaping (Bool) -> Void) -> Void)? = nil,
     passwordPeerId: EnginePeer.Id? = nil,
     allowOwnerReset: Bool = false,
     fullScreenSubject: ArchiveUnlockScreen.Subject? = nil,
@@ -1072,7 +1073,7 @@ private func presentArchivePasswordAlert(
                         }
                     }
                 }
-            } else if let capturePassword {
+            } else if capturePassword != nil || capturePasswordAsync != nil {
                 if trimmed.isEmpty {
                     wrappedOnCancel()
                 } else {
@@ -1101,12 +1102,20 @@ private func presentArchivePasswordAlert(
                             }
                             let confirmValue = (confirm.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if confirmValue == trimmed {
-                                if capturePassword(trimmed) {
-                                    wrappedOnSuccess()
-                                } else {
-                                    Queue.mainQueue().after(0.3) {
-                                        show(messageOverride: ArchiveLockLocalizedString.storageError)
+                                let finish: (Bool) -> Void = { success in
+                                    guard isCurrent() else { wrappedOnCancel(); return }
+                                    if success {
+                                        wrappedOnSuccess()
+                                    } else {
+                                        Queue.mainQueue().after(0.3) {
+                                            show(messageOverride: ArchiveLockLocalizedString.storageError)
+                                        }
                                     }
+                                }
+                                if let capturePasswordAsync {
+                                    capturePasswordAsync(trimmed, finish)
+                                } else if let capturePassword {
+                                    finish(capturePassword(trimmed))
                                 }
                             } else {
                                 Queue.mainQueue().after(0.3) {
@@ -1198,7 +1207,46 @@ private func presentUIAlert(context: AccountContext, alert: UIAlertController, o
     }
 }
 
-public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, expectedGeneration: UInt64? = nil, unlockSession: Bool = true, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+/// Block ordinary navigation while the authenticated Keychain write and its
+/// durable Postbox policy are in flight. Never replace App Lock or remove a
+/// cover owned by another account/surface. Individual list fences outlive
+/// this transaction and only uncover their own new rendered rows.
+func beginArchiveProtectionCommitCover(context: AccountContext) -> () -> Void {
+    guard let window = context.sharedContext.mainWindow, window.coveringView == nil else { return {} }
+    let cover = WindowCoveringView()
+    cover.backgroundColor = context.sharedContext.currentPresentationData.with({ $0 }).theme.chatList.backgroundColor.withAlphaComponent(1.0)
+    cover.accessibilityViewIsModal = true
+    cover.isUserInteractionEnabled = true
+    window.coveringView = cover
+    return {
+        if window.coveringView === cover {
+            window.coveringView = nil
+        }
+    }
+}
+
+/// Read the current authoritative account preference *after* final user
+/// confirmation, before changing Keychain. An unreadable stored preference is
+/// not evidence that an old lock is absent.
+private func readArchiveProtectionSettingsForConfirmation(context: AccountContext, completion: @escaping (ChatArchiveSettings?) -> Void) {
+    var answered = false
+    let _ = (context.engine.data.get(
+        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+    )
+    |> deliverOnMainQueue).startStandalone(next: { preference in
+        guard !answered else { return }
+        answered = true
+        if let preference {
+            completion(preference.get(ChatArchiveSettings.self))
+        } else {
+            completion(.default)
+        }
+    }, completed: {
+        if !answered { answered = true; completion(nil) }
+    })
+}
+
+public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, expectedGeneration: UInt64? = nil, unlockSession: Bool = true, requiresUnconfigured: Bool = true, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
     let accountId = context.account.id.int64
     let peerId = context.account.peerId
     guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
@@ -1222,35 +1270,73 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
                 return
             }
             alignKeepArchivedUnmutedIfNeeded(context: context)
-            clearStaleArchiveNotifications(context: context)
             completion(true)
         },
         onCancel: {
             completion(false)
         },
-        capturePassword: { password in
-            // The initial/recovery confirmation is an authenticated mutation of
-            // this exact login, never a deferred write from an obsolete screen.
-            guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation, ArchivePasswordKeychain.store(password: password, peerId: context.account.peerId) else {
-                return false
+        capturePasswordAsync: { password, finish in
+            // Hold each account list behind a synchronous visual + AX fence
+            // before UIKit's Done action dismisses the confirmation. A database
+            // completion alone cannot protect the currently rendered row.
+            let initialEnrollment = requiresUnconfigured || firstLockedPeer != nil
+            guard let ticket = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peerId, generation: generation, requiresLocked: initialEnrollment && !unlockSession) else {
+                finish(false)
+                return
             }
-            ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
-            let verifier = ArchivePasswordKeychain.loadHash(peerId: context.account.peerId)
-            ArchivePasswordKeychain.noteBackupVerifier(verifier, peerId: context.account.peerId)
-            // Whoever sets the password is the owner it trusts, so the enrolment is recorded now. Clearing it made the
-            // first Face ID unlock after a new password ask for the password again.
-            let domainState = LocalAuth.currentBiometricsDomainState()
-            let _ = updateChatArchiveSettings(engine: context.engine) { current in
-                var updated = current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true).withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? domainState : nil)
-                if let firstLockedPeer {
-                    updated = updated.withUpdatedIndividualLock(firstLockedPeer, locked: true)
-                    if !current.isPasswordConfigured {
-                        updated = updated.withUpdatedLockTargets(archive: false, savedMessages: false)
-                    }
+            let releaseCommitCover = beginArchiveProtectionCommitCover(context: context)
+            let fail: () -> Void = {
+                ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
+                releaseCommitCover()
+                finish(false)
+            }
+            readArchiveProtectionSettingsForConfirmation(context: context) { confirmedSettings in
+                guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation, let confirmedSettings else { fail(); return }
+                let verifier: String?
+                if initialEnrollment {
+                    guard !confirmedSettings.isPasswordConfigured, confirmedSettings.passwordVerifier == nil, confirmedSettings.legacyLockPasswordHash == nil,
+                          let added = ArchivePasswordKeychain.storeNewPassword(password: password, peerId: peerId) else { fail(); return }
+                    verifier = added
+                } else {
+                    // Separately authorized owner recovery/replacement.
+                    guard ArchivePasswordKeychain.store(password: password, peerId: peerId) else { fail(); return }
+                    verifier = ArchivePasswordKeychain.loadHash(peerId: peerId)
                 }
-                return updated
-            }.startStandalone()
-            return true
+                ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
+                ArchivePasswordKeychain.noteBackupVerifier(verifier, peerId: context.account.peerId)
+                // Whoever sets the password is the owner it trusts, so the enrolment is recorded now. Clearing it made the
+                // first Face ID unlock after a new password ask for the password again.
+                let domainState = LocalAuth.currentBiometricsDomainState()
+                let _ = (updateChatArchiveSettings(engine: context.engine) { current in
+                    var updated = current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true).withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? domainState : nil)
+                    if let firstLockedPeer {
+                        updated = updated.withUpdatedIndividualLock(firstLockedPeer, locked: true)
+                        if initialEnrollment {
+                            updated = updated.withUpdatedLockTargets(archive: false, savedMessages: false)
+                        }
+                    } else if initialEnrollment {
+                        // Removing an individual-only password can leave both
+                        // standard targets off and no individual peers. A new
+                        // generic password must still protect at least one
+                        // target. Normalize through the existing policy, which
+                        // falls back to Archive only and preserves valid choices.
+                        updated = updated.withUpdatedLockTargets(archive: updated.locksArchive, savedMessages: updated.locksSavedMessages)
+                    }
+                    // Receipt and policy are inseparable. Later mirror/biometric/
+                    // notification updates preserve the receipt.
+                    updated.protectionPresentationRevision = ticket.revision
+                    return updated
+                }
+                |> deliverOnMainQueue).startStandalone(completed: {
+                    // The stored credential must always receive its own Postbox
+                    // mirror even if the account changed while storage completed;
+                    // the generic flow's generation guard rejects stale UI success.
+                    clearStaleArchiveNotifications(context: context)
+                    ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)
+                    releaseCommitCover()
+                    finish(true)
+                })
+            }
         },
         expectedGeneration: generation
     )
@@ -1261,7 +1347,7 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
 /// never expose the Archive or the owner's hidden accounts. Shared by the no-verifier recovery flow and the explicit
 /// "Forgot password?" reset in the unlock prompt.
 private func resetArchivePasswordAfterDeviceOwnerAuth(context: AccountContext, expectedGeneration: UInt64, unlockSession: Bool, present: @escaping (ViewController) -> Void, completion: @escaping (ArchiveUnlockResult) -> Void) {
-    setArchivePassword(context: context, expectedGeneration: expectedGeneration, unlockSession: unlockSession, present: present, completion: { didSet in
+    setArchivePassword(context: context, expectedGeneration: expectedGeneration, unlockSession: unlockSession, requiresUnconfigured: false, present: present, completion: { didSet in
         if didSet {
             Logger.shared.log("ArchiveLock", "password replaced by device owner")
         }

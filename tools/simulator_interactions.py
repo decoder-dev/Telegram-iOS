@@ -344,10 +344,13 @@ class Simulator:
         else:
             raise RuntimeError(f"Recording did not start. See {log_path.name}")
 
+        self.active_recording = name
+        self.recording_started_monotonic = time.monotonic()
         try:
             yield
         finally:
             stop(process)
+            self.active_recording = None
         if not movie.is_file() or movie.stat().st_size == 0:
             raise AssertionError(f"{movie.name} is empty")
 
@@ -2398,7 +2401,7 @@ def signature_password_field_geometry(sheet,field):
     return x-sx,y-sy,w,h
 
 
-def signature_enter_shelf_password(sim,title,action,identifier):
+def signature_enter_shelf_password(sim,title,action,identifier,*,submit=None):
     def empty_dialog(n):
         controls=signature_password_dialog_controls(n,title,action,identifier)
         return controls is not None and str(controls[0].get("AXValue") or "") in ("","Password")
@@ -2424,7 +2427,10 @@ def signature_enter_shelf_password(sim,title,action,identifier):
     after=sim.wait("actual complete masked fixture password",masked_dialog)
     _,button=signature_password_dialog_controls(after,title,action,identifier)
     x,y,w,h=frame(button)
-    sim.tap_at(x+w/2,y+h/2)
+    if submit is None:
+        sim.tap_at(x+w/2,y+h/2)
+    else:
+        submit(button)
 
 
 def signature_lock_shelf_chat(sim):
@@ -2734,6 +2740,79 @@ def containment_reveal_settings(sim,checkpoint):
         raise AssertionError("Second native reveal trial also had invalid driver timing")
 
 
+def containment_warm_commit(sim, prefix, button, *, action, forbidden, required, omit=()):
+    """One actual HID contact, then inspect every available warm AX sample.
+
+    The whole original native video remains mandatory. Host times locate its
+    confirm-to-warm interval for independent frame-by-frame visual review;
+    they are not substituted for the video's own timestamps.
+    """
+    import sys
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"Tests"/"IndependentRelease"))
+    from system_settings_toggle import physical_step,physical_transcript
+    if not getattr(sim,"active_recording",None) or os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
+        raise AssertionError("Warm protection requires a live native recording on the owned simulator")
+    path=sim.output/f"{prefix}-warm-input.json"
+    receipt_path=sim.output/f"{prefix}-warm-input.log"
+    before=sim.screen()
+    nodes=list(descendants(before))
+    matches=[n for n in nodes if has_label(action)(n) and n.get("type")=="Button" and frame(n)==frame(button) and n.get("enabled") is True]
+    if len(matches)!=1:
+        raise AssertionError("Warm protection input no longer has its exact actual enabled target")
+    if action=="Done" and not any(signature_password_dialog_controls(n,"Confirm Password","Done","archive.password.confirm") is not None
+                                 and signature_masked_fixture_password(signature_password_dialog_controls(n,"Confirm Password","Done","archive.password.confirm")[0]) for n in nodes):
+        raise AssertionError("Warm protection lacks actual complete masked confirmation")
+    x,y,w,h=frame(button)
+    px,py=round(x+w/2),round(y+h/2)
+    step=physical_step((px,py))
+    stamp=lambda: round((time.monotonic()-sim.recording_started_monotonic)*1000)
+    argv=["batch","--udid",sim.udid,"--verbose","--step",step]
+    trace=dict(scenario=sim.active_recording,action=action,udid=sim.udid,argv=argv,target=list(frame(button)),step=step,before=before,submit_ms=stamp(),receipt_ms=None,samples=[])
+    def persist():
+        path.write_text(json.dumps(trace,ensure_ascii=False,indent=2),encoding="utf-8")
+    persist()
+    command=[sim.axe,*argv]
+    try:
+        result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",timeout=40,env={**os.environ,"FBSIMULATORCONTROL_LOG_HID_DETAILS":"true"})
+    except subprocess.TimeoutExpired as error:
+        partial=error.stdout or b""
+        receipt_path.write_bytes(partial if isinstance(partial,bytes) else partial.encode())
+        raise AssertionError("Warm protection HID contact did not complete") from None
+    receipt_path.write_text(result.stdout,encoding="utf-8")
+    trace["receipt_ms"]=stamp()
+    persist()
+    if result.returncode!=0:
+        raise AssertionError("Warm protection HID contact failed; never replayed")
+    try:
+        physical_transcript(result.stdout,sim.udid,(px,py))
+    except ValueError as error:
+        raise AssertionError(str(error)) from error
+    deadline=time.monotonic()+40
+    dismissed=False
+    while time.monotonic()<deadline:
+        try:
+            tree=sim.screen(timeout=max(1,min(30,deadline-time.monotonic())))
+        except (RuntimeError,ValueError,subprocess.TimeoutExpired):
+            raise AssertionError("Warm protection AX read failed") from None
+        visible=[n for n in descendants(tree) if frame(n)[2]>0 and frame(n)[3]>0]
+        trace["samples"].append(dict(elapsed_ms=stamp(),tree=tree))
+        persist()
+        if not visible:
+            raise AssertionError("Warm protection AX tree is empty")
+        still_present=any(has_label("Confirm Password" if action=="Done" else "Lock Chat")(n) for n in visible)
+        if still_present and dismissed:
+            raise AssertionError("Warm protection confirmation reappeared")
+        if not still_present:
+            dismissed=True
+            if any(marker in str(n.get(k) or "") for n in descendants(tree) for marker in forbidden for k in ("AXLabel","AXValue","title","AXHint")) or any(predicate(n) for n in visible for predicate in omit):
+                raise AssertionError("Protected preview leaked after actual confirmation/menu dismissal")
+            if all(any(predicate(n) for n in visible) for predicate in required):
+                sim.snapshot(prefix+"-warm")
+                return
+        time.sleep(0.05)
+    raise AssertionError("Actual warm protected root never became available")
+
+
 def archive_scope_containment(sim):
     appearance=sim.appearance
     prefix=f"{appearance}-archive-containment"
@@ -2757,9 +2836,9 @@ def archive_scope_containment(sim):
     containment_hold(sim,"Archived Chats")
     sim.tap("set actual Archive password from context menu",has_label("Set Archive Password"))
     signature_enter_shelf_password(sim,"Set Archive Password","Continue","archive.password.input")
-    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm")
-    sim.wait("native confirmation closed",has_label("Confirm Password"),absent=True,required=MARIA)
-    # Cold launch reads the real persisted lock from the disposable account.
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm",submit=lambda button: containment_warm_commit(sim,prefix,button,action="Done",forbidden=archived_secret+saved_secret,required=(MARIA,),omit=(archive,saved)))
+    # Warm root is proven before any process restart. Cold launch independently
+    # reads the actual persisted lock from the disposable account.
     signature_launch_shelf_root(sim,appearance,"cold",stem="archive-containment")
     sim.wait("protected archive and Saved Messages omitted",lambda n: archive(n) or saved(n),absent=True,required=MARIA)
     containment_forbid(sim,archived_secret+saved_secret,MARIA)
@@ -2854,10 +2933,22 @@ def individual_preview_containment(sim):
     hold_seeded_chat(sim,has_text(preview[0]))
     sim.tap("set individual chat lock",has_label("Lock Chat"))
     signature_enter_shelf_password(sim,"Set Chat Password","Continue","archive.password.input")
-    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm")
+    archive=containment_row("Archived Chats")
+    saved=containment_row("Saved Messages")
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm",submit=lambda button: containment_warm_commit(sim,prefix,button,action="Done",forbidden=preview,required=(MARIA,archive,saved)))
     sim.wait("protected row still available",MARIA)
     containment_forbid(sim,preview,MARIA)
     sim.snapshot(prefix+"-redacted")
+
+    # The already-configured password must lock a second peer without waiting
+    # for an ordinary preview to leak during the menu dismissal.
+    victor=containment_row("Виктор Кравцов")
+    victor_preview="Спасибо, посмотрю вечером"
+    sim.wait("ordinary second peer preview before adding lock",lambda n: victor(n) and has_text(victor_preview)(n))
+    sim.snapshot(prefix+"-second-before")
+    containment_hold(sim,"Виктор Кравцов")
+    add=sim.wait("actual existing-password add lock action",has_label("Lock Chat"))
+    containment_warm_commit(sim,prefix+"-second",add,action="Lock Chat",forbidden=preview+(victor_preview,),required=(MARIA,victor,archive,saved))
     containment_hold(sim,"Мария Козлова")
     remove=has_label("Remove Chat Lock")
     sim.wait("only lock-management context action",remove)
@@ -2886,6 +2977,31 @@ def individual_preview_containment(sim):
     sim.wait("protected row after leaving conversation",MARIA)
     containment_forbid(sim,preview,MARIA)
     sim.snapshot(prefix+"-relocked")
+
+    # Removing the last individual-only protection retains both standard
+    # targets off. Drive the actual authenticated removal, then generic setup
+    # on the SAME account/process; never use a fixture-side reset.
+    sim.wait("ordinary Archive after individual relock",archive)
+    containment_hold(sim,"Archived Chats")
+    remove_password=has_label("Remove Archive Password")
+    sim.wait("actual generic password removal from individual-only account",remove_password)
+    sim.tap("remove actual individual-only password",remove_password)
+    signature_enter_shelf_password(sim,"Remove Archive Password","Remove","archive.password.input")
+    sim.wait("both individual previews unprotected after actual removal",lambda n: MARIA(n) and has_text(preview[0])(n))
+    sim.wait("ordinary second peer after actual removal",lambda n: victor(n) and has_text(victor_preview)(n))
+    sim.wait("ordinary Archive after actual password removal",lambda n: archive(n) and has_text("Заметки о поездке")(n))
+    sim.wait("ordinary Saved after actual removal",lambda n: saved(n) and has_text("https://example.com/design")(n))
+    sim.snapshot(prefix+"-generic-before")
+    containment_hold(sim,"Archived Chats")
+    sim.tap("set generic Archive password after individual-only removal",has_label("Set Archive Password"))
+    signature_enter_shelf_password(sim,"Set Archive Password","Continue","archive.password.input")
+    archived_secret=("Заметки о поездке","Фотографии с поездки — в альбоме.","Robin","Offline search fixture")
+    signature_enter_shelf_password(sim,"Confirm Password","Done","archive.password.confirm",submit=lambda button: containment_warm_commit(sim,prefix+"-generic",button,action="Done",forbidden=archived_secret,required=(MARIA,victor,saved),omit=(archive,)))
+    sim.wait("nonprotected Saved preview remains after generic setup",lambda n: saved(n) and has_text("https://example.com/design")(n))
+    sim.wait("first previously individually locked preview remains ordinary",lambda n: MARIA(n) and has_text(preview[0])(n))
+    sim.wait("second previously individually locked preview remains ordinary",lambda n: victor(n) and has_text(victor_preview)(n))
+    containment_forbid(sim,archived_secret,MARIA)
+    sim.snapshot(prefix+"-generic-settled")
 
 
 def archive_tablet_master_selection(sim):

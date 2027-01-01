@@ -66,7 +66,11 @@ public enum ArchiveUnlockResult {
 }
 struct Signal<Value, Error> {
     var value: Value? = nil
-    func startStandalone(next: ((Value) -> Void)? = nil, completed: (() -> Void)? = nil) { if let value { next?(value) }; completed?() }
+    var customStart: (((Value) -> Void)?, (() -> Void)?) -> Void = { _, completed in completed?() }
+    var hasCustomStart = false
+    func startStandalone(next: ((Value) -> Void)? = nil, completed: (() -> Void)? = nil) {
+        if hasCustomStart { customStart(next,completed) } else { if let value { next?(value) }; completed?() }
+    }
 }
 func deliverOnMainQueue<Value, Error>(_ signal: Signal<Value, Error>) -> Signal<Value, Error> { signal }
 infix operator |>
@@ -118,6 +122,12 @@ enum ArchivePasswordKeychain {
         return true
     }
     static func loadHash(peerId: Int64) -> String? { stored }
+    static func hasPassword(peerId: Int64) -> Bool { stored != nil }
+    static func storeNewPassword(password: String, peerId: Int64) -> String? {
+        guard stored == nil, storeSucceeds else { return nil }
+        stored=password
+        return password
+    }
     static func noteBackupVerifier(_ value: String?, peerId: Int64) { backup = value }
     static var cooldown: Double = 0
     static var failures = 0
@@ -145,11 +155,13 @@ enum ArchiveLockLocalizedString {
 }
 struct ChatArchiveSettings {
     var isPasswordConfigured = true
+    var legacyLockPasswordHash: String? = nil
     var passwordVerifier: String? = "password"
     var useBiometrics = false
     var locksArchive = true
     var locksSavedMessages = true
     var individuallyLockedPeers: Set<EnginePeer.Id> = []
+    var protectionPresentationRevision: String? = nil
     func clearingLegacyPasswordHash() -> Self { self }
     func withUpdatedIsPasswordConfigured(_ value: Bool) -> Self {
         var result = self; result.isPasswordConfigured = value; return result
@@ -167,17 +179,50 @@ struct ChatArchiveSettings {
         }
         return result
     }
-    func withUpdatedLockTargets(archive: Bool, savedMessages: Bool) -> Self {
-        var result = self
-        result.locksArchive = archive
-        result.locksSavedMessages = savedMessages
-        return result
-    }
+    // INSERT_PRODUCTION_TARGET_NORMALIZATION
 }
 var archiveSettings = ChatArchiveSettings()
-func updateChatArchiveSettings(engine: Int, _ update: (ChatArchiveSettings) -> ChatArchiveSettings) -> Signal<Bool, NoError> {
+var delayArchiveWrites = false
+var pendingArchiveWrites: [() -> Void] = []
+func updateChatArchiveSettings(engine: Int, _ update: @escaping (ChatArchiveSettings) -> ChatArchiveSettings) -> Signal<Bool, NoError> {
+    if delayArchiveWrites {
+        return Signal(customStart: { next, completed in
+            pendingArchiveWrites.append {
+                archiveSettings = update(archiveSettings)
+                next?(true); completed?()
+            }
+        }, hasCustomStart: true)
+    }
     archiveSettings = update(archiveSettings)
     return Signal(value: true)
+}
+// Presentation stubs only. The actual account-scoped fence is compiled and
+// exercised separately by ArchiveSessionTests.
+enum ArchiveProtectionPresentationFence {
+    struct Ticket { let revision: String; let previous: String? }
+    static var active: String?
+    static func begin(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64, requiresLocked: Bool = true) -> Ticket? {
+        guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId)==generation else { return nil }
+        let ticket=Ticket(revision: UUID().uuidString, previous: active)
+        active=ticket.revision
+        return ticket
+    }
+    static func markDurablyCommitted(_ ticket: Ticket) {}
+    static func rollbackFailedWrite(_ ticket: Ticket) {
+        if active==ticket.revision { active=ticket.previous }
+    }
+}
+var unreadableProtectionSettings = false
+var delayProtectionSettings = false
+var pendingProtectionReads: [() -> Void] = []
+func readArchiveProtectionSettingsForConfirmation(context: AccountContext, completion: @escaping (ChatArchiveSettings?) -> Void) {
+    let answer = { completion(unreadableProtectionSettings ? nil : archiveSettings) }
+    if delayProtectionSettings { pendingProtectionReads.append(answer) } else { answer() }
+}
+var commitCovers = 0
+func beginArchiveProtectionCommitCover(context: AccountContext) -> () -> Void {
+    commitCovers += 1
+    return { commitCovers -= 1 }
 }
 func alignKeepArchivedUnmutedIfNeeded(context: AccountContext) {}
 func clearStaleArchiveNotifications(context: AccountContext) {}

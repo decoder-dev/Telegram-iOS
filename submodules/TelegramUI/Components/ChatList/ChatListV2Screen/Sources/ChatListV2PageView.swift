@@ -5,6 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import ChatListUI
 import CoreList
 import ChatListV2Model
@@ -51,6 +52,51 @@ final class ChatListV2PageView: UIView {
     private var listedPass: (size: CGSize, insets: UIEdgeInsets, revision: Int)?
     /// Bumped for every update this page is handed (`apply`).
     private var updateRevision = 0
+    private var requiredProtectionRevision: String?
+    private var appliedProtectionRevision: String?
+    private var protectionPresentationDisposable: Disposable?
+    private var privacyRetryPending = false
+
+    private var privacyMaskPrior: (hidden: Bool, accessibilityHidden: Bool, interactionEnabled: Bool)?
+
+    private func updateProtectionPresentation() {
+        let blocked = self.requiredProtectionRevision != nil && self.requiredProtectionRevision != self.appliedProtectionRevision
+        if blocked, self.privacyMaskPrior == nil {
+            self.privacyMaskPrior = (self.listView.isHidden, self.listView.accessibilityElementsHidden, self.listView.isUserInteractionEnabled)
+            self.listView.isHidden = true
+            self.listView.accessibilityElementsHidden = true
+            self.listView.isUserInteractionEnabled = false
+        } else if !blocked, let prior = self.privacyMaskPrior {
+            self.privacyMaskPrior = nil
+            self.listView.isHidden = prior.hidden
+            self.listView.accessibilityElementsHidden = prior.accessibilityHidden
+            self.listView.isUserInteractionEnabled = prior.interactionEnabled
+        }
+    }
+
+    private func applyListPass(size: CGSize, insets: UIEdgeInsets, update: ChatListV2PageUpdate?, transition: CoreListTransition, scrollToOffset: CGFloat? = nil, direction: CoreListScrollTarget.Direction? = nil) -> Bool {
+        let revision = update?.protectionPresentationRevision
+        if let required = self.requiredProtectionRevision, self.appliedProtectionRevision == required, revision != required {
+            // A queued stale pass can never uncover earlier rows.
+            self.appliedProtectionRevision = nil
+            self.updateProtectionPresentation()
+        }
+        let replace = self.requiredProtectionRevision != nil && revision == self.requiredProtectionRevision && self.appliedProtectionRevision != revision
+        guard self.listView.update(size: size, insets: insets, items: update?.items ?? [], transition: transition, scrollToOffset: scrollToOffset, direction: direction, replaceForPrivacy: replace) else {
+            if !self.privacyRetryPending {
+                self.privacyRetryPending = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.privacyRetryPending = false
+                    if let current = self.data.current { self.apply(current) }
+                }
+            }
+            return false
+        }
+        self.appliedProtectionRevision = revision
+        self.updateProtectionPresentation()
+        return true
+    }
     var layoutInsets: UIEdgeInsets? {
         return self.layout?.insets
     }
@@ -84,6 +130,13 @@ final class ChatListV2PageView: UIView {
             return strings.VoiceOver_ScrollStatus(row, count).string
         }
         self.addSubview(self.listView)
+        let context = data.interactionHost.context
+        // No dispatch/delay: begin() publishes on main before Done dismisses.
+        self.protectionPresentationDisposable = ArchiveProtectionPresentationFence.requiredRevision(accountId: context.account.id.int64, accountPeerId: context.account.peerId).startStrict(next: { [weak self] revision in
+            guard let self else { return }
+            self.requiredProtectionRevision = revision
+            self.updateProtectionPresentation()
+        })
         self.listView.coreList.scrollGestureHostView.addGestureRecognizer(self.selectionRecognizer)
         // The rows' swipe recognizers make a scroll view's pan wait for them; this names CoreList's pan as one.
         self.listView.coreList.physicsScrollEngine?.panGestureRecognizer.name = itemListRevealListScrollPanName
@@ -123,6 +176,7 @@ final class ChatListV2PageView: UIView {
     }
 
     deinit {
+        self.protectionPresentationDisposable?.dispose()
         self.data.interactionHost.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
     }
 
@@ -290,7 +344,7 @@ final class ChatListV2PageView: UIView {
             // Nothing the list has not laid out already; what follows its reports still takes this layout's transition.
             self.listView.reportLayout(transition: transition)
         } else {
-            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition)
+            guard self.applyListPass(size: size, insets: listInsets, update: self.data.current, transition: transition) else { return }
             self.listedPass = (size, listInsets, self.updateRevision)
         }
         if self.isFirstLayout {
@@ -308,9 +362,6 @@ final class ChatListV2PageView: UIView {
             return
         }
         let listInsets = UIEdgeInsets(top: layout.insets.top, left: 0.0, bottom: layout.insets.bottom, right: 0.0)
-        defer {
-            self.listedPass = (layout.size, listInsets, self.updateRevision)
-        }
         #if DEBUG
         let debugStart = CACurrentMediaTime()
         defer {
@@ -323,12 +374,13 @@ final class ChatListV2PageView: UIView {
         self.listView.topFillColor = update.topFillColor
         if let pendingTopScroll = self.pendingTopScroll, !update.hasLater {
             self.pendingTopScroll = nil
-            self.listView.update(size: layout.size, insets: listInsets, items: update.items, transition: pendingTopScroll.transition, scrollToOffset: pendingTopScroll.offset, direction: .backward)
+            guard self.applyListPass(size: layout.size, insets: listInsets, update: update, transition: pendingTopScroll.transition, scrollToOffset: pendingTopScroll.offset, direction: .backward) else { return }
         } else {
             // A change the user made moves the rows into place as ListView's insertion animation did (0.4 s spring,
             // LV:7); data traffic applies at once (`chatListV2AnimatesUpdate`).
-            self.listView.update(size: layout.size, insets: listInsets, items: update.items, transition: update.isAnimated ? ChatListV2PageView.userChangeTransition : .immediate)
+            guard self.applyListPass(size: layout.size, insets: listInsets, update: update, transition: update.isAnimated ? ChatListV2PageView.userChangeTransition : .immediate) else { return }
         }
+        self.listedPass = (layout.size, listInsets, self.updateRevision)
         // A keyboard step's chat outside the window: scrolled to once a window holds it, dropped when the requested window
         // came without it (an update of the old window in between keeps it).
         if let pendingChatScroll = self.pendingChatScroll {

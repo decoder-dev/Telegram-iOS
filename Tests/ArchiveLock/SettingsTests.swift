@@ -69,4 +69,21 @@ final class ArchiveSettingsTests: XCTestCase {
         XCTAssertFalse(restored.isArchiveLocked)
         XCTAssertTrue(saved.withUpdatedIsPasswordConfigured(false).individuallyLockedPeers.isEmpty)
     }
+    func testOpaqueProtectionPresentationRevisionSurvivesEveryOtherWrite() throws {
+        let old = try JSONDecoder().decode(ChatArchiveSettings.self, from: Data(#"{"isHiddenByDefault":0}"#.utf8))
+        XCTAssertNil(old.protectionPresentationRevision)
+        let revision = UUID().uuidString
+        let peer = EnginePeer.Id(4242)
+        var configured = old.withUpdatedIsPasswordConfigured(true)
+        configured.protectionPresentationRevision = revision
+        for edited in [configured, configured.clearingLegacyPasswordHash(), configured.withUpdatedUseBiometrics(true),
+                       configured.withUpdatedIsPasswordConfigured(false), configured.withUpdatedPasswordVerifier("test-verifier"),
+                       configured.withUpdatedBiometricsDomainState(Data([1])), configured.withUpdatedLockTargets(archive: false, savedMessages: true),
+                       configured.withUpdatedIndividualLock(peer, locked: true)] {
+            let restored = try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONEncoder().encode(edited))
+            XCTAssertEqual(restored.protectionPresentationRevision, revision)
+            XCTAssertEqual(restored, edited)
+        }
+    }
+
 }

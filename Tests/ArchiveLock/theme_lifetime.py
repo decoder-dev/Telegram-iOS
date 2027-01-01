@@ -7,7 +7,7 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / 'submodules/ChatListUI/Sources/ArchiveLockHelpers.swift').read_text(encoding='utf-8')
 start = source.index('private var archiveAlertThemeSubscriptionKey:')
-end = source.index('\npublic func setArchivePassword(', start)
+end = source.index('\n/// Block ordinary navigation while the authenticated Keychain write', start)
 fixtures = r'''
 import Foundation
 import ObjectiveC

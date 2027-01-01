@@ -174,4 +174,54 @@ final class ArchiveSessionTests: XCTestCase {
         XCTAssertFalse(session.isLockActive)
         XCTAssertFalse(session.isLockedArchivedPeer(peer))
     }
+    func testPresentationFenceIsSynchronousAndScopedToExactLogin() {
+        let session = ArchiveLockSession.shared
+        let peer = EnginePeer.Id(81001)
+        let other = EnginePeer.Id(81002)
+        session.bindPasswordProtection(accountId: 81010, accountPeerId: peer, isPasswordConfigured: .single(false))
+        let generation = session.authorizationGeneration
+        var actual: String?
+        var state: ArchiveProtectionPresentationFence.State?
+        var wrongPeer: String?
+        var wrongAccount: String?
+        let a = ArchiveProtectionPresentationFence.requiredRevision(accountId: 81010, accountPeerId: peer).startStrict(next: { actual = $0 })
+        let b = ArchiveProtectionPresentationFence.requiredRevision(accountId: 81010, accountPeerId: other).startStrict(next: { wrongPeer = $0 })
+        let c = ArchiveProtectionPresentationFence.requiredRevision(accountId: 81020, accountPeerId: peer).startStrict(next: { wrongAccount = $0 })
+        let d = ArchiveProtectionPresentationFence.state(accountId: 81010, accountPeerId: peer).startStrict(next: { state = $0 })
+        defer { a.dispose(); b.dispose(); c.dispose(); d.dispose() }
+        XCTAssertNil(actual)
+        XCTAssertNil(ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: other, generation: generation))
+        XCTAssertNil(ArchiveProtectionPresentationFence.begin(accountId: 81020, accountPeerId: peer, generation: generation))
+        guard let first = ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: generation),
+              let second = ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: generation) else { return XCTFail("Missing valid fence") }
+        XCTAssertEqual(actual, second.revision, "Must already be covered synchronously")
+        XCTAssertNotEqual(first.revision, second.revision)
+        XCTAssertNil(wrongPeer)
+        XCTAssertNil(wrongAccount)
+        XCTAssertNil(state?.presentedRevision(stored: second.revision), "The durable observer alone is not enough until completion")
+        ArchiveProtectionPresentationFence.rollbackFailedWrite(first)
+        XCTAssertEqual(actual, second.revision, "Old failure cannot erase newer accepted protection")
+        ArchiveProtectionPresentationFence.markDurablyCommitted(first)
+        XCTAssertNil(state?.presentedRevision(stored: second.revision), "An old receipt cannot release the latest fence")
+        ArchiveProtectionPresentationFence.markDurablyCommitted(second)
+        XCTAssertEqual(state?.presentedRevision(stored: second.revision), second.revision)
+        XCTAssertNil(state?.presentedRevision(stored: first.revision))
+        ArchiveProtectionPresentationFence.rollbackFailedWrite(second)
+        XCTAssertEqual(actual, second.revision, "A committed receipt may never be rolled back")
+        session.relock()
+        XCTAssertNil(ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: generation))
+        guard let third = ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: session.authorizationGeneration) else { return XCTFail("Missing fresh fence") }
+        session.bindPasswordProtection(accountId: 81020, accountPeerId: peer, isPasswordConfigured: .single(false))
+        XCTAssertEqual(actual, third.revision)
+        XCTAssertNil(wrongAccount)
+        var retained: String?
+        let late = ArchiveProtectionPresentationFence.requiredRevision(accountId: 81010, accountPeerId: peer).startStrict(next: { retained = $0 })
+        XCTAssertEqual(retained, third.revision, "A retained/nonvisible page has the same barrier")
+        ArchiveProtectionPresentationFence.rollbackFailedWrite(third)
+        XCTAssertEqual(actual, second.revision)
+        XCTAssertEqual(retained, second.revision)
+        XCTAssertEqual(state?.presentedRevision(stored: second.revision), second.revision)
+        late.dispose()
+    }
+
 }

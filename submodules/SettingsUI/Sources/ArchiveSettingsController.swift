@@ -464,7 +464,7 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
             // Optimistic override mirrors the switch the user just flipped.
             passwordLockOverride.set(enabled)
             if enabled {
-                setArchivePassword(context: context, present: { controller in
+                setArchivePassword(context: context, requiresUnconfigured: true, present: { controller in
                     presentControllerImpl?(controller)
                 }, completion: { success in
                     if success {

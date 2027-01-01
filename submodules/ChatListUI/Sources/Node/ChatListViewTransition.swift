@@ -11,6 +11,7 @@ struct ChatListNodeView {
     let filteredEntries: [ChatListNodeEntry]
     let isLoading: Bool
     let filter: ChatListFilter?
+    let protectionPresentationRevision: String?
 }
 
 enum ChatListNodeViewTransitionReason {
@@ -52,7 +53,15 @@ public enum ChatListNodeViewScrollPosition {
 
 func preparedChatListNodeViewTransition(from fromView: ChatListNodeView?, to toView: ChatListNodeView, reason: ChatListNodeViewTransitionReason, previewing: Bool, disableAnimations: Bool, scrollPosition: ChatListNodeViewScrollPosition?, searchMode: Bool, forceAllUpdated: Bool) -> Signal<ChatListNodeViewTransition, NoError> {
     return Signal<ChatListNodeViewTransition, NoError> { subscriber in
-        let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromView?.filteredEntries ?? [], rightList: toView.filteredEntries, allUpdated: forceAllUpdated)
+        let privacyReplacement = toView.protectionPresentationRevision != nil && fromView?.protectionPresentationRevision != toView.protectionPresentationRevision
+        var (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromView?.filteredEntries ?? [], rightList: toView.filteredEntries, allUpdated: forceAllUpdated)
+        if privacyReplacement {
+            // No old row survives a new protection receipt, including one with
+            // the same peer identity but a stale message preview.
+            deleteIndices = Array((fromView?.filteredEntries ?? []).indices)
+            indicesAndItems = toView.filteredEntries.enumerated().map { ($0.offset, $0.element, nil) }
+            updateIndices = []
+        }
         
         var adjustedDeleteIndices: [ListViewDeleteItem] = []
         let previousCount: Int
@@ -213,6 +222,16 @@ func preparedChatListNodeViewTransition(from fromView: ChatListNodeView?, to toV
             adjustScrollToFirstItem = true
         }
         
+        if privacyReplacement {
+            options.remove(.AnimateInsertion)
+            options.remove(.AnimateAlpha)
+            options.insert(.Synchronous)
+            options.insert(.PreferSynchronousDrawing)
+            options.insert(.PreferSynchronousResourceLoading)
+            animateCrossfade = false
+            scrollToItem = nil
+            adjustScrollToFirstItem = false
+        }
         subscriber.putNext(ChatListNodeViewTransition(chatListView: toView, deleteItems: adjustedDeleteIndices, insertEntries: adjustedIndicesAndItems, updateEntries: adjustedUpdateItems, options: options, scrollToItem: scrollToItem, stationaryItemRange: nil, adjustScrollToFirstItem: adjustScrollToFirstItem, animateCrossfade: animateCrossfade))
         subscriber.putCompletion()
         
