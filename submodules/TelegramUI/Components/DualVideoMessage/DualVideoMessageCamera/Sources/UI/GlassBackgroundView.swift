@@ -5,6 +5,16 @@ import UIKit
 /// (Telegram counterpart: `GlassBackgroundComponent`).
 @available(iOS 17.0, *)
 final class GlassBackgroundView: UIView {
+    /// Expand only an opted-in small interactive island; leave every surrounding decorative surface pass-through.
+    var minimumHitSize: CGFloat = 0.0
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if self.minimumHitSize > 0.0 && self.isUserInteractionEnabled {
+            return self.bounds.insetBy(dx: -max(0.0, self.minimumHitSize - self.bounds.width) / 2.0,
+                                       dy: -max(0.0, self.minimumHitSize - self.bounds.height) / 2.0).contains(point)
+        }
+        return super.point(inside: point, with: event)
+    }
+
     private let effectView: UIVisualEffectView
     private var effect: UIVisualEffect
     private let tintView = UIView()

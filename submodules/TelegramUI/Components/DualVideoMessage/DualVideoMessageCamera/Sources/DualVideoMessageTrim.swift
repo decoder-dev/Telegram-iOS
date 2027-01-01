@@ -59,6 +59,7 @@ public struct DualVideoMessageTrim<File> {
     private var pendingToken: CutToken?
     private var lastTokenID = 0
     /// What was tapped while the part kept was still being cut out: runs once it is.
+    var hasWaitingAction: Bool { self.waiting != nil }
     private var waiting: (() -> Void)?
 
     public init() {

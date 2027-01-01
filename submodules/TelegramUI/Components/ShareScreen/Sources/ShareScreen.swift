@@ -727,14 +727,26 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     private func saveMedia() {
         guard !self.isSaving else { return }
+        var requiresComposition = false
+        var candidate: AnyMediaReference?
         switch self.subject {
         case let .messages(messages) where messages.contains(where: VideoRawExportPolicy.requiresComposition):
-            presentVideoExportUnavailable(context: self.context)
-            return
+            requiresComposition = true
+            candidate = composedRoundVideoMessageReference(messages)
         case let .media(reference) where VideoRawExportPolicy.requiresComposition(reference):
-            presentVideoExportUnavailable(context: self.context)
-            return
+            requiresComposition = true
+            if canPresentComposedRoundVideoExport(reference) { candidate = reference }
         default: break
+        }
+        if requiresComposition {
+            guard let candidate else { presentVideoExportUnavailable(context:self.context); return }
+            self.isSaving = true
+            self.saveDisposable.set(presentComposedRoundVideoExport(context:self.context,reference:candidate,destination:.photos,completion:{ [weak self] _, success in
+                guard let self else { return }
+                self.isSaving = false
+                if success { self.actionCompleted?(); self.close() }
+            }))
+            return
         }
         var references: [(MediaResourceUserLocation, AnyMediaReference)] = []
         switch self.subject {

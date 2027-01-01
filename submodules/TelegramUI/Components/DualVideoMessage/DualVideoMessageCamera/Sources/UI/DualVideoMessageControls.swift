@@ -2189,6 +2189,62 @@ final class PreviewTimelineView: UIView, UIGestureRecognizerDelegate {
         fatalError()
     }
 
+    /// Preview controls use actual clip state, not a gesture recognizer replay. Focus or a trim never sends.
+    func installPreviewAccessibility(strings: DualVideoMessageStrings, ready: @escaping () -> Bool, send: @escaping () -> Bool) {
+        let make: (Handle, String) -> BananaRecorderAXElement = { handle, label in
+            return BananaRecorderAXElement(container: self, rect: { [weak self] in
+                guard let self, self.isContentShown else { return nil }
+                let strip = self.strip.convert(self.strip.bounds, to: self)
+                return BananaPreviewControlGeometry.handleTarget(start: handle == .start, in: strip,
+                    left: strip.minX + self.kept.lowerBound * strip.width + Self.handleInset,
+                    right: strip.minX + self.kept.upperBound * strip.width - Self.handleInset)
+            }, title: { label }, value: { [weak self] in
+                guard let self else { return nil }
+                let value = Double(handle == .start ? self.kept.lowerBound : self.kept.upperBound) * self.duration
+                return self.spokenTime.string(from: Measurement(value: value, unit: UnitDuration.seconds))
+            }, enabled: ready, adjust: { [weak self] direction in
+                guard ready() else { return }
+                self?.stepTrim(handle, direction: direction)
+            })
+        }
+        let left = make(.start, strings.trimStart), right = make(.end, strings.trimEnd)
+        let sendAction = BananaRecorderAXElement(container: self, rect: { [weak self] in
+            guard let self, self.sendCapsule.alpha > 0.01 else { return nil }
+            return self.sendCapsule.convert(self.sendCapsule.bounds, to: self)
+        }, title: { strings.send }, enabled: ready, activate: send)
+        self.accessibilityElements = [left, right, sendAction]
+    }
+
+    private lazy var spokenTime: MeasurementFormatter = {
+        let formatter = MeasurementFormatter()
+        formatter.unitOptions = .providedUnit
+        formatter.unitStyle = .long
+        formatter.numberFormatter.maximumFractionDigits = 1
+        return formatter
+    }()
+
+    private func stepTrim(_ handle: Handle, direction: Int) {
+        let width = self.strip.bounds.width
+        guard self.grabbed == nil, self.isContentShown, self.isUserInteractionEnabled, width > 0.0,
+              self.duration > 0.0, self.duration.isFinite, direction == -1 || direction == 1 else { return }
+        let old = self.kept
+        let fraction = handle == .start ? old.lowerBound : old.upperBound
+        let x = (fraction + CGFloat(Double(direction) / self.duration)) * width
+        let kept = BananaPreviewControlGeometry.limit(x, start: handle == .start, kept: old, width: width, minimum: self.minimumWidth)
+        guard kept != old else { return }
+        self.kept = kept
+        self.updateDurationLabel()
+        self.layoutTrim()
+        self.dust?.setKept(self.dustRange)
+        self.onTrim?(kept, handle)
+        self.onTrim?(kept, nil)
+    }
+
+    private var minimumWidth: CGFloat {
+        let width = self.strip.bounds.width
+        return min(max(CGFloat(self.minimumDuration / max(self.duration, 0.001)) * width, 2.0 * Self.handleInset + 24.0), width)
+    }
+
     /// The whole message's length (the pill shows the part kept).
     func setDuration(_ duration: Double) {
         self.duration = duration
@@ -2463,18 +2519,9 @@ final class PreviewTimelineView: UIView, UIGestureRecognizerDelegate {
             return
         }
         // At least the shortest message, and room for both handles.
-        let minimum = min(max(CGFloat(self.minimumDuration / max(self.duration, 0.001)) * width, 2.0 * Self.handleInset + 24.0), width)
         let x = grabbed.x + translation
-        let limited: CGFloat
-        var kept = self.kept
-        switch grabbed.handle {
-        case .start:
-            limited = min(max(x, 0.0), self.kept.upperBound * width - minimum)
-            kept = max(limited / width, 0.0) ... self.kept.upperBound
-        case .end:
-            limited = max(min(x, width), self.kept.lowerBound * width + minimum)
-            kept = self.kept.lowerBound ... min(limited / width, 1.0)
-        }
+        let kept = BananaPreviewControlGeometry.limit(x, start: grabbed.handle == .start, kept: self.kept, width: width, minimum: self.minimumWidth)
+        let limited = (grabbed.handle == .start ? kept.lowerBound : kept.upperBound) * width
         // A firmer click as it reaches the end, or the shortest the message can be.
         let isAtLimit = abs(limited - x) > 0.5
         if isAtLimit, !self.isAtLimit {

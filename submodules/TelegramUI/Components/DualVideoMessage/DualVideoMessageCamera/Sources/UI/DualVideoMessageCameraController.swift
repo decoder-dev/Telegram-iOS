@@ -526,6 +526,7 @@ public final class DualVideoMessageCameraController: UIViewController {
             self?.hingeChanged(isHalfOpen: isHalfOpen)
         }
 
+        self.installRecorderAccessibility()
         self.setupPreviewControls()
         self.setupViewOnce()
         self.setupFlash()
@@ -3346,7 +3347,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         switch self.phase {
         case .locked where distance < 45.0:
             self.stopRecording(.stopTapped)
-        case .preview where hypot(point.x - self.sendButtonCenter.x, point.y - self.sendButtonCenter.y) < 24.0:
+        case .preview where (abs(point.x - self.sendButtonCenter.x) <= 22.0 && abs(point.y - self.sendButtonCenter.y) <= 22.0) || hypot(point.x - self.sendButtonCenter.x, point.y - self.sendButtonCenter.y) < 24.0:
             self.sendPressed()
         default:
             break
@@ -3617,6 +3618,54 @@ public final class DualVideoMessageCameraController: UIViewController {
     }
 
     // MARK: Preview (Figma DualVideoMessage_3)
+
+    private var permitsRecorderAX: Bool {
+        // Strictly no deferred activations behind sheets or after the owner disappeared.
+        self.isViewLoaded && self.view.window?.windowScene?.activationState == .foregroundActive && !self.ownerRevoked
+            && !self.isAppAway && !self.isPaused && !self.isLettingChatGo && self.paywall == nil
+            && self.presentedViewController == nil && self.circleLoan == nil
+    }
+
+    private var permitsPreviewAX: Bool {
+        self.permitsRecorderAX && self.phase == .preview && self.isHandedOver && self.isPlayerShown && self.result != nil
+            && self.trimHandle == nil && self.pendingPreviewAction == nil && !self.trimState.hasWaitingAction
+    }
+
+    private func installRecorderAccessibility() {
+        let lock = self.lockPanel
+        lock.accessibilityElements = [BananaRecorderAXElement(container: lock, rect: { [weak lock] in lock?.bounds }, title: { [weak self] in
+            guard let self else { return "" }
+            return self.phase == .recording ? self.strings.lockRecording : self.strings.stopAndPreview
+        }, enabled: { [weak self] in
+            guard let self else { return false }
+            return self.permitsRecorderAX && (self.phase == .recording || self.phase == .locked)
+        }, activate: { [weak self] in
+            guard let self, self.permitsRecorderAX else { return false }
+            switch self.phase {
+            case .recording: self.lockTapped()
+            case .locked: self.stopPressed()
+            default: return false
+            }
+            return true
+        })]
+        let trash = self.trashBackground
+        trash.minimumHitSize = 44.0
+        trash.accessibilityElements = [BananaRecorderAXElement(container: trash, rect: { [weak trash] in trash?.bounds },
+            title: { [strings = self.strings] in strings.discard },
+            enabled: { [weak self] in self?.permitsPreviewAX == true },
+            activate: { [weak self] in
+                guard let self, self.permitsPreviewAX else { return false }
+                self.trashPressed()
+                return true
+            })]
+        self.timeline.installPreviewAccessibility(strings: self.strings, ready: { [weak self] in
+            self?.permitsPreviewAX == true
+        }, send: { [weak self] in
+            guard let self, self.permitsPreviewAX else { return false }
+            self.sendPressed()
+            return true
+        })
+    }
 
     private func setupPreviewControls() {
         // The glyph is split into lid + bin so the lid can open when the circle is deleted.

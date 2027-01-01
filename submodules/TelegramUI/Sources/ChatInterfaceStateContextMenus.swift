@@ -1692,6 +1692,26 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
+        if resourceAvailable, !isCopyProtected, !message.shouldDrawSecretMediaBlur,
+           let composed = composedRoundVideoMessageReference([message]) {
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveMedia, text:chatPresentationInterfaceState.strings.Gallery_SaveVideo, icon:{ theme in
+                return generateTintedImage(image: UIImage(bundleImageName:"Chat/Context Menu/Save"),color:theme.actionSheet.primaryTextColor)
+            },action:{ _, f in
+                f(.default)
+                presentComposedRoundVideoExport(context:context,reference:composed,destination:.photos,completion:{ _, success in
+                    guard success else { return }
+                    let presentationData=context.sharedContext.currentPresentationData.with { $0 }
+                    controllerInteraction.presentControllerInCurrent(UndoOverlayController(presentationData:presentationData,content:.mediaSaved(text:presentationData.strings.Gallery_VideoSaved),elevatedLayout:false,animateInAsReplacement:false,action:{ _ in true }),nil)
+                })
+            })))
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveToFiles, text:chatPresentationInterfaceState.strings.Conversation_SaveToFiles, icon:{ theme in
+                return generateTintedImage(image: UIImage(bundleImageName:"Chat/Context Menu/Save"),color:theme.actionSheet.primaryTextColor)
+            },action:{ _, f in
+                f(.default)
+                presentComposedRoundVideoExport(context:context,reference:composed,destination:.files)
+            })))
+        }
+
         if resourceAvailable, !message.shouldDrawSecretMediaBlur && !saveRestricted, !VideoRawExportPolicy.requiresComposition(message) {
             var mediaReference: AnyMediaReference?
             var isVideo = false

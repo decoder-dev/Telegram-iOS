@@ -19,6 +19,9 @@ private func sanitizedFileNameComponent(_ value: String) -> String? {
 
 func saveMediaToFiles(context: AccountContext, fileReference: FileMediaReference, present: @escaping (ViewController, Any?) -> Void) -> Disposable {
     guard !VideoRawExportPolicy.requiresComposition(fileReference.abstract) else {
+        if canPresentComposedRoundVideoExport(fileReference.abstract) {
+            return presentComposedRoundVideoExport(context:context, reference:fileReference.abstract, destination:.files)
+        }
         presentVideoExportUnavailable(context: context)
         return EmptyDisposable
     }

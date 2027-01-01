@@ -12,11 +12,17 @@ swift_library(
     deps = [
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/Postbox:Postbox",
+        "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/Display:Display",
         "//submodules/PresentationDataUtils:PresentationDataUtils",
         "//submodules/AccountContext:AccountContext",
         "//submodules/DeviceAccess:DeviceAccess",
         "//submodules/LegacyComponents:LegacyComponents",
+        "//submodules/TelegramUIPreferences",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoSafeExport",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
     ],
     visibility = [
         "//visibility:public",

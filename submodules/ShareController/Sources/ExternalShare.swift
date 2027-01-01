@@ -356,6 +356,19 @@ public func presentExternalShare(context: AccountContext, subject: ShareControll
     default: requiresComposition = false
     }
     if requiresComposition {
+        var safeReference: AnyMediaReference?
+        if !shareAsLink {
+            switch subject {
+            case let .messages(messages): safeReference = composedRoundVideoMessageReference(messages)
+            case let .media(reference, _):
+                if canPresentComposedRoundVideoExport(reference) { safeReference=reference }
+            default: break
+            }
+        }
+        if let safeReference {
+            presentComposedRoundVideoExport(context:context,reference:safeReference,destination:.share,completion:completion ?? { _, _ in })
+            return
+        }
         presentVideoExportUnavailable(context: context)
         completion?(nil, false)
         return

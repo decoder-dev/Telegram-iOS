@@ -21,6 +21,12 @@ public enum ArchivePasswordKeychain {
         ]
     }
     
+    /// New irreversible exports must distinguish actual absence from a locked, unreadable
+    /// or otherwise unavailable Keychain; unlike preview/UI lock state, nil is not sufficient.
+    public static func definitelyAbsentForVisibleExport(peerId: EnginePeer.Id) -> Bool {
+        return SecItemCopyMatching(self.query(peerId: peerId) as CFDictionary, nil) == errSecItemNotFound
+    }
+
     public static func hasPassword(peerId: EnginePeer.Id) -> Bool {
         return self.loadHash(peerId: peerId) != nil
     }

@@ -5,6 +5,12 @@ import DualRoundVideoModel
 /// Every user-visible string of the recording screen, read once from the app's strings: Telegram's own where it has
 /// one, `DualVideo.*` for the rest.
 public struct DualVideoMessageStrings {
+    public let lockRecording: String
+    public let stopAndPreview: String
+    public let trimStart: String
+    public let trimEnd: String
+    public let discard: String
+    public let send: String
     public let slideToCancel: String
     public let cancel: String
     public let switchCamera: String
@@ -49,6 +55,12 @@ public struct DualVideoMessageStrings {
     public let maskNames: [DualCameraMask: String]
 
     public init(strings: PresentationStrings) {
+        self.lockRecording = strings.DualVideo_LockRecording
+        self.stopAndPreview = strings.VoiceOver_Recording_StopAndPreview
+        self.trimStart = strings.DualVideo_TrimStart
+        self.trimEnd = strings.DualVideo_TrimEnd
+        self.discard = strings.VoiceOver_DiscardPreparedContent
+        self.send = strings.VoiceOver_MessageContextSend
         self.slideToCancel = strings.Conversation_SlideToCancel
         self.cancel = strings.Common_Cancel
         self.switchCamera = strings.VoiceOver_Camera_SwitchCamera
