@@ -47,6 +47,24 @@ class CodemagicBuild(unittest.TestCase):
                     self.assertIn("LIBXRAY_CACHE", script)
                     self.assertIn("restore_xray_cache", script)
 
+    @staticmethod
+    def qa_budget_function(script):
+        start = script.index("check_qa_budget() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        return script[start:end]
+
+    def test_qa_budget_stops_when_deadline_is_reached(self):
+        script = (BUILD / "codemagic-sim-qa.sh").read_text(encoding="utf8")
+        budget = self.qa_budget_function(script)
+        for deadline, expected in (("", 0), ("101", 0), ("100", 1), ("99", 1)):
+            with self.subTest(deadline=deadline):
+                result = subprocess.run([BASH], input='set -euo pipefail\ndate() { echo 100; }\n' + budget + 'check_qa_budget\n',
+                                        text=True, capture_output=True, timeout=5,
+                                        env=dict(os.environ, BANANA_QA_DEADLINE_EPOCH=deadline))
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn("QA shard soft deadline exceeded", result.stderr)
+
     def test_capture_reboots_only_a_stopped_phone_once(self):
         script = (BUILD / "codemagic-sim-qa.sh").read_text(encoding="utf8")
         capture = script[script.index(': > "$QA_OUT/captures.txt"'):script.index("\ncapture_documents=")]
@@ -81,8 +99,8 @@ xcrun() {
         for state, failure, expected in (("Shutdown", "once", 0), ("Shutdown", "always", 149), ("Booted", "once", 149)):
             with self.subTest(state=state, failure=failure), tempfile.TemporaryDirectory() as tmp:
                 run = subprocess.run([BASH], cwd=tmp, capture_output=True, timeout=90, text=True,
-                                     env=dict(os.environ, STATE=state, FAIL=failure),
-                                     input=stubs + capture + "\ncapture graphite graphite chat:user:1001\n")
+                                     env=dict(os.environ, STATE=state, FAIL=failure, BANANA_QA_DEADLINE_EPOCH=""),
+                                     input=stubs + self.qa_budget_function(script) + capture + "\ncapture graphite graphite chat:user:1001\n")
                 self.assertEqual(run.returncode, expected, run.stderr)
                 events = Path(tmp, "events").read_text().splitlines()
                 self.assertEqual(events.count("reboot"), int(state == "Shutdown"))
@@ -115,7 +133,7 @@ sleep() { :; }
     def test_simulator_capture_inventory(self):
         script = (BUILD / "codemagic-sim-qa.sh").read_text()
         capture = script[script.index("capture() {"):script.index("  if capture_once")]
-        plan = script[script.index("capture_started="):script.index("# Preserve the full evidence")]
+        plan = script[script.index("capture_started="):script.index("# Static shard completes all layouts")]
         stubs = r"""
 set -euo pipefail
 QA_OUT="$PWD"
@@ -135,8 +153,8 @@ touch -t 200101010000 qa-started
 """
         for missing in ("", "xl-ru-search"):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
-                result = subprocess.run([BASH], cwd=tmp, input=stubs + capture + fake + plan,
-                                        text=True, capture_output=True, env=dict(os.environ, MISSING=missing))
+                result = subprocess.run([BASH], cwd=tmp, input=stubs + self.qa_budget_function(script) + capture + fake + plan,
+                                        text=True, capture_output=True, env=dict(os.environ, MISSING=missing, BANANA_QA_DEADLINE_EPOCH=""))
                 if missing:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Missing screenshot: xl-ru-search", result.stderr)
@@ -184,7 +202,8 @@ wait_for_marker() { :; }
 apply_status_bar() { :; }
 """
         with tempfile.TemporaryDirectory() as tmp:
-            subprocess.run([BASH], cwd=tmp, input=stubs + capture + "}\n" + layouts + "capture_device_layouts\n",
+            subprocess.run([BASH], cwd=tmp, input=stubs + self.qa_budget_function(script) + capture + "}\n" + layouts + "capture_device_layouts\n",
+                           env=dict(os.environ, BANANA_QA_DEADLINE_EPOCH=""),
                            text=True, capture_output=True, check=True)
             names = Path(tmp, "captures.txt").read_text().splitlines()
             self.assertEqual(len(names), 16)
