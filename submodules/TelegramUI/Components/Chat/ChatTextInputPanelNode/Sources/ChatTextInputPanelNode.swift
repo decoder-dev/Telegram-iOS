@@ -1497,7 +1497,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // Swapping the legacy input for the native editor replaces the focused view underneath
         // VoiceOver, which otherwise keeps reading the one that just went away.
         if wasFirstResponder && UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)
+            UIAccessibility.post(notification: .layoutChanged, argument: new.inputAccessibilityView)
         }
     }
 

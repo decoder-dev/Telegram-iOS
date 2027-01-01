@@ -119,15 +119,29 @@ class ChatNavigationContractTests(unittest.TestCase):
         for contract in (
             'accessibilityIdentifier = "chat.input"',
             "richTextInputNode.inputHitTestSlop = UIEdgeInsets(",
-            "let accessibilityInputView = accessibilityTextInputView(in: richTextInputNode.inputView)",
-            "accessibilityRespondsToUserInteraction = true",
-            "UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)",
+            "let input = node.inputAccessibilityView",
+            "input.isAccessibilityElement = true",
+            "input.accessibilityRespondsToUserInteraction = node.inputIsUserInteractionEnabled",
+            "configureChatInputAccessibility(richTextInputNode, label: self.presentationInterfaceState?.strings.Conversation_InputTextPlaceholder",
+            "configureChatInputAccessibility(richTextInputNode, label: interfaceState.strings.Conversation_InputTextPlaceholder)",
+            "UIAccessibility.post(notification: .layoutChanged, argument: new.inputAccessibilityView)",
         ):
             self.assertIn(contract, contents)
         # A cached screen frame goes stale on keyboard transitions. Container-space
         # properties belong to UIAccessibilityElement, not the native editor UIView.
         self.assertNotIn("accessibilityInputView.accessibilityFrame", contents)
         self.assertNotIn("accessibilityInputView.accessibilityContainer", contents)
+        self.assertNotIn("input.accessibilityFrame", contents)
+        self.assertNotIn("input.accessibilityContainer", contents)
+        # Both rich text implementations must resolve the real editor, not
+        # a layout wrapper. Focus is restored to that same element.
+        legacy = source("submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift")
+        native = source("submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift")
+        self.assertIn("var inputAccessibilityView: UIView {\n        return self.textInputNodeImpl.textView", legacy)
+        self.assertIn("public var inputAccessibilityView: UIView {", native)
+        self.assertIn("if let editor = self.editorView as? RichTextEditorView {\n            return editor.inputAccessibilityView", native)
+        self.assertIn("let editor = self.editorView as? RichTextEngineEditorView {\n            return editor.inputAccessibilityView", native)
+        self.assertNotIn("UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)", contents)
 
 
 class FocusPersistenceContractTests(unittest.TestCase):
