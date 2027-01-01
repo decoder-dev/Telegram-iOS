@@ -30,9 +30,14 @@ class Settings(unittest.TestCase):
         source = read(CONTROLLER)
         groups = source[source.index('private static let regroupedCategories'):source.index('private static let interfaceGroups')]
         self.assertIn('[1825, 1826, 1827, 1828]', groups)
+        # The bookmarks row has one additional behavioral reference: its
+        # row-wide toggle. This is not a second list item declaration.
+        self.assertEqual(source.count('rowWideToggle: id == 1827'), 1)
+        declarations = source.replace('rowWideToggle: id == 1827', 'rowWideToggle: id == bookmarkRowID')
         for item_id, name in zip(IDS, FIELDS):
             self.assertRegex(source, r'\.appearanceToggle\(%d, [^\n]*settings\.%s, \\\.%s\)' % (item_id, name, name))
-            self.assertEqual(len(re.findall(r'\b%d\b' % item_id, source)), 2, item_id)
+            self.assertEqual(len(re.findall(r'\b%d\b' % item_id, groups)), 1, item_id)
+            self.assertEqual(len(re.findall(r'\b%d\b' % item_id, declarations)), 2, item_id)
 
 
 class FolderAfterJoin(unittest.TestCase):
@@ -104,7 +109,9 @@ class MessageBookmarksTests(unittest.TestCase):
         self.assertIn('return "\\(self.keyPrefix).\\(accountPeerId.toInt64())"', read('submodules/TelegramCore/Sources/Arena/BananaAccountListStore.swift'))
         self.assertIn('items.removeAll(where: { $0.identity == bookmark.identity })', store)
         screen = read('submodules/SettingsUI/Sources/ForkMessageBookmarksController.swift')
-        self.assertIn('public func forkMessageBookmarksController(context: AccountContext) -> ViewController', screen)
+        self.assertIn('public func forkMessageBookmarksController(context: AccountContext, initialReading: ForkMessageBookmark.ReadingState? = nil, recentOnly: Bool = false) -> ViewController', screen)
+        self.assertIn('guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId)', screen)
+        self.assertIn('!ArchiveLockSession.shared.isLockedArchivedPeer(peerId)', screen)
         self.assertIn('subject: .message(id: .id(messageId)', screen)
         self.assertIn('ForkMessageBookmarks.remove(', screen)
 
