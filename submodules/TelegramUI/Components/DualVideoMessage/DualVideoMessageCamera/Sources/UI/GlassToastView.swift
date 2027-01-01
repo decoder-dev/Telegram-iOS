@@ -23,6 +23,10 @@ final class GlassToastView: UIView {
     let edge: Edge
     private let glass = GlassBackgroundView(tint: UIColor(white: 0.06, alpha: 0.6))
     private let iconView: UIView
+    private let text: String
+    private var lastCategory: UIContentSizeCategory?
+    var onTypographyChanged: (() -> Void)?
+    private let textScroll = UIScrollView()
     private let label = DualVideoMessageTextView()
     private var hiding: DispatchWorkItem?
     private(set) var isGoing = false
@@ -36,6 +40,7 @@ final class GlassToastView: UIView {
 
     init(icon: Icon, text: String, edge: Edge) {
         self.edge = edge
+        self.text = text
         switch icon {
         case let .symbol(name):
             let view = UIImageView(image: UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 23.0, weight: .regular)))
@@ -50,16 +55,16 @@ final class GlassToastView: UIView {
         self.glass.isUserInteractionEnabled = false
         self.addSubview(self.glass)
         self.addSubview(self.iconView)
-        let line = NSMutableAttributedString()
-        for (index, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
-            line.append(NSAttributedString(string: part, attributes: [
-                .font: UIFont.systemFont(ofSize: 14.0, weight: index % 2 == 1 ? .semibold : .regular),
-                .foregroundColor: UIColor.white
-            ]))
+        self.refreshTypography()
+        self.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: GlassToastView, _) in
+            self.refreshTypography()
+            self.onTypographyChanged?()
         }
-        self.label.attributedText = line
         self.label.numberOfLines = 0
-        self.addSubview(self.label)
+        self.addSubview(self.textScroll)
+        self.textScroll.addSubview(self.label)
+        self.textScroll.isScrollEnabled = false
+        self.textScroll.contentInsetAdjustmentBehavior = .never
         self.isAccessibilityElement = true
         self.accessibilityLabel = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\u{00A0}", with: " ")
     }
@@ -68,10 +73,17 @@ final class GlassToastView: UIView {
         fatalError()
     }
 
+    private func refreshTypography() {
+        guard self.lastCategory != self.traitCollection.preferredContentSizeCategory else { return }
+        self.lastCategory = self.traitCollection.preferredContentSizeCategory
+        self.label.attributedText = BananaRecorderTypography.rich(self.text, size: 14, normal: .regular, bold: .semibold, traits: self.traitCollection)
+    }
+
     /// Its size within `limits` (its owner places it there: `frame(size:centerX:edgeY:edge:within:)`): as narrow as its
     /// words go in as few lines as at its widest — so they come out even.
     func size(within limits: ClosedRange<CGFloat>) -> CGSize {
-        let widest = max(min(limits.upperBound - limits.lowerBound, Self.maximalWidth) - Self.leftInset - Self.rightInset, 40.0)
+        self.refreshTypography()
+        let widest = max(min(limits.upperBound - limits.lowerBound, Self.maximalWidth) - Self.leftInset - Self.rightInset, 1.0)
         let textWidth = self.balancedWidth(within: widest)
         // (10 pt over and under the words.)
         let height = max(Self.minimalHeight, self.textHeight(width: textWidth) + 20.0)
@@ -97,7 +109,12 @@ final class GlassToastView: UIView {
         let textWidth = max(0.0, bounds.width - Self.leftInset - Self.rightInset)
         let textHeight = self.textHeight(width: textWidth)
         self.glass.frame = bounds
-        self.label.frame = CGRect(x: Self.leftInset, y: floor((bounds.height - textHeight) / 2.0), width: textWidth, height: textHeight)
+        let visible = min(textHeight, max(0, bounds.height - 20))
+        self.textScroll.frame = CGRect(x: Self.leftInset, y: floor((bounds.height - visible) / 2), width: textWidth, height: visible)
+        self.label.frame = CGRect(x: 0, y: 0, width: textWidth, height: textHeight)
+        self.textScroll.contentSize = self.label.bounds.size
+        self.textScroll.isScrollEnabled = textHeight > visible + 1
+        self.isUserInteractionEnabled = self.textScroll.isScrollEnabled
         // (The icon in the capsule's round end, on its centre.)
         self.iconView.bounds = CGRect(x: 0.0, y: 0.0, width: Self.iconSide, height: Self.iconSide)
         self.iconView.center = CGPoint(x: min(bounds.height / 2.0, 27.0), y: bounds.height / 2.0)
@@ -117,7 +134,7 @@ final class GlassToastView: UIView {
             return single
         }
         let height = measure(widest)
-        var low: CGFloat = 20.0
+        var low: CGFloat = min(20, widest)
         var high = widest
         while high - low > 0.5 {
             let middle = (low + high) / 2.0
@@ -145,6 +162,15 @@ final class GlassToastView: UIView {
 
     /// Comes in; goes by itself after `duration` (nil: when told to).
     func show(for duration: Double?) {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.glass.setMaterialized(true)
+            self.transform = .identity
+            self.iconView.transform = .identity
+            (self.iconView as? GlassToastRecordingPausedView)?.play(after: 0)
+            UIAccessibility.post(notification: .announcement, argument: self.accessibilityLabel)
+            if let duration { self.hide(after: duration) }
+            return
+        }
         // The glass materializes as it grows out of its edge with a little give; the icon and the words come in on it a
         // beat later. (No fade on the glass: live glass can't be half there.)
         UIView.performWithoutAnimation {
@@ -191,6 +217,10 @@ final class GlassToastView: UIView {
             return
         }
         self.isGoing = true
+        if UIAccessibility.isReduceMotionEnabled {
+            self.removeFromSuperview()
+            return
+        }
         UIView.animate(withDuration: 0.14, delay: 0.0, options: [.curveEaseIn, .beginFromCurrentState]) {
             self.label.alpha = 0.0
             self.iconView.alpha = 0.0
@@ -296,12 +326,13 @@ final class GlassToastRecordingPausedView: UIView {
                 spring.duration = spring.settlingDuration
                 spring.beginTime = begin
                 spring.fillMode = .backwards
-                layer.add(spring, forKey: keyPath)
+                if !UIAccessibility.isReduceMotionEnabled { layer.add(spring, forKey: keyPath) }
             }
             layer.bounds = bounds
             layer.position = position
             layer.cornerRadius = radius
         }
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
         // Then breathing: dimmer and a hair smaller, and back, slowly, on and on.
         let breathe = CAKeyframeAnimation(keyPath: "opacity")
         breathe.values = [1.0, 0.38, 1.0]

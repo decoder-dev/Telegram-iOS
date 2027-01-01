@@ -376,6 +376,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         self.view.addSubview(self.cameraButtons)
         self.view.addSubview(self.lockPanel)
         self.view.addSubview(self.timerPanel)
+        self.timerPanel.onTypographyChanged = { [weak self] in self?.view.setNeedsLayout() }
 
         let pipeline = self.pipeline
         self.previewView.attach(animator: pipeline.animator, compositor: pipeline.compositor, stats: pipeline.stats, pictures: { [weak pipeline] in
@@ -992,7 +993,9 @@ public final class DualVideoMessageCameraController: UIViewController {
     }
 
     private var timerPanelFrame: CGRect {
-        return CGRect(x: self.controlsLeft, y: self.barBottom - 40.0, width: self.recordButtonCenter.x - 20.0 - 6.0 - self.controlsLeft, height: 40.0)
+        let width = max(1, self.recordButtonCenter.x - 20 - 6 - self.controlsLeft)
+        let height = self.timerPanel.preferredHeight(width: width)
+        return CGRect(x: self.controlsLeft, y: self.barBottom - height, width: width, height: height)
     }
 
     private struct RowFrames {
@@ -1165,7 +1168,8 @@ public final class DualVideoMessageCameraController: UIViewController {
     }
 
     private var lockPanelCenter: CGPoint {
-        return CGPoint(x: Self.stopCenterX(inputRow: self.inputRowFrame), y: self.barBottom - 117.0)
+        let extra = max(0, self.timerPanelFrame.height - 44)
+        return CGPoint(x: Self.stopCenterX(inputRow: self.inputRowFrame), y: self.barBottom - 117 - extra)
     }
 
     /// The stop's middle across (and so "play once"'s over it, and the column's): its right edge on the input row's, as
@@ -1420,7 +1424,9 @@ public final class DualVideoMessageCameraController: UIViewController {
         // A soft push as the circle comes out (a light tick as it lands, with the progress).
         self.softFeedback.impactOccurred(intensity: 0.5)
         // The circle pours out of the chat's video button like a window out of the Dock on a Mac.
-        if let genie = GenieRevealView.make(canvas: self.previewView.frame, mouth: self.sourceRect, renderCanvas: { [weak self] texture, commandBuffer, time in
+        if UIAccessibility.isReduceMotionEnabled {
+            self.previewView.alpha = 1
+        } else if let genie = GenieRevealView.make(canvas: self.previewView.frame, mouth: self.sourceRect, renderCanvas: { [weak self] texture, commandBuffer, time in
             self?.previewView.renderFrame(to: texture, commandBuffer: commandBuffer, at: time)
         }) {
             #if DEBUG
@@ -1468,7 +1474,7 @@ public final class DualVideoMessageCameraController: UIViewController {
 
         // The blue button blooms right under the finger, out of the chat's button (its size), in step with the circle
         // coming out of it.
-        self.recordButton.transform = CGAffineTransform(scaleX: 0.44, y: 0.44)
+        self.recordButton.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(scaleX: 0.44, y: 0.44)
         self.recordButton.alpha = 0.0
         UIView.animate(withDuration: 0.12, delay: 0.0, options: [.curveEaseOut, .allowUserInteraction]) {
             self.recordButton.alpha = 1.0
@@ -1476,7 +1482,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         UIView.animate(springDuration: GenieRevealView.revealDuration, bounce: 0.06, initialSpringVelocity: 0.0, delay: 0.0, options: Self.interactive) {
             self.recordButton.transform = .identity
         }
-        self.recordButton.startBreathing()
+        if !UIAccessibility.isReduceMotionEnabled { self.recordButton.startBreathing() }
 
         // Glass panels materialize in a short cascade, drifting into place.
         let panels: [(UIView, (Bool) -> Void, CGPoint, Double)] = [
@@ -1488,7 +1494,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         for (view, materialize, offset, delay) in panels {
             view.alpha = 0.0
             materialize(false)
-            view.transform = CGAffineTransform(translationX: offset.x, y: offset.y).scaledBy(x: 0.92, y: 0.92)
+            view.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: offset.x, y: offset.y).scaledBy(x: 0.92, y: 0.92)
             let appear = {
                 UIView.animate(springDuration: 0.4, bounce: 0.08, initialSpringVelocity: 0.0, delay: 0.0, options: Self.interactive) {
                     view.alpha = 1.0
@@ -1524,6 +1530,7 @@ public final class DualVideoMessageCameraController: UIViewController {
         }
         // The progress under the circle waits for the circle to be in place (`revealProgressArc`).
         self.progressArc.alpha = 0.0
+        if UIAccessibility.isReduceMotionEnabled { self.revealProgressArc() }
 
         if self.features.dual != .absent {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
@@ -1581,6 +1588,11 @@ public final class DualVideoMessageCameraController: UIViewController {
     /// Where the hint's notch points: asked again as the screen is laid out anew (the fold, the chat's pane moved the
     /// row under it), so the hint goes along with what it points at.
     private var tooltipTip: (() -> CGPoint)?
+    private var tooltipLeftEdge: CGFloat?
+    private var tooltipPointsRight = false
+    private var tooltipSafeRect = CGRect.zero
+    private var tooltipPlacement: GlassTooltipView.Placement?
+    private var tooltipTextCategory: UIContentSizeCategory?
     private var tooltipTipLaidOut: CGPoint = .zero
 
     private func showTooltip(_ tooltip: GlassTooltipView, tip: @escaping () -> CGPoint, leftEdge: CGFloat?, pointingRight: Bool = false) {
@@ -1588,15 +1600,14 @@ public final class DualVideoMessageCameraController: UIViewController {
             return
         }
         self.view.addSubview(tooltip)
-        let point = tip()
-        let content = tooltip.measure(availableWidth: self.view.bounds.width - max(16.0, self.stripMargins.left) - max(16.0, self.stripMargins.right))
-        let placement = pointingRight ? GlassTooltipView.placement(content: content, pointingRightAt: point) : GlassTooltipView.placement(content: content, arrowTip: point, leftEdge: leftEdge, within: self.view.bounds.width)
-        // (Before the animation in: it scales about the anchor point set here.)
-        Self.apply(placement, to: tooltip)
-        tooltip.animateIn()
         self.tooltip = tooltip
         self.tooltipTip = tip
-        self.tooltipTipLaidOut = point
+        self.tooltipLeftEdge = leftEdge
+        self.tooltipPointsRight = pointingRight
+        self.tooltipPlacement = nil
+        tooltip.onTypographyChanged = { [weak self] in self?.layoutTooltip() }
+        self.layoutTooltip()
+        tooltip.animateIn()
         self.scheduleTooltipDismissal(after: 4.0)
     }
 
@@ -1605,13 +1616,15 @@ public final class DualVideoMessageCameraController: UIViewController {
     /// The hint goes after `delay` from now, whenever it was due before (a bar in use stays up a while longer).
     private func scheduleTooltipDismissal(after delay: Double) {
         self.tooltipDismissal?.cancel()
+        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+        let readingDelay = self.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? max(delay, 12) : delay
         let work = DispatchWorkItem { [weak self, weak tooltip = self.tooltip] in
             if let tooltip, tooltip === self?.tooltip {
                 self?.dismissTooltip()
             }
         }
         self.tooltipDismissal = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + readingDelay, execute: work)
     }
 
     /// The hint's bounds, anchor point and position (the view lays out its words and glass in what it is given).
@@ -1640,12 +1653,23 @@ public final class DualVideoMessageCameraController: UIViewController {
         guard let tooltip = self.tooltip, let tip = self.tooltipTip?() else {
             return
         }
-        let old = self.tooltipTipLaidOut
-        guard tip != old else {
-            return
-        }
+        let safe = self.view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 12, dy: 8).intersection(
+            CGRect(x: max(16.0, self.stripMargins.left), y: 0,
+                   width: self.view.bounds.width - max(16.0, self.stripMargins.left) - max(16.0, self.stripMargins.right),
+                   height: self.view.bounds.height))
+        guard safe.width >= 68, safe.height >= 52 else { self.dismissTooltip(); return }
+        let category = self.view.traitCollection.preferredContentSizeCategory
+        guard tip != self.tooltipTipLaidOut || safe != self.tooltipSafeRect || category != self.tooltipTextCategory || self.tooltipPlacement == nil else { return }
         self.tooltipTipLaidOut = tip
-        tooltip.center = CGPoint(x: tooltip.center.x + tip.x - old.x, y: tooltip.center.y + tip.y - old.y)
+        self.tooltipSafeRect = safe
+        self.tooltipTextCategory = category
+        let size = tooltip.measure(availableWidth: safe.width, availableHeight: safe.height)
+        let placement = GlassTooltipView.boundedPlacement(content: size, tip: tip, leftEdge: self.tooltipLeftEdge,
+                                                            pointingRight: self.tooltipPointsRight, safe: safe)
+        if self.tooltipPlacement != placement {
+            self.tooltipPlacement = placement
+            Self.apply(placement, to: tooltip)
+        }
     }
 
     // MARK: Flash
@@ -2876,8 +2900,12 @@ public final class DualVideoMessageCameraController: UIViewController {
         self.dismissTooltip()
         let kinds = DualRoundVideoReaction.Kind.offered
         let bar = GlassTooltipView(content: .picker(title: self.strings.showSignOrTap, signs: kinds.map(\.emoji)))
+        bar.canChooseSign = { [weak self, weak bar] in
+            guard let self, let bar, self.tooltip === bar else { return false }
+            return self.permitsRecorderAX && self.features.effects == .open && (self.phase == .recording || self.phase == .locked)
+        }
         bar.onSign = { [weak self, weak bar] index, point in
-            guard let self, let bar, index < kinds.count else {
+            guard let self, let bar, bar.canChooseSign?() == true, kinds.indices.contains(index) else {
                 return
             }
             self.signTapped(kinds[index], from: bar.convert(point, to: self.view))
@@ -5210,8 +5238,33 @@ public final class DualVideoMessageCameraController: UIViewController {
         }
     }
 
+    /// Reduced Motion uses an opacity-only dismissal, without a snapshot, shader, dust, flight or frame transform.
+    private func dismissWithoutMotion(swallowed: Bool = false, sentToBubble: Bool = false) {
+        self.beginDismissal(blurDuration: 0.12)
+        self.playerView?.pause()
+        self.shapePicker.isUserInteractionEnabled = false
+        let progress = self.progressArc.progress
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState], animations: {
+            self.presentedCircle.alpha = 0
+            self.progressArc.alpha = 0
+            self.allControls.forEach { $0.alpha = 0 }
+            self.shapePicker.alpha = 0
+        }, completion: { [weak self] _ in
+            guard let self else { return }
+            guard !self.ownerRevoked else { return }
+            if swallowed { self.onSwallowed?() }
+            if sentToBubble { self.onSendLanded?(progress) }
+            self.finishDismissal()
+        })
+    }
+
     /// Cancel while recording: the circle shrinks back into the button it came from.
     private func dismissIntoRecordButton() {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.onAbsorbing?(0.12)
+            self.dismissWithoutMotion(swallowed: true)
+            return
+        }
         let swallowed = { [weak self] in
             self?.popFeedback.impactOccurred(intensity: 0.6)
             self?.onSwallowed?()
@@ -5291,6 +5344,12 @@ public final class DualVideoMessageCameraController: UIViewController {
             for url in self?.trimState.filesToDropOnDelete(whole: self?.result) ?? [] {
                 try? FileManager.default.removeItem(at: url)
             }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            self.playerView?.pause()
+            deleteFile()
+            self.dismissWithoutMotion()
+            return
         }
         guard let playerView = self.playerView, self.isPlayerShown else {
             deleteFile()
@@ -5514,6 +5573,10 @@ public final class DualVideoMessageCameraController: UIViewController {
     /// Send: the circle flies into its chat bubble while the screen dissolves around it, and the recording
     /// progress spirals around it into the bubble's upload ring.
     private func dismiss(flyTo target: CGRect?) {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.dismissWithoutMotion(sentToBubble: target != nil)
+            return
+        }
         self.beginDismissal()
         let circle = self.presentedCircle
         let controls = self.allControls

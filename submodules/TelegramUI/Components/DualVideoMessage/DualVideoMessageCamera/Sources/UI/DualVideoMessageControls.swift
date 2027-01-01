@@ -1300,6 +1300,9 @@ final class RecordingTimerPanelView: UIView {
     private let slideContainer = UIView()
     private let chevronView = UIImageView(image: DualVideoMessageIcons.glyph("ChevronLeft")?.withRenderingMode(.alwaysTemplate))
     private let slideLabel = DualVideoMessageTextView()
+    private var lastTimerDuration: Double = 0
+    private var timerLayoutCache: (width: CGFloat, category: UIContentSizeCategory, stacked: Bool, height: CGFloat, timeWidth: CGFloat)?
+    var onTypographyChanged: (() -> Void)?
     let cancelButton = UIButton(type: .system)
     private(set) var isLocked = false
     /// Content opacity (it fades out while the panel flows into the preview's timeline).
@@ -1329,14 +1332,15 @@ final class RecordingTimerPanelView: UIView {
         self.pauseGlyph.isUserInteractionEnabled = false
         self.addSubview(self.pauseGlyph)
 
-        self.timeLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular)
+        self.timeLabel.font = BananaRecorderTypography.font(15, digits: true, traits: self.traitCollection)
         self.timeLabel.textColor = DualVideoMessageColors.primaryText
         self.timeLabel.text = "0:00,00"
         self.addSubview(self.timeLabel)
 
         self.chevronView.tintColor = DualVideoMessageColors.primaryText
         self.slideLabel.text = strings.slideToCancel
-        self.slideLabel.font = UIFont.systemFont(ofSize: 15.0)
+        self.slideLabel.font = BananaRecorderTypography.font(15, traits: self.traitCollection)
+        self.slideLabel.numberOfLines = 0
         self.slideLabel.textColor = DualVideoMessageColors.primaryText
         self.slideContainer.alpha = 0.6
         self.slideContainer.addSubview(self.chevronView)
@@ -1344,12 +1348,57 @@ final class RecordingTimerPanelView: UIView {
         self.addSubview(self.slideContainer)
 
         self.cancelButton.setTitle(strings.cancel, for: .normal)
-        self.cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        self.cancelButton.titleLabel?.font = BananaRecorderTypography.font(15, weight: .semibold, traits: self.traitCollection)
+        self.cancelButton.titleLabel?.numberOfLines = 0
+        self.cancelButton.titleLabel?.textAlignment = .center
         self.cancelButton.tintColor = DualVideoMessageColors.accent
         self.cancelButton.alpha = 0.0
         self.addSubview(self.cancelButton)
 
-        self.startBlinking()
+        if !UIAccessibility.isReduceMotionEnabled { self.startBlinking() }
+        self.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: RecordingTimerPanelView, _) in
+            self.refreshTimerTypography()
+            self.onTypographyChanged?()
+        }
+    }
+
+    private func refreshTimerTypography() {
+        let traits = self.traitCollection
+        self.timeLabel.font = BananaRecorderTypography.font(15, digits: true, traits: traits)
+        self.slideLabel.font = BananaRecorderTypography.font(15, traits: traits)
+        self.cancelButton.titleLabel?.font = BananaRecorderTypography.font(15, weight: .semibold, traits: traits)
+        self.timerLayoutCache = nil
+        self.setDuration(self.lastTimerDuration)
+        self.setNeedsLayout()
+    }
+
+    private func timerMetrics(width: CGFloat) -> (width: CGFloat, category: UIContentSizeCategory, stacked: Bool, height: CGFloat, timeWidth: CGFloat) {
+        let category = self.traitCollection.preferredContentSizeCategory
+        if let cached = self.timerLayoutCache, cached.width == width && cached.category == category { return cached }
+        let traits = self.traitCollection
+        let timerFont = BananaRecorderTypography.font(15, digits: true, traits: traits)
+        let slideFont = BananaRecorderTypography.font(15, traits: traits)
+        let cancelFont = BananaRecorderTypography.font(15, weight: .semibold, traits: traits)
+        let timeWidth = ceil(((category.isAccessibilityCategory ? "1:00" : "1:00,00") as NSString).size(withAttributes: [.font: timerFont]).width)
+        let instruction = self.slideLabel.text ?? ""
+        let cancel = self.cancelButton.title(for: .normal) ?? ""
+        let slideWidth = ceil((instruction as NSString).size(withAttributes: [.font: slideFont]).width) + 14
+        let cancelWidth = ceil((cancel as NSString).size(withAttributes: [.font: cancelFont]).width)
+        let stacked = category.isAccessibilityCategory || width - max(117, 42 + timeWidth) - 8 < max(44, slideWidth, cancelWidth)
+        let available = max(1, stacked ? width - 20 : width - max(117, 42 + timeWidth) - 8)
+        let slideSize = (instruction as NSString).boundingRect(with: CGSize(width: max(1, available - 14), height: 1000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: slideFont], context: nil)
+        let cancelSize = (cancel as NSString).boundingRect(with: CGSize(width: available, height: 1000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: cancelFont], context: nil)
+        let height = BananaRecorderReadableGeometry.timerHeight(time: timerFont.lineHeight,
+            instructions: max(slideSize.height, cancelSize.height), stacked: stacked)
+        let metrics = (width, category, stacked, height, timeWidth)
+        self.timerLayoutCache = metrics
+        return metrics
+    }
+
+    func preferredHeight(width: CGFloat) -> CGFloat {
+        self.timerMetrics(width: width).height
     }
 
     required init?(coder: NSCoder) {
@@ -1358,6 +1407,7 @@ final class RecordingTimerPanelView: UIView {
 
     /// (On top of its opacity, not instead of it: faded out with the rest of the content, it stays out.)
     private func startBlinking() {
+        guard !UIAccessibility.isReduceMotionEnabled else { self.dotView.layer.removeAnimation(forKey: "blink"); return }
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = 0.0
         animation.toValue = -0.85
@@ -1370,7 +1420,13 @@ final class RecordingTimerPanelView: UIView {
     }
 
     func setDuration(_ duration: Double) {
-        self.timeLabel.text = Self.text(forDuration: duration)
+        self.lastTimerDuration = duration
+        let full = Self.text(forDuration: duration)
+        if self.traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            self.timeLabel.text = String(full.split(separator: ",", maxSplits: 1).first ?? "")
+        } else {
+            self.timeLabel.text = full
+        }
     }
 
     /// The timer's text, "m:ss,cc", put together from its numbers: through `String(format:)` it took 3.4 ms a second of
@@ -1457,7 +1513,9 @@ final class RecordingTimerPanelView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         self.background.frame = self.bounds
-        let midY = self.bounds.height / 2.0
+        let metrics = self.timerMetrics(width: self.bounds.width)
+        let upperHeight = metrics.stacked ? ceil(max(34, self.timeLabel.font.lineHeight + 10)) : self.bounds.height
+        let midY = upperHeight / 2
         self.dotView.bounds = CGRect(x: 0.0, y: 0.0, width: 10.0, height: 10.0)
         self.dotView.center = CGPoint(x: 21.0, y: midY)
         self.pauseGlyph.bounds = CGRect(x: 0.0, y: 0.0, width: 10.0, height: 11.0)
@@ -1465,27 +1523,44 @@ final class RecordingTimerPanelView: UIView {
         self.timeLabel.sizeToFit()
         self.timeLabel.frame.origin = CGPoint(x: 34.0, y: midY - self.timeLabel.bounds.height / 2.0)
 
+        if metrics.stacked {
+            let rowHeight = max(0, self.bounds.height - upperHeight)
+            let available = max(1, self.bounds.width - 20)
+            let slideSize = self.slideLabel.sizeThatFits(CGSize(width: max(1, available - 14), height: 1000))
+            self.chevronView.frame = CGRect(x: 0, y: (rowHeight - 13.33) / 2, width: 7.33, height: 13.33)
+            self.slideLabel.frame = CGRect(x: 13.33, y: (rowHeight - slideSize.height) / 2, width: slideSize.width, height: slideSize.height)
+            let slideWidth = slideSize.width + 14
+            self.slideContainer.bounds = CGRect(x: 0, y: 0, width: slideWidth, height: rowHeight)
+            self.slideContainer.center = CGPoint(x: self.bounds.midX + self.slideOffset, y: upperHeight + rowHeight / 2)
+            if !self.isLocked { self.slideContainer.alpha = self.slideAlpha }
+            self.cancelButton.frame = CGRect(x: 10, y: upperHeight, width: available, height: rowHeight)
+            return
+        }
+
         self.slideLabel.sizeToFit()
         self.chevronView.frame = CGRect(x: 0.0, y: (20.0 - 13.33) / 2.0, width: 7.33, height: 13.33)
         self.slideLabel.frame.origin = CGPoint(x: 13.33, y: (20.0 - self.slideLabel.bounds.height) / 2.0)
         let slideWidth = self.slideLabel.frame.maxX
-        let available = self.bounds.width - 117.0 - 8.0
+        let left = max(117, 42 + metrics.timeWidth)
+        let available = self.bounds.width - left - 8
         let slideAlpha = self.slideAlpha
         self.slideContainer.bounds = CGRect(x: 0.0, y: 0.0, width: slideWidth, height: 20.0)
-        self.slideContainer.center = CGPoint(x: 117.0 + min(available, slideWidth) / 2.0 + self.slideOffset, y: midY)
+        self.slideContainer.center = CGPoint(x: left + min(available, slideWidth) / 2.0 + self.slideOffset, y: midY)
         if !self.isLocked {
             self.slideContainer.alpha = slideAlpha
         }
 
         self.cancelButton.sizeToFit()
+        self.cancelButton.bounds.size.width = min(available, max(44, self.cancelButton.bounds.width))
+        self.cancelButton.bounds.size.height = max(44, self.cancelButton.bounds.height)
         // Under the middle of the screen, as Telegram has it (just after the timer it looked pushed to the left) — of
         // the chat's pane, beside a chat list.
         let half = self.cancelButton.bounds.width / 2.0
-        var cancelX = 117.0 + min(available, self.cancelButton.bounds.width) / 2.0 + 10.0
+        var cancelX = left + min(available, self.cancelButton.bounds.width) / 2.0
         if let anchor = self.cancelAnchorX, let superview = self.superview {
-            cancelX = min(max(self.convert(CGPoint(x: anchor, y: 0.0), from: superview).x, 117.0 + half), self.bounds.width - 8.0 - half)
+            cancelX = min(max(self.convert(CGPoint(x: anchor, y: 0.0), from: superview).x, left + half), self.bounds.width - 8.0 - half)
         } else if let window = self.window {
-            cancelX = min(max(self.convert(CGPoint(x: window.bounds.midX, y: 0.0), from: window).x, 117.0 + half), self.bounds.width - 8.0 - half)
+            cancelX = min(max(self.convert(CGPoint(x: window.bounds.midX, y: 0.0), from: window).x, left + half), self.bounds.width - 8.0 - half)
         }
         self.cancelButton.center = CGPoint(x: cancelX, y: midY)
     }

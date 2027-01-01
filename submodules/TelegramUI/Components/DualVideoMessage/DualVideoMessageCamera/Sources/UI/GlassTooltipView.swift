@@ -22,6 +22,13 @@ final class GlassTooltipView: UIView {
     /// The glass in the bubble's shape: SwiftUI's glass takes any shape (UIKit's only capsules and rounded
     /// rectangles); before iOS 26, a dark blur masked to it.
     private var glass: UIView?
+    private let scroll = UIScrollView()
+    private var pressRecognizer: UILongPressGestureRecognizer?
+    private var tapRecognizer: UITapGestureRecognizer?
+    private var measuredContent = CGSize.zero
+    private var measuredCategory: UIContentSizeCategory?
+    var onTypographyChanged: (() -> Void)?
+    var canChooseSign: (() -> Bool)?
     private let words = UIView()
     private var signViews: [DualVideoMessageTextView] = []
     /// A sign tapped: its index, and its middle (in this view).
@@ -41,19 +48,20 @@ final class GlassTooltipView: UIView {
         self.content = content
         super.init(frame: .zero)
         self.isUserInteractionEnabled = false
-        self.addSubview(self.words)
+        self.addSubview(self.scroll)
+        self.scroll.addSubview(self.words)
+        self.scroll.isScrollEnabled = false
+        self.scroll.contentInsetAdjustmentBehavior = .never
         switch content {
-        case let .text(text, badge):
+        case let .text(_, badge):
             let label = DualVideoMessageTextView()
-            let line = NSMutableAttributedString()
-            for (index, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
-                line.append(NSAttributedString(string: part, attributes: [.font: UIFont.systemFont(ofSize: 15.0, weight: index % 2 == 1 ? .bold : .medium), .kern: -0.24, .foregroundColor: UIColor.white]))
-            }
+            label.numberOfLines = 0
+            let line = NSAttributedString(string: "")
             label.attributedText = line
             self.words.addSubview(label)
-            if let badge {
+            if badge != nil {
                 let tag = DualVideoMessageTextView()
-                tag.attributedText = NSAttributedString(string: badge, attributes: [.font: UIFont.systemFont(ofSize: 11.0, weight: .semibold), .kern: -0.078, .foregroundColor: UIColor.white])
+                tag.numberOfLines = 0
                 tag.textAlignment = .center
                 tag.backgroundColor = DualVideoMessageColors.badge
                 tag.layer.cornerRadius = 10.0
@@ -61,17 +69,16 @@ final class GlassTooltipView: UIView {
                 tag.clipsToBounds = true
                 self.words.addSubview(tag)
             }
-        case let .picker(title, signs):
+        case let .picker(_, signs):
             let label = DualVideoMessageTextView()
-            label.numberOfLines = 2
+            label.numberOfLines = 0
             label.textAlignment = .center
-            label.attributedText = NSAttributedString(string: title, attributes: [.font: UIFont.systemFont(ofSize: 13.0, weight: .semibold), .kern: -0.08, .foregroundColor: UIColor(white: 1.0, alpha: 0.85)])
             self.words.addSubview(label)
             for sign in signs {
                 let view = DualVideoMessageTextView()
                 view.text = sign
                 view.textAlignment = .center
-                view.isAccessibilityElement = true
+                view.isAccessibilityElement = false
                 view.accessibilityLabel = sign
                 view.accessibilityTraits = .button
                 self.words.addSubview(view)
@@ -81,6 +88,53 @@ final class GlassTooltipView: UIView {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(self.pressed(_:)))
             press.minimumPressDuration = 0.0
             self.addGestureRecognizer(press)
+            self.pressRecognizer = press
+            let tap = UITapGestureRecognizer(target: self, action: #selector(self.tappedScrollableSign(_:)))
+            tap.isEnabled = false
+            self.addGestureRecognizer(tap)
+            self.tapRecognizer = tap
+        }
+        self.refreshTypography()
+        self.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: GlassTooltipView, _) in
+            self.refreshTypography()
+            self.onTypographyChanged?()
+        }
+    }
+
+    private func refreshTypography() {
+        guard self.measuredCategory != self.traitCollection.preferredContentSizeCategory else { return }
+        self.measuredCategory = self.traitCollection.preferredContentSizeCategory
+        guard let label = self.words.subviews.first as? DualVideoMessageTextView else { return }
+        switch self.content {
+        case let .text(text, badge):
+            label.attributedText = BananaRecorderTypography.rich(text, size: 15, normal: .medium, bold: .bold, kern: -0.24, traits: self.traitCollection)
+            if let badge, self.words.subviews.count > 1, let tag = self.words.subviews[1] as? DualVideoMessageTextView {
+                tag.attributedText = BananaRecorderTypography.rich(badge, size: 11, normal: .semibold, bold: .semibold, kern: -0.078, traits: self.traitCollection)
+            }
+            self.isAccessibilityElement = true
+            self.accessibilityLabel = text.replacingOccurrences(of: "**", with: "") + (badge.map { ", " + $0 } ?? "")
+        case let .picker(title, signs):
+            label.attributedText = BananaRecorderTypography.rich(title, size: 13, normal: .semibold, bold: .semibold,
+                color: UIColor(white: 1.0, alpha: 0.85), kern: -0.08, traits: self.traitCollection)
+            self.isAccessibilityElement = true
+            self.accessibilityLabel = title
+            self.accessibilityCustomActions = signs.enumerated().map { index, sign in
+                UIAccessibilityCustomAction(name: sign) { [weak self] _ in
+                    guard let self, self.isUserInteractionEnabled, self.window?.windowScene?.activationState == .foregroundActive,
+                          self.canChooseSign?() == true, self.signViews.indices.contains(index), let onSign = self.onSign else { return false }
+                    self.onTouch?()
+                    onSign(index, self.words.convert(self.signViews[index].center, to: self))
+                    return true
+                }
+            }
+        }
+    }
+
+    @objc private func tappedScrollableSign(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self.words)
+        if self.canChooseSign?() == true, let index = self.signViews.firstIndex(where: { $0.frame.contains(point) }) {
+            self.onTouch?()
+            self.onSign?(index, self.words.convert(self.signViews[index].center, to: self))
         }
     }
 
@@ -97,6 +151,7 @@ final class GlassTooltipView: UIView {
             case tailBelow(tailX: CGFloat)
             /// The capsule with the tail out of its right end.
             case tailRight
+            case panel
         }
 
         var size: CGSize
@@ -130,8 +185,19 @@ final class GlassTooltipView: UIView {
 
     /// Its words laid out in the capsule, and the capsule's size (without the tail): what `placement` takes. A bar of signs
     /// fits `availableWidth`.
-    func measure(availableWidth: CGFloat = .greatestFiniteMagnitude) -> CGSize {
-        return self.layoutWords(availableWidth: availableWidth)
+    func measure(availableWidth: CGFloat = .greatestFiniteMagnitude, availableHeight: CGFloat = .greatestFiniteMagnitude) -> CGSize {
+        self.refreshTypography()
+        self.measuredContent = self.layoutWords(availableWidth: availableWidth)
+        return CGSize(width: min(self.measuredContent.width, availableWidth), height: min(self.measuredContent.height, availableHeight))
+    }
+
+    static func boundedPlacement(content size: CGSize, tip: CGPoint, leftEdge: CGFloat?, pointingRight: Bool, safe: CGRect) -> Placement {
+        let usual = pointingRight ? self.placement(content: size, pointingRightAt: tip)
+            : self.placement(content: size, arrowTip: tip, leftEdge: leftEdge, within: safe.maxX + 16)
+        let frame = CGRect(x: usual.position.x - usual.anchorPoint.x * usual.size.width, y: usual.position.y - usual.anchorPoint.y * usual.size.height, width: usual.size.width, height: usual.size.height)
+        if safe.contains(frame), size.height <= size.width - 2 * self.tailHalfWidth { return usual }
+        let visible = BananaRecorderReadableGeometry.panel(size: size, near: frame, in: safe)
+        return Placement(size: visible.size, anchorPoint: CGPoint(x: 0.5, y: 0.5), position: CGPoint(x: visible.midX, y: visible.midY), shape: .panel)
     }
 
     /// Lays out its words and glass in its bounds, which its parent has set from a placement (the shape says where the
@@ -141,13 +207,23 @@ final class GlassTooltipView: UIView {
         switch shape {
         case let .tailBelow(tailX):
             let body = size.height - Self.tailHeight
-            self.words.frame = CGRect(x: 0.0, y: 0.0, width: size.width, height: body)
+            self.scroll.frame = CGRect(x: 0.0, y: 0.0, width: size.width, height: body)
             self.setGlass(Self.bubblePath(size: size, body: body, tailX: tailX))
         case .tailRight:
             let body = size.width - Self.tailHeight
-            self.words.frame = CGRect(x: 0.0, y: 0.0, width: body, height: size.height)
+            self.scroll.frame = CGRect(x: 0.0, y: 0.0, width: body, height: size.height)
             self.setGlass(Self.sideBubblePath(size: size, body: body))
+        case .panel:
+            self.scroll.frame = self.bounds
+            self.setGlass(UIBezierPath(roundedRect: self.bounds, cornerRadius: min(20.0, size.height / 2)))
         }
+        self.words.frame = CGRect(origin: .zero, size: CGSize(width: self.scroll.bounds.width, height: max(self.measuredContent.height, self.scroll.bounds.height)))
+        self.scroll.contentSize = self.words.bounds.size
+        let overflow = self.measuredContent.height > self.scroll.bounds.height
+        self.scroll.isScrollEnabled = overflow
+        self.pressRecognizer?.isEnabled = !overflow
+        self.tapRecognizer?.isEnabled = overflow
+        if overflow { self.isUserInteractionEnabled = true }
     }
 
     private func setGlass(_ path: UIBezierPath) {
@@ -164,33 +240,43 @@ final class GlassTooltipView: UIView {
         switch self.content {
         case .text:
             let label = self.words.subviews[0] as! DualVideoMessageTextView
-            label.sizeToFit()
-            var contentWidth = ceil(label.bounds.width)
+            let maximum = max(1.0, min(10000.0, availableWidth - 32.0))
+            let title = label.sizeThatFits(CGSize(width: maximum, height: 10000.0))
+            var contentWidth = title.width
+            var height = max(40.0, title.height + 16)
             if self.words.subviews.count > 1, let tag = self.words.subviews[1] as? DualVideoMessageTextView {
-                tag.sizeToFit()
-                let tagSize = CGSize(width: ceil(tag.bounds.width) + 12.0, height: 20.0)
-                tag.frame = CGRect(x: 16.0 + contentWidth + 6.0, y: (40.0 - tagSize.height) / 2.0, width: tagSize.width, height: tagSize.height)
-                contentWidth += 6.0 + tagSize.width
-            }
-            label.frame.origin = CGPoint(x: 16.0, y: (40.0 - label.bounds.height) / 2.0)
-            size = CGSize(width: 16.0 + contentWidth + 16.0, height: 40.0)
+                let tagText = tag.sizeThatFits(CGSize(width: max(1.0, maximum - 12.0), height: 10000.0))
+                let tagSize = CGSize(width: tagText.width + 12, height: max(20, tagText.height + 4))
+                if title.width + 6 + tagSize.width <= maximum, title.height <= 24 {
+                    height = max(height, tagSize.height + 10)
+                    tag.frame = CGRect(x: 16 + title.width + 6, y: (height - tagSize.height) / 2, width: tagSize.width, height: tagSize.height)
+                    contentWidth += 6 + tagSize.width
+                    label.frame = CGRect(x: 16, y: (height - title.height) / 2, width: title.width, height: title.height)
+                } else {
+                    height = title.height + tagSize.height + 22
+                    contentWidth = max(title.width, tagSize.width)
+                    label.frame = CGRect(x: 16, y: 8, width: title.width, height: title.height)
+                    tag.frame = CGRect(x: 16, y: title.height + 14, width: tagSize.width, height: tagSize.height)
+                }
+            } else { label.frame = CGRect(x: 16, y: (height - title.height) / 2, width: title.width, height: title.height) }
+            size = CGSize(width: min(availableWidth, 32 + contentWidth), height: height)
         case .picker:
             let label = self.words.subviews[0] as! DualVideoMessageTextView
-            // Square cells, as big as fits (40 pt at most), the sign in the middle of each: they line up evenly whatever
-            // each glyph's own width.
-            let inset: CGFloat = 12.0
-            let titleInset: CGFloat = inset + 12.0
-            let titleSize = label.sizeThatFits(CGSize(width: min(10000.0, availableWidth - 2.0 * titleInset), height: 10000.0))
-            let count = CGFloat(self.signViews.count)
-            let cell = min(40.0, floor((availableWidth - 2.0 * inset) / count))
-            let rowWidth = cell * count
-            size = CGSize(width: max(rowWidth + 2.0 * inset, titleSize.width + 2.0 * titleInset), height: 10.0 + titleSize.height + 2.0 + cell + 8.0)
-            label.frame = CGRect(origin: CGPoint(x: (size.width - titleSize.width) / 2.0, y: 10.0), size: titleSize)
-            let font = UIFont.systemFont(ofSize: floor(cell * 0.7))
+            let count = self.signViews.count
+            let cell: CGFloat = 44
+            let columns = BananaRecorderReadableGeometry.columns(width: availableWidth, count: count)
+            let rows = (count + columns - 1) / columns
+            let titleSize = label.sizeThatFits(CGSize(width: max(1, min(10000.0, availableWidth - 48)), height: 10000))
+            let width = min(availableWidth, max(CGFloat(columns) * cell + 24, titleSize.width + 48))
+            size = CGSize(width: width, height: 10 + titleSize.height + 2 + CGFloat(rows) * cell + 8)
+            label.frame = CGRect(origin: CGPoint(x: (size.width - titleSize.width) / 2, y: 10), size: titleSize)
             for (index, view) in self.signViews.enumerated() {
-                view.font = font
-                view.bounds = CGRect(x: 0.0, y: 0.0, width: cell, height: cell)
-                view.center = CGPoint(x: (size.width - rowWidth) / 2.0 + cell * (CGFloat(index) + 0.5), y: 10.0 + titleSize.height + 2.0 + cell / 2.0)
+                let row = index / columns, col = index % columns
+                let inRow = min(columns, count - row * columns)
+                view.font = UIFont.systemFont(ofSize: 28)
+                view.bounds = CGRect(x: 0, y: 0, width: cell, height: cell)
+                view.center = CGPoint(x: (size.width - CGFloat(inRow) * cell) / 2 + cell * (CGFloat(col) + 0.5),
+                                      y: 12 + titleSize.height + cell * (CGFloat(row) + 0.5))
             }
         }
         return size
@@ -201,7 +287,7 @@ final class GlassTooltipView: UIView {
     @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
         let point = recognizer.location(in: self.words)
         // (A little above and below a cell counts too: the bar is short.)
-        let index = self.signViews.firstIndex { $0.frame.insetBy(dx: 0.0, dy: -10.0).contains(point) }
+        let index = self.signViews.firstIndex { $0.frame.contains(point) }
         switch recognizer.state {
         case .began:
             // (The wave would bob the signs about under the finger.)
@@ -215,7 +301,7 @@ final class GlassTooltipView: UIView {
             self.setPressedSign(index)
         case .ended:
             self.setPressedSign(nil)
-            if let index {
+            if self.canChooseSign?() == true, let index {
                 let view = self.signViews[index]
                 // (It gives a little pop as it goes.)
                 Nudge.add("transform.scale", peak: 0.3, to: view.layer)
@@ -288,6 +374,14 @@ final class GlassTooltipView: UIView {
     }
 
     private static func makeGlass(path: UIBezierPath, size: CGSize) -> UIView {
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIView()
+            let shape = CAShapeLayer()
+            shape.path = path.cgPath
+            shape.fillColor = UIColor(white: 0.06, alpha: 1.0).cgColor
+            view.layer.addSublayer(shape)
+            return view
+        }
         if #available(iOS 26.0, *) {
             let host = UIHostingController(rootView: TooltipGlass(path: Path(path.cgPath), tint: Color(uiColor: self.tint)))
             host.safeAreaRegions = []
@@ -305,6 +399,12 @@ final class GlassTooltipView: UIView {
     }
 
     func animateIn() {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.transform = .identity
+            self.words.alpha = 1
+            self.alpha = 1
+            return
+        }
         self.alpha = 0.0
         self.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
         self.words.alpha = 0.0
@@ -349,6 +449,13 @@ final class GlassTooltipView: UIView {
     }
 
     func animateOut(completion: @escaping () -> Void) {
+        self.isUserInteractionEnabled = false
+        self.accessibilityElementsHidden = true
+        if UIAccessibility.isReduceMotionEnabled {
+            self.alpha = 0
+            completion()
+            return
+        }
         UIView.animate(withDuration: 0.1, delay: 0.0, options: [.beginFromCurrentState]) {
             self.words.alpha = 0.0
         }

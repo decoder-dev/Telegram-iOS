@@ -37,13 +37,13 @@ final class GlassTooltipPlacementTests: XCTestCase {
             ("leftEdgeFar", CGPoint(x: 300.0, y: 250.0), 20.0, 390.0, CGSize(width: 204.0, height: 48.0), CGPoint(x: 0.8529411764705882, y: 1.0), CGPoint(x: 300.0, y: 250.0)),
             ("narrow", CGPoint(x: 100.0, y: 300.0), nil, 120.0, CGSize(width: 204.0, height: 48.0), CGPoint(x: 0.4117647058823529, y: 1.0), CGPoint(x: 100.0, y: 300.0)),
         ], right: (CGSize(width: 212.0, height: 40.0), CGPoint(x: 1.0, y: 0.5), CGPoint(x: 330.0, y: 410.5))),
-        // (The bar of signs: its numbers are its layout's, worked out by hand — five cells of 40 pt, 12 pt round them, 10 pt
+        // (The bar of signs: its numbers are its layout's, worked out by hand — five cells of 44 pt, 12 pt round them, 10 pt
         // over the 15 pt title and 2 under it, 8 pt under the cells.)
-        Golden(name: "picker", content: .picker(title: "Show a sign", signs: ["A", "B", "C", "D", "E"]), measured: CGSize(width: 224.0, height: 75.0), below: [
-            ("centred", CGPoint(x: 200.0, y: 300.0), nil, 390.0, CGSize(width: 224.0, height: 83.0), CGPoint(x: 0.5, y: 1.0), CGPoint(x: 200.0, y: 300.0)),
-            ("leftTail", CGPoint(x: 10.0, y: 300.0), nil, 390.0, CGSize(width: 224.0, height: 83.0), CGPoint(x: 47.5 / 224.0, y: 1.0), CGPoint(x: 63.5, y: 300.0)),
-            ("rightEdge", CGPoint(x: 385.0, y: 300.0), nil, 390.0, CGSize(width: 224.0, height: 83.0), CGPoint(x: 176.5 / 224.0, y: 1.0), CGPoint(x: 326.5, y: 300.0)),
-        ], right: (CGSize(width: 232.0, height: 75.0), CGPoint(x: 1.0, y: 0.5), CGPoint(x: 330.0, y: 410.5))),
+        Golden(name: "picker", content: .picker(title: "Show a sign", signs: ["A", "B", "C", "D", "E"]), measured: CGSize(width: 244.0, height: 79.0), below: [
+            ("centred", CGPoint(x: 200.0, y: 300.0), nil, 390.0, CGSize(width: 244.0, height: 87.0), CGPoint(x: 0.5, y: 1.0), CGPoint(x: 200.0, y: 300.0)),
+            ("leftTail", CGPoint(x: 10.0, y: 300.0), nil, 390.0, CGSize(width: 244.0, height: 87.0), CGPoint(x: 49.5 / 244.0, y: 1.0), CGPoint(x: 65.5, y: 300.0)),
+            ("rightEdge", CGPoint(x: 385.0, y: 300.0), nil, 390.0, CGSize(width: 244.0, height: 87.0), CGPoint(x: 194.5 / 244.0, y: 1.0), CGPoint(x: 324.5, y: 300.0)),
+        ], right: (CGSize(width: 252.0, height: 79.0), CGPoint(x: 1.0, y: 0.5), CGPoint(x: 330.0, y: 410.5))),
     ]
 
     // (The widths pin the system font's metrics on this runtime: a runtime or font change moves them and every golden row; re-capture then from the old placement formula.)
@@ -53,13 +53,13 @@ final class GlassTooltipPlacementTests: XCTestCase {
         }
     }
 
-    /// The bar of signs fits the width it is given: nine cells as big as that allows, 40 pt at most.
+    /// The bar of signs fits the width it is given: 44pt cells wrap to more rows rather than becoming smaller.
     func testPickerFitsItsWidth() {
         let signs = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-        for (available, cell) in [(CGFloat(500.0), CGFloat(40.0)), (370.0, 38.0), (343.0, 35.0)] {
+        for (available, columns) in [(CGFloat(500.0), CGFloat(9.0)), (370.0, 7.0), (343.0, 7.0)] {
             let view = GlassTooltipView(content: .picker(title: "Show a sign", signs: signs))
             let size = view.measure(availableWidth: available)
-            XCTAssertEqual(size.width, 9.0 * cell + 24.0, "\(available)")
+            XCTAssertEqual(size.width, columns * 44.0 + 24.0, "\(available)")
             XCTAssertLessThanOrEqual(size.width, available)
         }
     }

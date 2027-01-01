@@ -781,6 +781,7 @@ final class PremiumPaywallView: UIView, UIScrollViewDelegate, UIGestureRecognize
         let view = GlassToastView(icon: .recordingPaused, text: toast, edge: .bottom)
         self.host.addSubview(view)
         self.toastView = view
+        view.onTypographyChanged = { [weak self] in self?.layoutToast() }
         self.layoutToast()
         view.show(for: nil)
     }
@@ -791,7 +792,10 @@ final class PremiumPaywallView: UIView, UIScrollViewDelegate, UIGestureRecognize
             return
         }
         let limits = layout.toastLimits(screen)
-        let frame = GlassToastView.frame(size: toastView.size(within: limits), centerX: layout.card.midX, edgeY: layout.card.minY - PaywallCardLayout.toastGap, edge: toastView.edge, within: limits)
+        let preferred = GlassToastView.frame(size: toastView.size(within: limits), centerX: layout.card.midX, edgeY: layout.card.minY - PaywallCardLayout.toastGap, edge: toastView.edge, within: limits)
+        let safe = CGRect(x: limits.lowerBound, y: screen.safeInsets.top, width: limits.upperBound - limits.lowerBound,
+                          height: max(0, screen.size.height - screen.safeInsets.top - screen.safeInsets.bottom))
+        let frame = BananaRecorderReadableGeometry.panel(size: preferred.size, near: preferred, in: safe)
         // (Bounds and centre: it may be scaled, coming or going.)
         toastView.bounds = CGRect(origin: .zero, size: frame.size)
         toastView.center = CGPoint(x: frame.midX, y: frame.midY)
