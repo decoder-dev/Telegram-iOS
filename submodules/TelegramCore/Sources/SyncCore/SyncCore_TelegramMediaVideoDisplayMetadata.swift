@@ -90,7 +90,7 @@ public struct TelegramMediaVideoDisplayMetadata: Equatable, PostboxCoding {
     /// A missing, invalid, or unknown event invalidates the entire stored timeline
     /// rather than dropping layout information and accidentally exposing the raw canvas.
     public init(decoder: PostboxDecoder) {
-        if !decoder.hasValidFieldSpans() || (decoder.containsKey("invalid") && decoder.decodeOptionalBoolForKey("invalid") != false) {
+        if !decoder.hasValidUniqueFieldSpans(maximumFieldCount: 16, maximumCollectionCount: Self.maximumEventCount) || (decoder.containsKey("invalid") && decoder.decodeOptionalBoolForKey("invalid") != false) {
             self = .malformed
             return
         }
@@ -159,7 +159,7 @@ private struct DisplayMetadataDecodingError: Error {
 
 extension TelegramMediaVideoDisplayMetadata.Event {
     fileprivate init(postboxDecoder decoder: PostboxDecoder) throws {
-        guard decoder.hasValidFieldSpans(),
+        guard decoder.hasValidUniqueFieldSpans(maximumFieldCount: 16, maximumCollectionCount: 0),
               let pts = decoder.decodeOptionalInt64ForKey("p"),
               let isInstant = decoder.decodeOptionalBoolForKey("i"),
               let rawKind = decoder.decodeOptionalInt32ForKey("k"),

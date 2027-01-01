@@ -278,4 +278,24 @@ final class VideoDisplayMetadataTests: XCTestCase {
         XCTAssertFalse(canUploadVideoFile(file([packed]), isSecretChat: false, apiLayer: 236))
         XCTAssertTrue(canUploadVideoFile(file([plain]), isSecretChat: true, apiLayer: 236))
     }
+
+    func testDuplicateNestedKeysAndOversizedFieldHeadersDoNotCreateAPlainOrValidLayout() throws {
+        let contradictory = PostboxEncoder()
+        contradictory.encodeObjectArrayWithEncoder([0], forKey: "e", encoder: { _, event in
+            event.encodeInt64(0, forKey: "p")
+            event.encodeBool(false, forKey: "i")
+            event.encodeInt32(2, forKey: "k")
+            event.encodeInt32(1, forKey: "s")
+            event.encodeInt32(Int32.max, forKey: "s")
+        })
+        let metadata = Metadata(decoder: PostboxDecoder(buffer: MemoryBuffer(data: contradictory.makeData())))
+        XCTAssertTrue(metadata.isMalformed)
+        XCTAssertEqual(self.displayMetadata(self.postboxRoundTrip(self.video(metadata)))?.isMalformed, true)
+        XCTAssertEqual(self.displayMetadata(try self.flatBuffersRoundTrip(self.video(metadata)))?.isMalformed, true)
+
+        let oversized = PostboxEncoder()
+        oversized.encodeInt32Array(Array(repeating: 0, count: Metadata.maximumEventCount + 1), forKey: "oversized")
+        XCTAssertFalse(PostboxDecoder(buffer: MemoryBuffer(data: oversized.makeData())).hasValidUniqueFieldSpans(maximumFieldCount: 16, maximumCollectionCount: Metadata.maximumEventCount))
+    }
+
 }

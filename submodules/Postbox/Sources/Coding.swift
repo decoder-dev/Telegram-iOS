@@ -1520,11 +1520,16 @@ public final class PostboxDecoder {
     
     /// Validate field framing before a custom record decoder reads fixed-size fields.
     /// Uses a private cursor: a failed probe must not advance the enclosing record.
-    private func visitBoundedFieldSpans(_ visit: (Int, Int, ValueType, Int, Int) -> Bool) -> Bool {
+    private func visitBoundedFieldSpans(maximumFieldCount: Int? = nil, maximumCollectionCount: Int? = nil, _ visit: (Int, Int, ValueType, Int, Int) -> Bool) -> Bool {
         let bytes = self.buffer.memory.assumingMemoryBound(to: Int8.self)
         let limit = self.buffer.length
         var cursor = 0
+        var fieldCount = 0
         while cursor < limit {
+            if let maximumFieldCount, fieldCount >= maximumFieldCount {
+                return false
+            }
+            fieldCount += 1
             let keyLength = Int(bytes[cursor])
             cursor += 1
             guard keyLength >= 0, keyLength < limit - cursor else { return false }
@@ -1534,11 +1539,11 @@ public final class PostboxDecoder {
             cursor += 1
             let start = cursor
             switch type {
-            case .ObjectArray, .ObjectDictionary, .BytesArray, .StringArray:
+            case .ObjectArray, .ObjectDictionary, .BytesArray, .StringArray, .Int32Array, .Int64Array:
                 guard limit - start >= 4 else { return false }
                 var count: Int32 = 0
                 memcpy(&count, bytes + start, 4)
-                guard count >= 0 else { return false }
+                guard count >= 0, maximumCollectionCount.map({ Int(count) <= $0 }) ?? true else { return false }
             default:
                 break
             }
@@ -1548,8 +1553,14 @@ public final class PostboxDecoder {
         return true
     }
 
-    public func hasValidFieldSpans() -> Bool {
-        return self.visitBoundedFieldSpans { _, _, _, _, _ in true }
+    /// For bounded custom records, reject duplicate keys and oversized collection
+    /// headers before scanning spans. A typed lookup is otherwise first-wins.
+    public func hasValidUniqueFieldSpans(maximumFieldCount: Int, maximumCollectionCount: Int) -> Bool {
+        guard maximumFieldCount >= 0, maximumCollectionCount >= 0 else { return false }
+        var keys = Set<Data>()
+        return self.visitBoundedFieldSpans(maximumFieldCount: maximumFieldCount, maximumCollectionCount: maximumCollectionCount) { keyStart, keyLength, _, _, _ in
+            return keys.insert(Data(bytes: self.buffer.memory + keyStart, count: keyLength)).inserted
+        }
     }
 
     /// Nil means a genuinely missing/explicit-nil field. Wrong types, duplicate
