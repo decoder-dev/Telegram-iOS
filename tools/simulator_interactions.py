@@ -3232,8 +3232,29 @@ def signature_enable_reduced_traits(sim):
     if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
         raise AssertionError("Reduced accessibility traits may be changed only on the disposable QA device")
     sim.stop()
-    sim.simctl("launch","com.apple.Preferences")
-    signature_tap_scroll(sim,"system Accessibility",has_label("Accessibility"),x_fraction=.25)
+    launched=sim.simctl("launch","com.apple.Preferences")
+    if __package__:
+        from .signature_settings_root import settings_readiness
+    else:
+        from signature_settings_root import settings_readiness
+    with settings_readiness(sim,launched) as readiness:
+        x,y,w,h=readiness.wait("root")
+        # One actual navigation touch only after two independent native AX +
+        # screenshot + Vision observations. Never replay, scroll, dismiss, or
+        # relaunch during startup. Command success alone is NOT delivery proof:
+        # the real destination must be positively observed before any further input.
+        command=[sim.axe,"tap","-x",str(round(x+w/2)),"-y",str(round(y+h/2)),
+                 "--tap-style","simulator","--udid",sim.udid]
+        receipt={"command":command}
+        navigation=readiness.output/"accessibility-navigation.json"
+        try:
+            receipt["response"]=sim.run(command,timeout=readiness.remaining(30))
+        except (RuntimeError,subprocess.TimeoutExpired,AssertionError) as error:
+            receipt["error"]=str(error)
+            navigation.write_text(json.dumps(receipt),encoding="utf-8")
+            raise
+        navigation.write_text(json.dumps(receipt),encoding="utf-8")
+        readiness.wait("accessibility")
     signature_tap_scroll(sim,"system Motion",has_label("Motion"))
     signature_system_toggle(sim,"Reduce Motion")
     sim.tap("return to Accessibility",lambda n: has_label("Accessibility")(n) or has_label("Back",prefix=True)(n))
