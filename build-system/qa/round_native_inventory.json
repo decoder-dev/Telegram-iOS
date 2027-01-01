@@ -1,0 +1,1277 @@
+{
+  "revision": "890d1daea805a40e236187f36141cc11f8c96948",
+  "base": "e0de34b8da3daeb13831fff2b9508dd83fd4c4f6",
+  "files": [
+    {
+      "target": "//Telegram/NotificationService:NotificationServiceTests",
+      "path": "Telegram/NotificationService/Tests/NotificationMediaAttachmentTests.swift",
+      "sha256": "25cf9a23ab629b5b29445e0e2d6675a004962a1ecf4c1fa2f2411d7b1d2db126",
+      "methods": [
+        "NotificationMediaAttachmentTests/testLegacyDisplayMarkSuppressesAnUnmarkedPayloadThumbnail"
+      ]
+    },
+    {
+      "target": "//submodules/ChatListUI:ChatListUITests",
+      "path": "submodules/ChatListUI/Tests/ChatListDualRoundVideoThumbnailTests.swift",
+      "sha256": "7d78a4e3ee4d5ed6f382d341f850bb7f5914ef853889a2c01e8b462b15808be7",
+      "methods": [
+        "ChatListDualRoundVideoThumbnailTests/testADualMessagesThumbnailIsCutToTheShapeItStartsIn",
+        "ChatListDualRoundVideoThumbnailTests/testAReceivedMessagesThumbnailIsCutToTheStartsLargePicture",
+        "ChatListDualRoundVideoThumbnailTests/testAnyOtherMessagesThumbnailIsLeftAsItIs",
+        "ChatListDualRoundVideoThumbnailTests/testFailedMetadatasThumbnailIsTheCircleItPlays"
+      ]
+    },
+    {
+      "target": "//submodules/MediaPlayer:UniversalMediaPlayerTests",
+      "path": "submodules/MediaPlayer/Tests/MediaPlayerFrameOutputTests.swift",
+      "sha256": "c2e2677c1d8e8235c9d8ba6ad0f3e79a27b1ef7b4428b992620f11a2b9ecd74c",
+      "methods": [
+        "MediaPlayerFrameOutputTests/testAStandingClockBeforeEveryFrameGetsTheFirst",
+        "MediaPlayerFrameOutputTests/testChunkPlayerFeedsFrameOutput",
+        "MediaPlayerFrameOutputTests/testClockChangesReachTheOwner",
+        "MediaPlayerFrameOutputTests/testDecodeFailureIsLoggedOncePerFormatAndFlush",
+        "MediaPlayerFrameOutputTests/testDecodesCompressedH264",
+        "MediaPlayerFrameOutputTests/testDecodesCompressedHEVC",
+        "MediaPlayerFrameOutputTests/testDoNotDisplayFramesAreNotKept",
+        "MediaPlayerFrameOutputTests/testFlushDropsQueue",
+        "MediaPlayerFrameOutputTests/testFrameAtOrBeforeIsFloorAndReleases",
+        "MediaPlayerFrameOutputTests/testKeepsDecodedFramesAsTheyAre",
+        "MediaPlayerFrameOutputTests/testLegacyPlayerFeedsFrameOutput",
+        "MediaPlayerFrameOutputTests/testNeverPlayedChunkPlayerDecodesNothingAtAPausedSeek",
+        "MediaPlayerFrameOutputTests/testNodeWithoutOutputKeepsDisplayLayer",
+        "MediaPlayerFrameOutputTests/testNonIOSurfaceDecodedFrameIsTransferred",
+        "MediaPlayerFrameOutputTests/testOnlyASeekAfterFramesNeedsAFrameForAStandingClock",
+        "MediaPlayerFrameOutputTests/testPausedChunkPlayerScrubKeepsTheMainThreadFree",
+        "MediaPlayerFrameOutputTests/testPausedChunkPlayerSeekDecodesTheFrameAtTheSeek",
+        "MediaPlayerFrameOutputTests/testReadinessFollowsQueue",
+        "MediaPlayerFrameOutputTests/testRebuildsSessionOnFormatChange",
+        "MediaPlayerFrameOutputTests/testRecreatesSessionAfterInvalidation",
+        "MediaPlayerFrameOutputTests/testRecreatesSessionOnlyAfterInvalidSessionOrDecoderMalfunction"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramApi:TelegramApiTests",
+      "path": "submodules/TelegramApi/Tests/VideoDisplayMetadataWireTests.swift",
+      "sha256": "d04ec5aa4f5b31548a491c350a52c78140e55e24b249897479df538c91437003",
+      "methods": [
+        "VideoDisplayMetadataWireTests/testOfficialDualVideoMetadataGolden",
+        "VideoDisplayMetadataWireTests/testOriginalLayer236BoxedBytesUnchanged",
+        "VideoDisplayMetadataWireTests/testUnknownOrTruncatedFlagSixObjectDoesNotBecomePlainVideo"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramCore:TelegramCoreTests",
+      "path": "submodules/TelegramCore/Tests/VideoDisplayMetadataTests.swift",
+      "sha256": "449d49b3e189cf4b464ed2a9cd0aa8ad72c98559ee8f9aebe705b4b6898af212",
+      "methods": [
+        "VideoDisplayMetadataTests/testApiRoundTrip",
+        "VideoDisplayMetadataTests/testDuplicateNestedKeysAndOversizedFieldHeadersDoNotCreateAPlainOrValidLayout",
+        "VideoDisplayMetadataTests/testEmptyReceivedListPreservesUnsafePresence",
+        "VideoDisplayMetadataTests/testFlatBuffersRoundTrip",
+        "VideoDisplayMetadataTests/testInconsistentVideoFlagAndAmbiguousDuplicateVideoAreNotUploadable",
+        "VideoDisplayMetadataTests/testOldLayerUsesLegacyConstructorWithoutBitSix",
+        "VideoDisplayMetadataTests/testOldStoredVideoReadsNil",
+        "VideoDisplayMetadataTests/testOversizedStoredTimelineDoesNotDecode",
+        "VideoDisplayMetadataTests/testPackedVideoCannotBeReclassifiedAsGifOrSendWithOnlyInheritedLayout",
+        "VideoDisplayMetadataTests/testPostboxRoundTrip",
+        "VideoDisplayMetadataTests/testPresentEventMissingMandatoryFieldsIsMalformed",
+        "VideoDisplayMetadataTests/testPresentZeroLengthFlatVectorWithoutPrivateMarkerStaysMalformed",
+        "VideoDisplayMetadataTests/testProtocolLayerAndSecretChatUploadGuard",
+        "VideoDisplayMetadataTests/testUnknownStoredEventInvalidatesTimeline",
+        "VideoDisplayMetadataTests/testUploadSetsFlagSix",
+        "VideoDisplayMetadataTests/testWrongTypeMetadataFieldAndPartialReferenceRemainBlocked"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramCore:TelegramCoreTests",
+      "path": "submodules/TelegramCore/Tests/VideoRawExportPolicyTests.swift",
+      "sha256": "b503423f3ac16487e512e955527f702ea5835b784cb68151be9e2b03e1630b36",
+      "methods": [
+        "VideoRawExportPolicyTests/testMetadataPresenceNotRoundFlagOrSuccessfulParsingIsBoundary",
+        "VideoRawExportPolicyTests/testNestedQualityAndPairedPhotoNeverExposeRawMovieOrStill",
+        "VideoRawExportPolicyTests/testStrippedQualityRetainsParentAndRoundTripsBothCodecsEvenForLocalMessage"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoHeadTimescaleTests.swift",
+      "sha256": "8475fa971f3e6275fdfc9faf1403bb4fa686bf3f34b7f504f2f66cfa8b058ad4",
+      "methods": [
+        "DualRoundVideoHeadTimescaleTests/testASmallFileIsReadWhole",
+        "DualRoundVideoHeadTimescaleTests/testAnIndexPastTheHeadIsLeftToTheFile",
+        "DualRoundVideoHeadTimescaleTests/testTheIndexIsReadFromTheFirstPartAlone",
+        "DualRoundVideoHeadTimescaleTests/testTheReadsGrowUntilTheIndexIsWhole"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoMessagePlaybackTests.swift",
+      "sha256": "32722d901cc26df3b21db7641d01dbfa1d840774302ebe1e95b7ce816be78c31",
+      "methods": [
+        "DualRoundVideoMessagePlaybackTests/testAFailedCheckPlaysItsFirstPrimaryRect",
+        "DualRoundVideoMessagePlaybackTests/testALayoutOfAFileShownInAnotherMessage",
+        "DualRoundVideoMessagePlaybackTests/testASentMessagesOverlayFollowsItsVideo",
+        "DualRoundVideoMessagePlaybackTests/testAStandingClockDrawsTheFirstFrameAfterIt",
+        "DualRoundVideoMessagePlaybackTests/testAnEventsMessagesOverlayFollowsFromTheFilesHead",
+        "DualRoundVideoMessagePlaybackTests/testAnEventsMessagesOverlayFollowsOnceTheFileIsRead",
+        "DualRoundVideoMessagePlaybackTests/testAnyKillswitchValueTurnsPlaybackOff",
+        "DualRoundVideoMessagePlaybackTests/testAttributeWinsOverDerivedData",
+        "DualRoundVideoMessagePlaybackTests/testCaptureProtectionCarriesToLayer",
+        "DualRoundVideoMessagePlaybackTests/testEmptyOrUnboundedAtlasNeverPlaysRaw",
+        "DualRoundVideoMessagePlaybackTests/testFactoryOnlyForValidMetadata",
+        "DualRoundVideoMessagePlaybackTests/testKillswitchBuildsNoWarp",
+        "DualRoundVideoMessagePlaybackTests/testKillswitchPlaysTheMessagePlain",
+        "DualRoundVideoMessagePlaybackTests/testKillswitchPreviewReplaysNothing",
+        "DualRoundVideoMessagePlaybackTests/testNoPlaintextFilePlaysPlain",
+        "DualRoundVideoMessagePlaybackTests/testNonRoundOrDuplicateVideoAttributeIsNeverReadable",
+        "DualRoundVideoMessagePlaybackTests/testPlainPreviewIsCutToTheMessageStart",
+        "DualRoundVideoMessagePlaybackTests/testPlaybackKillswitchKey",
+        "DualRoundVideoMessagePlaybackTests/testRecordedEntryLosesSigns",
+        "DualRoundVideoMessagePlaybackTests/testRevisionOneMessagePlaysPlain",
+        "DualRoundVideoMessagePlaybackTests/testSameStableIdAndPeerCannotBridgeAccountRecords",
+        "DualRoundVideoMessagePlaybackTests/testTheLatchKeepsItsFirstDecisionAcrossConfigurations",
+        "DualRoundVideoMessagePlaybackTests/testTheLatchReadsTheKillswitchFromTheConfiguration",
+        "DualRoundVideoMessagePlaybackTests/testTheLaunchDecisionHolds",
+        "DualRoundVideoMessagePlaybackTests/testTheOverlaysFollowTheNewestPresentation",
+        "DualRoundVideoMessagePlaybackTests/testTheOverlaysFollowTheShapeTheVideoIsDrawnIn",
+        "DualRoundVideoMessagePlaybackTests/testTimeFreeFactsWithoutTimescale",
+        "DualRoundVideoMessagePlaybackTests/testUnreadableAtlasHasLocalizedNonPlayingPlaceholder",
+        "DualRoundVideoMessagePlaybackTests/testUnreadableSideTrackPlaysPlain"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoPlaybackClockTests.swift",
+      "sha256": "e1410cd29f74a5fa8681fd5545cb1d4c09ca50bdb599fddc30cd010270a063e7",
+      "methods": [
+        "DualRoundVideoPlaybackClockTests/testNoStatusIsZero",
+        "DualRoundVideoPlaybackClockTests/testTimeAdvancesWhilePlaying",
+        "DualRoundVideoPlaybackClockTests/testTimeHoldsWhilePaused",
+        "DualRoundVideoPlaybackClockTests/testTimeWrapsAtDuration"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoPreviewImageTests.swift",
+      "sha256": "ae2310bace3abc2278570ac9bb963ab711620b3586955a9cff7c7be512934548",
+      "methods": [
+        "DualRoundVideoPreviewImageTests/testAFileWithNothingToShowYetSaysSoWhenAskedTo",
+        "DualRoundVideoPreviewImageTests/testAFileWithoutAStrippedThumbnailHasNone",
+        "DualRoundVideoPreviewImageTests/testAFramePictureIsCutToTheStartsLargePicture",
+        "DualRoundVideoPreviewImageTests/testAPictureMadeOffMainArrivesThoughItsSourceEndsAtOnce",
+        "DualRoundVideoPreviewImageTests/testAReceivedCopyShowsItsStrippedThumbnailUntilItsThumbnailArrives",
+        "DualRoundVideoPreviewImageTests/testAReceivedCopyWithOnlyAStrippedThumbnailShowsIt",
+        "DualRoundVideoPreviewImageTests/testAReceivedCopysStrippedThumbnailIsItsStartsLargePicture",
+        "DualRoundVideoPreviewImageTests/testAStrippedThumbnailIsBlurred",
+        "DualRoundVideoPreviewImageTests/testAWholeFrameAtHandIsTheOnlyPreview",
+        "DualRoundVideoPreviewImageTests/testTheSendersDrawnStartIsTheOnlyPreview",
+        "DualRoundVideoPreviewImageTests/testWhereADrawnStartIsKept",
+        "DualRoundVideoPreviewImageTests/testWhichPictureIsTheFilesWholeFrame"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoRoomTests.swift",
+      "sha256": "015726c98df118b476a2b551ffea13f15da0d4ff22deb31d927bac53036754fd",
+      "methods": [
+        "DualRoundVideoRoomTests/testAHexagonGetsItsReachAboveAndBelowTheCircle",
+        "DualRoundVideoRoomTests/testNoRoomForAPlainRoundVideoOrACircle",
+        "DualRoundVideoRoomTests/testNoRoomUnderThePlaybackKillswitch"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoStatusOutlineTests.swift",
+      "sha256": "ad558dd4f0d41abc46be1df1f7f84f3cd51dad848b75908871f259a9e819c53b",
+      "methods": [
+        "DualRoundVideoStatusOutlineTests/testAFadingSecondCameraLetsTheOverlayThrough",
+        "DualRoundVideoStatusOutlineTests/testASeekGoesByTheAngleAroundTheCircle",
+        "DualRoundVideoStatusOutlineTests/testASeekOnAShapeGoesToTheHandleUnderTheFinger",
+        "DualRoundVideoStatusOutlineTests/testOnlyADualMessagePlayingDualHasAnOutline",
+        "DualRoundVideoStatusOutlineTests/testOutlineStartLayoutWithoutPresentation",
+        "DualRoundVideoStatusOutlineTests/testTheCircleIsTheMiddleOfTheCanvas",
+        "DualRoundVideoStatusOutlineTests/testTheDimEndsHalfAPointInsideTheMessage",
+        "DualRoundVideoStatusOutlineTests/testTheOutlineIsTheMessagesLayoutAtTheTime",
+        "DualRoundVideoStatusOutlineTests/testTheOverlayDrawsTheOutlineTheVideoShows",
+        "DualRoundVideoStatusOutlineTests/testThePausedOverlayCoversTheHeartAndNotTheChat",
+        "DualRoundVideoStatusOutlineTests/testTheSecondCameraIsOverTheOverlay"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/DualRoundVideoThumbnailTests.swift",
+      "sha256": "2f6d5a7cf9b5411e8d47d7bc1152c4537409aa751afc4c224316933da6ed3176",
+      "methods": [
+        "DualRoundVideoThumbnailTests/testAHeartIsUpright",
+        "DualRoundVideoThumbnailTests/testAMessageThatPlaysPlainIsACircle",
+        "DualRoundVideoThumbnailTests/testAReceivedCopysSmallCircleShowsItsOwnCamera",
+        "DualRoundVideoThumbnailTests/testAThumbnailIsTheStartsShapeAsLargeAsTheBoxWithNoWhite",
+        "DualRoundVideoThumbnailTests/testAnOverlayDarkensTheShapeOnly",
+        "DualRoundVideoThumbnailTests/testNoPictureIsAClearBox",
+        "DualRoundVideoThumbnailTests/testThePictureIsUpright"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests",
+      "path": "submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Tests/RoundVideoAutoplaySuspensionTests.swift",
+      "sha256": "eaedd51ad1262d60dea2a6618efbdb208997dd6e92a1d7c7447adbf7f7500ecf",
+      "methods": [
+        "RoundVideoAutoplaySuspensionTests/testAPausedOneIsLeftAlone",
+        "RoundVideoAutoplaySuspensionTests/testBufferingToPlayHoldsStill",
+        "RoundVideoAutoplaySuspensionTests/testMutedPlaybackHoldsStill",
+        "RoundVideoAutoplaySuspensionTests/testNoPlayerYetIsLeftAlone",
+        "RoundVideoAutoplaySuspensionTests/testOnePlayedWithSoundGoesOn"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoFile:DualRoundVideoFileTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoFile/Tests/DualRoundVideoFileTests.swift",
+      "sha256": "b4658dacbd701c5f2d8b7c678cb141df6c24adc8c01e714eabb3589616c46956",
+      "methods": [
+        "DualRoundVideoFileTests/testAFinishedFilesHeadHasItsVideoTimescale",
+        "DualRoundVideoFileTests/testAnIndexAfterTheMediaIsNotInTheHead",
+        "DualRoundVideoFileTests/testFinishKeepsTracks",
+        "DualRoundVideoFileTests/testFrameGapFinishes",
+        "DualRoundVideoFileTests/testJoinKeepsSidesInJoinedTime",
+        "DualRoundVideoFileTests/testLongTakeWithSparseTradesFinishes",
+        "DualRoundVideoFileTests/testMp4CarriesTimedMetadata",
+        "DualRoundVideoFileTests/testSideTrackReadsBackAtFrameTimes",
+        "DualRoundVideoFileTests/testTheHeadsVideoTrackIsFoundByItsHandler",
+        "DualRoundVideoFileTests/testTrimKeepsSidesInTrimTime",
+        "DualRoundVideoFileTests/testUnreadableFileHasNoSides"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoDisplayEncodingTests.swift",
+      "sha256": "95448b4ff092f8396f730dee1240ad5552a08c877b67bbb8cd23668803618ad1",
+      "methods": [
+        "DualRoundVideoDisplayEncodingTests/test2000Swaps",
+        "DualRoundVideoDisplayEncodingTests/testBeforeStartFolds",
+        "DualRoundVideoDisplayEncodingTests/testBudget",
+        "DualRoundVideoDisplayEncodingTests/testCheckFallback",
+        "DualRoundVideoDisplayEncodingTests/testDragEndedBySwap",
+        "DualRoundVideoDisplayEncodingTests/testRects",
+        "DualRoundVideoDisplayEncodingTests/testShownAndDragTargetInvert",
+        "DualRoundVideoDisplayEncodingTests/testThinningTolerance",
+        "DualRoundVideoDisplayEncodingTests/testTrimmedStart",
+        "DualRoundVideoDisplayEncodingTests/testWorkedExample"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoDisplayEventsTests.swift",
+      "sha256": "1a0712679974fb92b64e4cbf29ae112575a6c3c520b394bf34c4bf336e6b7fa6",
+      "methods": [
+        "DualRoundVideoDisplayEventsTests/testCheckAcceptsOursWithItsFrame",
+        "DualRoundVideoDisplayEventsTests/testCheckRejects",
+        "DualRoundVideoDisplayEventsTests/testFarTimesPlayPlain",
+        "DualRoundVideoDisplayEventsTests/testFlipsRebuilt",
+        "DualRoundVideoDisplayEventsTests/testMidResetIsOneReset",
+        "DualRoundVideoDisplayEventsTests/testNoSigns",
+        "DualRoundVideoDisplayEventsTests/testOneTrackPlaysOneCamera",
+        "DualRoundVideoDisplayEventsTests/testRoundTripLayouts",
+        "DualRoundVideoDisplayEventsTests/testSidesFromTrackMaps",
+        "DualRoundVideoDisplayEventsTests/testStateAtStart"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoFlipInverseTests.swift",
+      "sha256": "71206da7f7da9f811d8ecf04743c9881332acd223c8078734cccee449991835b",
+      "methods": [
+        "DualRoundVideoFlipInverseTests/testFacesPartitionSilhouette",
+        "DualRoundVideoFlipInverseTests/testSourcePointInvertsProjection",
+        "DualRoundVideoFlipInverseTests/testSourcePointIsIdentityAtRest"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoGlyphOutlineTests.swift",
+      "sha256": "b722fbef02caddaa5fb5722b061ee72b463bb41fec1a48d2665fc3274b2f7ae9",
+      "methods": [
+        "DualRoundVideoGlyphOutlineTests/testAGlyphDrawsAsThe720PointOutlineDoes",
+        "DualRoundVideoGlyphOutlineTests/testAGlyphGoesThroughItsPoints"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoLayoutFuzzTests.swift",
+      "sha256": "f2b7fb5b36fa1eb9b5b4c2a550a5726eaf19ea1773ecdad63bad25bd448bdcde",
+      "methods": [
+        "DualRoundVideoLayoutFuzzTests/testRandomTapSequencesHaveNoViolations"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoMetadataTests.swift",
+      "sha256": "828450f79dcb88bfcd51b666a37d640fdde6c624e0fef1a546156f72699a9efa",
+      "methods": [
+        "DualRoundVideoMetadataTests/testAFrameThatIsNotSaneDoesNotDecode",
+        "DualRoundVideoMetadataTests/testANewerVersionWithASaneFrameDoesNotDecode",
+        "DualRoundVideoMetadataTests/testDecodeKeepsEveryFieldOfAValidEntry",
+        "DualRoundVideoMetadataTests/testDecodeRejectsUnknownVersionAndGarbage",
+        "DualRoundVideoMetadataTests/testEntryWithWowStillDecodes",
+        "DualRoundVideoMetadataTests/testInitUsesCurrentVersionAndCanvasInset",
+        "DualRoundVideoMetadataTests/testJoinPlaysEachPartAtItsOffset",
+        "DualRoundVideoMetadataTests/testJoinRejectsMismatchedOffsets",
+        "DualRoundVideoMetadataTests/testMetadataCarriesFrameGeometry",
+        "DualRoundVideoMetadataTests/testOfferedSigns",
+        "DualRoundVideoMetadataTests/testRejectsMetadataWithoutFrameGeometry",
+        "DualRoundVideoMetadataTests/testRoundTrip",
+        "DualRoundVideoMetadataTests/testTrimKeepsStateBeforeCut",
+        "DualRoundVideoMetadataTests/testTrimShiftsTimesAndDropsPastEnd"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoOverhangTests.swift",
+      "sha256": "8adb8534d1674c80f1e48b83f3f4d46d9c0185e8275628149daa154caee8bdca",
+      "methods": [
+        "DualRoundVideoOverhangTests/testAHexagonReachesAsFarUpAsDownPastTheCircle",
+        "DualRoundVideoOverhangTests/testAMessageInTheCircleNeedsNoRoom",
+        "DualRoundVideoOverhangTests/testAShapeLeftWellBeforeTheStartDoesNotCount",
+        "DualRoundVideoOverhangTests/testNoOutlineThePlayerDrawsReachesPastTheRoom",
+        "DualRoundVideoOverhangTests/testRoomForEveryShapeTheMessageShows",
+        "DualRoundVideoOverhangTests/testTheReachIsTheDrawnOutlines",
+        "DualRoundVideoOverhangTests/testTheShapeTheMessageStartsInCounts"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoOverlayContentFrameTests.swift",
+      "sha256": "433ac81fffde1c5cbcec5fcf4ed03ed463cc9a80f6ef6a9c1bc56e7d58a66cba",
+      "methods": [
+        "DualRoundVideoOverlayContentFrameTests/testDualIsTheWholeCanvasBothTimes",
+        "DualRoundVideoOverlayContentFrameTests/testPlainAtAttachTakesTheSizeWithoutTheOutset",
+        "DualRoundVideoOverlayContentFrameTests/testPlainLaterLayoutsOutsetByHalfAPoint"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoPictureSourcesTests.swift",
+      "sha256": "6771a3d4cbeedac36efca2d7e6e9af838066c091721f85a78357b7deb90acf7e",
+      "methods": [
+        "DualRoundVideoPictureSourcesTests/testACameraTheFrameDidNotRecordTakesTheMainSide",
+        "DualRoundVideoPictureSourcesTests/testFlipIgnoresHeldFrameOfTheOtherCamera",
+        "DualRoundVideoPictureSourcesTests/testFlipUsesHeldFrameForOldFace",
+        "DualRoundVideoPictureSourcesTests/testFlipWithoutHeldFrameUsesSecondarySide",
+        "DualRoundVideoPictureSourcesTests/testHeldFrameClearsOnBackwardJump",
+        "DualRoundVideoPictureSourcesTests/testHeldFrameForgetsTheFrameShownBeforeABackwardSeek",
+        "DualRoundVideoPictureSourcesTests/testHeldFrameForgetsTheFrameShownBeforeASeekIntoAFlip",
+        "DualRoundVideoPictureSourcesTests/testHeldFrameIsLastBeforeFlipStart",
+        "DualRoundVideoPictureSourcesTests/testHeldFrameStaysThroughALateFrame",
+        "DualRoundVideoPictureSourcesTests/testLeftCameraIsLargerItemOutsideFlip",
+        "DualRoundVideoPictureSourcesTests/testLeftCameraIsNewFaceDuringFlip",
+        "DualRoundVideoPictureSourcesTests/testOnlyACameraOnScreenIsDrawn",
+        "DualRoundVideoPictureSourcesTests/testPictureReach",
+        "DualRoundVideoPictureSourcesTests/testSideRuleOverRecordedSessions",
+        "DualRoundVideoPictureSourcesTests/testSourcesFollowFrameNotLayout"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoReplayTests.swift",
+      "sha256": "07bf0c5c3070edbf709f17f24d1fcbb61fb0bce149b1aacfa112f76c8be550c9",
+      "methods": [
+        "DualRoundVideoReplayTests/testBackwardSeekMatchesFreshReplay",
+        "DualRoundVideoReplayTests/testGapInputsAreStampedAtNextSegmentStart",
+        "DualRoundVideoReplayTests/testInputsAfterLastSegmentAreDropped",
+        "DualRoundVideoReplayTests/testInputsBeforeFirstSegmentHaveNegativeTimes",
+        "DualRoundVideoReplayTests/testReplayMatchesLiveAnimatorAtEveryFrame",
+        "DualRoundVideoReplayTests/testSegmentsWithResetReplayLive"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoShapeFollowTests.swift",
+      "sha256": "4dbf5b0663c5a179fb54284a05b681e8fd18b7a928e0f4acfbe144dbb9e354d3",
+      "methods": [
+        "DualRoundVideoShapeFollowTests/testATimeBeforeTheLatestOfTwoQuickPicksIsStillMoving",
+        "DualRoundVideoShapeFollowTests/testATimeJustBeforeAPickIsStillMovingInTheOldShape",
+        "DualRoundVideoShapeFollowTests/testDuringTheMorphItMovesAndAfterItItRestsInTheNewShape",
+        "DualRoundVideoShapeFollowTests/testWithNothingPickedItRests"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoShapeProfileTests.swift",
+      "sha256": "4abfe25c61bfa4d49c92660d8f1b2b1048e83810eeeac9ef958ad7e4f7cbffed",
+      "methods": [
+        "DualRoundVideoShapeProfileTests/testAMixFollowsItsRadii",
+        "DualRoundVideoShapeProfileTests/testAShapesTightestCurvesAreTheOnesItsRadiiHave",
+        "DualRoundVideoShapeProfileTests/testAnyOtherRadiusIsNot",
+        "DualRoundVideoShapeProfileTests/testTheCircleIsTheCircle"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoShownFrameTests.swift",
+      "sha256": "e46ded12af704070709029b658e13966c8caa386a3f87192e215ea8c5e7b447a",
+      "methods": [
+        "DualRoundVideoShownFrameTests/testFrameOfAnotherTimeKeepsItsOwnLayout",
+        "DualRoundVideoShownFrameTests/testFreshFrameIsDrawnWithTheClocksLayout",
+        "DualRoundVideoShownFrameTests/testLastFrameStaysThroughTheWrap",
+        "DualRoundVideoShownFrameTests/testNothingBeforeTheFirstFrame",
+        "DualRoundVideoShownFrameTests/testResetShowsThePreviewAgain",
+        "DualRoundVideoShownFrameTests/testShortGapKeepsTheClocksLayout"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoSideTimelineTests.swift",
+      "sha256": "1d5d3bf2b35f61c1390a0ea2a2d4b38bc78ca2529a89bc61d9f601c1d629233c",
+      "methods": [
+        "DualRoundVideoSideTimelineTests/testBeforeFirstSampleIsFirst",
+        "DualRoundVideoSideTimelineTests/testLeftIsLastSampleAtOrBefore",
+        "DualRoundVideoSideTimelineTests/testPayloadRoundTrip",
+        "DualRoundVideoSideTimelineTests/testStandardGeometry"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoSilhouetteTests.swift",
+      "sha256": "90f090ff89da449e4ee919be45233fe3a2e4a7ef261575f517503e1e7dc6eb6c",
+      "methods": [
+        "DualRoundVideoSilhouetteTests/testCircleSilhouetteIsTheMainCircle",
+        "DualRoundVideoSilhouetteTests/testDualSilhouetteIncludesPip",
+        "DualRoundVideoSilhouetteTests/testFlipSilhouetteStaysInCanvas",
+        "DualRoundVideoSilhouetteTests/testNoPictureInPictureWithOneCameraAFlipOrTheSmallerUnder",
+        "DualRoundVideoSilhouetteTests/testPictureInPictureIsTheSmallerCircleOverTheBigger",
+        "DualRoundVideoSilhouetteTests/testShapeSilhouetteFollowsProfile",
+        "DualRoundVideoSilhouetteTests/testStartOutlineIsTheShapeAtTheStartInTheCanvasSquare"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoStartPictureTests.swift",
+      "sha256": "5007ee65e249610c594a22e53d956842e57b338c43a3eae83a709472edf90d65",
+      "methods": [
+        "DualRoundVideoStartPictureTests/testASwappedStartsLargePictureIsTheSecondarySide",
+        "DualRoundVideoStartPictureTests/testATradedStartsLargePictureIsTheSecondarySide",
+        "DualRoundVideoStartPictureTests/testAnEntrysLargePictureIsItsMainSide",
+        "DualRoundVideoStartPictureTests/testFailedEventsCutToTheirPrimaryRect",
+        "DualRoundVideoStartPictureTests/testOneCameraHasNoSmallPicture",
+        "DualRoundVideoStartPictureTests/testTheStartsLargePictureIsTheMainSideOverItsCanvas",
+        "DualRoundVideoStartPictureTests/testTheStartsSmallPictureIsTheOtherSideOverItsCircle"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel:DualRoundVideoModelTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel/Tests/DualRoundVideoStatusRingTests.swift",
+      "sha256": "3d4da818f7a1f31b14b045a718486b2eab7d40a6ee35e49a6ccddc095d4c8006",
+      "methods": [
+        "DualRoundVideoStatusRingTests/testAnEmptyArcIsOnePoint",
+        "DualRoundVideoStatusRingTests/testOnACircleItIsTheCircleRing",
+        "DualRoundVideoStatusRingTests/testOnAShapeItKeepsItsDistanceInsideTheOutline",
+        "DualRoundVideoStatusRingTests/testTheHeartsCleftPushesTheRingDown",
+        "DualRoundVideoStatusRingTests/testTheRingRunsClockwiseThroughItsFraction"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback:DualRoundVideoPlaybackTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback/Tests/DualRoundVideoFlipFaceCacheTests.swift",
+      "sha256": "c8d55e4e119497a62e688eeff8907293bc98c5f1aed76fe596109a6f964b41a7",
+      "methods": [
+        "DualRoundVideoFlipFaceCacheTests/testACancelLeavesAnotherRequestOfTheFlipItsFaces",
+        "DualRoundVideoFlipFaceCacheTests/testACancelledPreparationStops",
+        "DualRoundVideoFlipFaceCacheTests/testAFaceThatShowsNowhereIsKeptToo",
+        "DualRoundVideoFlipFaceCacheTests/testAFlipAViewHoldsStays",
+        "DualRoundVideoFlipFaceCacheTests/testAMissOnTheMainThreadIsCounted",
+        "DualRoundVideoFlipFaceCacheTests/testFaceIsComputedOncePerStep",
+        "DualRoundVideoFlipFaceCacheTests/testFaceIsTheFlipLayersFaceAtTheStep",
+        "DualRoundVideoFlipFaceCacheTests/testKeepsTheLatestFlipsNoViewHolds",
+        "DualRoundVideoFlipFaceCacheTests/testPrepareComputesEveryStepOffTheMainThread",
+        "DualRoundVideoFlipFaceCacheTests/testStepsCoverTheFlip",
+        "DualRoundVideoFlipFaceCacheTests/testTheLatestPreparationGoesFirst"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback:DualRoundVideoPlaybackTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback/Tests/DualRoundVideoPlaybackPresentationEventsTests.swift",
+      "sha256": "9cc689e7405616d0ab52e1a903df8873d8b5626cf08c6ed189e1d287ac308c12",
+      "methods": [
+        "DualRoundVideoPlaybackPresentationEventsTests/testAHeadWithoutItsIndexLeavesItToTheFile",
+        "DualRoundVideoPlaybackPresentationEventsTests/testAPlainPresentationTimesNothingFromTheHead",
+        "DualRoundVideoPlaybackPresentationEventsTests/testEventsDriverAfterTimescale",
+        "DualRoundVideoPlaybackPresentationEventsTests/testEventsDriverFromTheFilesHeadBeforeTheFile",
+        "DualRoundVideoPlaybackPresentationEventsTests/testEventsWithoutTimescalePlaysPlain",
+        "DualRoundVideoPlaybackPresentationEventsTests/testPlainRectForEvents"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback:DualRoundVideoPlaybackTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback/Tests/DualRoundVideoPlaybackPresentationPlainTests.swift",
+      "sha256": "b264db741857020607b2adddcbdc0d4e7ea3464cba976d58cba189914ef2c218",
+      "methods": [
+        "DualRoundVideoPlaybackPresentationPlainTests/testARefreshWithoutANewFrameSetsNoPicture",
+        "DualRoundVideoPlaybackPresentationPlainTests/testDetachedPresentationNeverKeepsADisplayLink",
+        "DualRoundVideoPlaybackPresentationPlainTests/testThePlainLayerAnimatesNeitherItsPictureNorItsShowing"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback:DualRoundVideoPlaybackTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback/Tests/DualRoundVideoPlaybackViewTests.swift",
+      "sha256": "3e8187c7350c86d8f8d5f447293663703bdb11e17115b034a47bc4ef2a34693c",
+      "methods": [
+        "DualRoundVideoPlaybackViewTests/testAFlipReadAsBeginningOnAFrameTakesTheMainSideForItsNewFace",
+        "DualRoundVideoPlaybackViewTests/testAFlipsNewFaceTakesTheMainSideOfAFrameFromBeforeIt",
+        "DualRoundVideoPlaybackViewTests/testANewFrameOfTheSameLayoutChangesOnlyThePictures",
+        "DualRoundVideoPlaybackViewTests/testANewFrameOfTheSameLayoutOpensNoTransactionOfItsOwn",
+        "DualRoundVideoPlaybackViewTests/testASecondCameraComingOnTakesTheMainSideUntilAFrameHoldsIt",
+        "DualRoundVideoPlaybackViewTests/testAStallInAFlipKeepsTheHeldOutgoingFace",
+        "DualRoundVideoPlaybackViewTests/testAnotherLayoutIsDrawnInFull",
+        "DualRoundVideoPlaybackViewTests/testAnotherSizeIsDrawnInFull",
+        "DualRoundVideoPlaybackViewTests/testDriverSkipsARefreshThatChangesNothing",
+        "DualRoundVideoPlaybackViewTests/testFlipDrawsHeldOutgoingFace",
+        "DualRoundVideoPlaybackViewTests/testFlipTakesTheOutgoingFaceFromTheHeldFrameOnlyWhenItHoldsIt",
+        "DualRoundVideoPlaybackViewTests/testKeepsTheLastFrameWhileTheOutputHasNone",
+        "DualRoundVideoPlaybackViewTests/testLayoutTimeIsTheTimeTheViewWasLaidOutAt",
+        "DualRoundVideoPlaybackViewTests/testMasksMatchSilhouette",
+        "DualRoundVideoPlaybackViewTests/testNoMetalLayer",
+        "DualRoundVideoPlaybackViewTests/testPictureLayersCutBySide",
+        "DualRoundVideoPlaybackViewTests/testShadowPathIsKeptWhileTheShadowStays",
+        "DualRoundVideoPlaybackViewTests/testShowsPreviewUntilSidesAreKnown",
+        "DualRoundVideoPlaybackViewTests/testStalledFrameKeepsItsSides",
+        "DualRoundVideoPlaybackViewTests/testThePreviewBetweenFramesForgetsTheLayout",
+        "DualRoundVideoPlaybackViewTests/testUpdateCreatesNoImplicitAnimations"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback:DualRoundVideoPlaybackTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback/Tests/DualRoundVideoWarpTests.swift",
+      "sha256": "318c4629c37d73b61d2b985618ebbcced9f5b1920d5656fd2ef9696d1c86431c",
+      "methods": [
+        "DualRoundVideoWarpTests/testAViewDrawsItsFlipsFromTheCacheItPreparedThemIn",
+        "DualRoundVideoWarpTests/testAViewPreparesItsFlipsInPlayOrder",
+        "DualRoundVideoWarpTests/testFlipMapErrorWithinTwoPoints",
+        "DualRoundVideoWarpTests/testFlipOutlinesAreReadFromTheReplayOnce",
+        "DualRoundVideoWarpTests/testFlipReusesItsFacesWithinAStep",
+        "DualRoundVideoWarpTests/testMapEncodingMatchesSpaceWarpView",
+        "DualRoundVideoWarpTests/testNoPrivateFilterIsCreatedOrAttached",
+        "DualRoundVideoWarpTests/testPreparedFlipComputesNothingOnTheMainThread",
+        "DualRoundVideoWarpTests/testPreparedFlipsOfSeveralMessagesStayUntilTheyPlay",
+        "DualRoundVideoWarpTests/testPublicPlaybackCompositorOnEveryOS",
+        "DualRoundVideoWarpTests/testRigidFlipBelowWarp",
+        "DualRoundVideoWarpTests/testRimMapIsIdentityInside"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering:DualRoundVideoRenderingTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering/Tests/DualRoundVideoCompositorSilhouetteTests.swift",
+      "sha256": "f34c837b330b7349e15b5569cf68b6d22b08091c85c130ee7c843cc43a0c2676",
+      "methods": [
+        "DualRoundVideoCompositorSilhouetteTests/testCompositorAlphaMatchesSilhouette"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering:DualRoundVideoRenderingTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering/Tests/DualRoundVideoDirectRendererTests.swift",
+      "sha256": "b33d633a2d157e0d410dcb882bd2cf340248eed0a729faf304406d30290b379c",
+      "methods": [
+        "DualRoundVideoDirectRendererTests/testABufferItCannotReadIsLeftToTheCompositor",
+        "DualRoundVideoDirectRendererTests/testAPictureTheCameraDidNotGiveAsItIsGoesToTheCompositor",
+        "DualRoundVideoDirectRendererTests/testItDrawsOneCameraAtRestFromThatCamerasOwnPicture",
+        "DualRoundVideoDirectRendererTests/testTheDirectPassDrawsWhatTheCompositorDraws",
+        "DualRoundVideoDirectRendererTests/testThePictureInsideTheOutlineIsSampledWhereTheCompositorSamplesIt",
+        "DualRoundVideoDirectRendererTests/testTwoCirclesAFlipOrJellyGoToTheCompositor"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering:DualRoundVideoRenderingTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering/Tests/DualRoundVideoDirectSidesTests.swift",
+      "sha256": "a141b2550785cce7da8eb65904488c05d187f0b0d27b1bf38a8a8ba18e0875fc",
+      "methods": [
+        "DualRoundVideoDirectSidesTests/testABufferItCannotReadIsLeftToTheCompositor",
+        "DualRoundVideoDirectSidesTests/testASideWhosePictureIsNotItsCamerasOwnGoesToTheCompositor",
+        "DualRoundVideoDirectSidesTests/testTheDirectSidesAreTheCompositorsSides",
+        "DualRoundVideoDirectSidesTests/testTheFileFrameIsTaggedAsTheCompositorTagsIt"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering:DualRoundVideoRenderingTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering/Tests/DualRoundVideoSidesTests.swift",
+      "sha256": "9b0a602c7035c3b2aea9f3b1df229022cc21ba2869d7e8704ed8b49b52e22f9a",
+      "methods": [
+        "DualRoundVideoSidesTests/testACameraOffScreenIsNotRecorded",
+        "DualRoundVideoSidesTests/testSidesReproduceComposite",
+        "DualRoundVideoSidesTests/testUnusedAreaIsWhite"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering:DualRoundVideoRenderingTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoRendering/Tests/GlassDiscPlainPixelsTests.swift",
+      "sha256": "dcf6c07cf104b7b9907405dc3746d94da2d5de7c04a54cb06f7d071b998d651a",
+      "methods": [
+        "GlassDiscPlainPixelsTests/testACircleOnlyWorksOnItsRim",
+        "GlassDiscPlainPixelsTests/testEveryShapeLeavesOutMostOfItsInside",
+        "GlassDiscPlainPixelsTests/testLeftOutPixelsComeOutAsTheWholeComputationDrawsThem"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoSafeExport:DualRoundVideoSafeExportTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoSafeExport/Tests/DualRoundVideoSafeExportTests.swift",
+      "sha256": "1c0feba82435346c75fc5141143464ace163d6fd2a8786d7b46f911910cb904e",
+      "methods": [
+        "DualRoundVideoSafeExportTests/testAmbiguousRotatedAtlasHasNoRawFallback",
+        "DualRoundVideoSafeExportTests/testCancelNeverHandsBackRawOrPartials",
+        "DualRoundVideoSafeExportTests/testMalformedClocksOverlapsAndEmptyNeverYieldAURL",
+        "DualRoundVideoSafeExportTests/testOrdinaryOldPlayerSeesOnlyVisiblePicturesAndHearableAudio",
+        "DualRoundVideoSafeExportTests/testVariablePresentationTimesSilenceAndNonzeroEditStart"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/AVDualCameraSourceTests.swift",
+      "sha256": "3da6d917c96a2b3b867b43f06b67d765fcb546bc43e3ee7492fcf32b9f51d3fa",
+      "methods": [
+        "AVDualCameraSourceTests/testARuntimeErrorSaysItsError",
+        "AVDualCameraSourceTests/testActivationAfterAStopStartsNoMicrophone",
+        "AVDualCameraSourceTests/testAnInterruptionOfTheCamerasSaysWhyAndHowWarmThePhoneIs",
+        "AVDualCameraSourceTests/testAnInterruptionOfTheMicrophoneSaysItIsTheMicrophones",
+        "AVDualCameraSourceTests/testCamerasStartBeforeTheAudioSessionIsActiveAndTheMicrophoneAfter",
+        "AVDualCameraSourceTests/testForeignSessionInterruptionIsNotForwarded",
+        "AVDualCameraSourceTests/testFormatWithARangeAroundThirtyIsUsable",
+        "AVDualCameraSourceTests/testFormatWithOnlyFasterRatesIsNotUsable",
+        "AVDualCameraSourceTests/testFormatWithOnlySlowerRatesIsNotUsable",
+        "AVDualCameraSourceTests/testNoPermissionNeverStartsEitherSessionOrRequestsAudio",
+        "AVDualCameraSourceTests/testOnlyTheLastActivationStartsTheMicrophone",
+        "AVDualCameraSourceTests/testOtherAudioChangedWhileRunningRestartsTheMicrophoneOnly",
+        "AVDualCameraSourceTests/testOtherAudioChangedWhileStoppedAsksForNothing",
+        "AVDualCameraSourceTests/testOwnMicrophoneInterruptionIsForwarded",
+        "AVDualCameraSourceTests/testOwnSessionInterruptionIsForwardedOncePerNotification",
+        "AVDualCameraSourceTests/testOwnSessionRuntimeErrorIsForwardedOncePerNotification",
+        "AVDualCameraSourceTests/testStopStopsBoth",
+        "AVDualCameraSourceTests/testTheLoadSaysWhetherEachSessionRuns"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/BananaCaptureOwnerLeaseTests.swift",
+      "sha256": "b094a15e495e60f4f3a6eedd6acc341ca690d144cc1c2057eaedd605247edbf7",
+      "methods": [
+        "BananaCaptureOwnerLeaseTests/testNoImplicitOwnerNoResumeAfterAnyAccountOrSceneLoss"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/BananaPreviewControlGeometryTests.swift",
+      "sha256": "e4a7e44494e4027fb83186cb649050cadeb8cdf2260dce971ee4e8af1f1cf7cb",
+      "methods": [
+        "BananaPreviewControlGeometryTests/testFrameNearEdgesIsInsideWindowSafeAreaAtLeast44",
+        "BananaPreviewControlGeometryTests/testPhysicalAndAccessibleTrimsKeepBoundsAndMinimum",
+        "BananaPreviewControlGeometryTests/testTrimTargetsAreDistinctNeverOverlapSendAndKeep44Points"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/BananaRecorderAXActivationTests.swift",
+      "sha256": "f0585c6df5686691789d40f3182847e2aecba7b12a70f32107a8e7e4dd1e0f49",
+      "methods": [
+        "BananaRecorderAXActivationTests/testDetachedOrRevokedControlsCannotActivateEvenFromOldAXReference"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/BananaRecorderReadableGeometryTests.swift",
+      "sha256": "fcd00c5cfbedee5f28cdc476dfbf14f468ca75c556af92d5815a02f34b431dd7",
+      "methods": [
+        "BananaRecorderReadableGeometryTests/testOversizedHintsAreContainedAcrossViewportSizes",
+        "BananaRecorderReadableGeometryTests/testSignRowsNeverDropBelow44pt",
+        "BananaRecorderReadableGeometryTests/testStackedReadingAreaMaintains44ptCancellationControl"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/BananaShapeAccessibilityTests.swift",
+      "sha256": "0d4fcf7a4bda41c58d9f27c289b26b3619115cea45d7642ed4ca15f8746c77ea",
+      "methods": [
+        "BananaShapeAccessibilityTests/testChoicesReachTheSameLiveLockAndOwnerChecksWithoutGestureOrSend"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DialControlViewTests.swift",
+      "sha256": "a1f7fca348bbb555d8525e99f5945ec0312031e04cfff3322b0a721a01effa62",
+      "methods": [
+        "DialControlViewTests/testEachMasksIconIsDrawn",
+        "DialControlViewTests/testTheZoomsNumbersAreDrawn"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualCameraRunStateTests.swift",
+      "sha256": "5236f46243225d2a55436212876f41a541d476db20be0de0e5294dffcc48562c",
+      "methods": [
+        "DualCameraRunStateTests/testNeverStartedDoesNotStart",
+        "DualCameraRunStateTests/testStartStopStartOnlyTheLatestCompletionStarts",
+        "DualCameraRunStateTests/testStartedAndNotStoppedStarts",
+        "DualCameraRunStateTests/testStopBeforeTheActivationCompletesCancelsTheStart"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualCameraStartUpTests.swift",
+      "sha256": "b1e195ff5879a8d021e8eeea403bdaff782e382b188b56f9ff62d85e806f9627",
+      "methods": [
+        "DualCameraStartUpTests/testAFrameWhoseBrightnessCannotBeReadIsTaken",
+        "DualCameraStartUpTests/testInADarkRoomAJumpStartsTheCountAgain",
+        "DualCameraStartUpTests/testInADarkRoomItIsTakenOnceItsPicturesStopBrightening",
+        "DualCameraStartUpTests/testInALitRoomItWaitsUntilItsPicturesStopBrightening",
+        "DualCameraStartUpTests/testItsBlackFirstFramesAreNeverShown",
+        "DualCameraStartUpTests/testNoCameraIsHeldUpLongerThanHalfASecond"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoPipelineFramesTests.swift",
+      "sha256": "1c7a3d7f26d93621f8a51c40d7f3140489e3adbdd782f34f8f62bd1f6beb3626",
+      "methods": [
+        "DualRoundVideoPipelineFramesTests/testEachCamerasFrameIsKeptBesideItsOwnPicture",
+        "DualRoundVideoPipelineFramesTests/testOnlyExplicitlySelectedLensesReachPreviewAndWriterInput"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoPipelinePauseTests.swift",
+      "sha256": "b9caefbbfd9c151d4766a56c4a0327c6f173a4acff8d3aa18658984f6da46bb6",
+      "methods": [
+        "DualRoundVideoPipelinePauseTests/testCancelAfterAPauseLeavesTheFileToItsOwner",
+        "DualRoundVideoPipelinePauseTests/testDemoSignGoesToTheDemoOnly",
+        "DualRoundVideoPipelinePauseTests/testFanOutTellsEverySinkAndDropsGoneOnes",
+        "DualRoundVideoPipelinePauseTests/testFramesKeepComingWhilePaused",
+        "DualRoundVideoPipelinePauseTests/testGoingOnAfterAPause",
+        "DualRoundVideoPipelinePauseTests/testInputsWhilePausedAreNotRecorded",
+        "DualRoundVideoPipelinePauseTests/testPauseGivesWhatAStopGives",
+        "DualRoundVideoPipelinePauseTests/testPausedPartLostAtFinish",
+        "DualRoundVideoPipelinePauseTests/testStartWhilePausedDoesNothing",
+        "DualRoundVideoPipelinePauseTests/testStopAfterAPauseAddsNothing"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoPipelineWriterFailureTests.swift",
+      "sha256": "8f1ad977f0703dfcf0b4e20ff47eda6edf886d9996219479cac43bff9b8daf42",
+      "methods": [
+        "DualRoundVideoPipelineWriterFailureTests/testFileThatFailsAtFinishIsLost",
+        "DualRoundVideoPipelineWriterFailureTests/testStartThenStopWithoutFramesIsDiscardedAndNotReported",
+        "DualRoundVideoPipelineWriterFailureTests/testStopOutcome",
+        "DualRoundVideoPipelineWriterFailureTests/testWriterThatFailsMidTakeIsReportedAndTheTakeIsLost",
+        "DualRoundVideoPipelineWriterFailureTests/testWriterThatStartsIsNotReported",
+        "DualRoundVideoPipelineWriterFailureTests/testWriterThatWontStartIsReported"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoPreviewStateTests.swift",
+      "sha256": "9ef29b35488d57b1c6b548cbb7fc46ce54958949d7b8a2c84a1f22f8b7f9ddf5",
+      "methods": [
+        "DualRoundVideoPreviewStateTests/testAPreviewNotYetOnScreenSaysItHasNoPictureNoLinkAndNoWindow"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoRecordingStatsTests.swift",
+      "sha256": "b13e74e4363be2a72d062b267b746fe256f61f111a51af8df7dc3075301642b6",
+      "methods": [
+        "DualRoundVideoRecordingStatsTests/testAPartStartsFromNothing",
+        "DualRoundVideoRecordingStatsTests/testAPausedPreviewIsNotALateRefresh",
+        "DualRoundVideoRecordingStatsTests/testFramesAndDropsAreCountedPerCamera",
+        "DualRoundVideoRecordingStatsTests/testOpeningKeepsTheFirstMoments",
+        "DualRoundVideoRecordingStatsTests/testTimingKeepsAverageAndWorst"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualRoundVideoWarmUpTests.swift",
+      "sha256": "4a76cfde2b892e0bf0134df9599fa315d08a866ff615949211e64e5bdc2e78e4",
+      "methods": [
+        "DualRoundVideoWarmUpTests/testAPictureReadBackIsOfTheKindTheWarmUpDraws",
+        "DualRoundVideoWarmUpTests/testEveryDrawingOfAChangeOfCamerasIsMadeOnce",
+        "DualRoundVideoWarmUpTests/testEverythingIsDrawn",
+        "DualRoundVideoWarmUpTests/testNoPictureIsReadFromAMissingFile",
+        "DualRoundVideoWarmUpTests/testTheFileWaitsForSoundOnlyForAWhile"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageAttachGlyphTests.swift",
+      "sha256": "389118ce795aac4b9e82ca907117d49ea2574c1dbd144c7734b8a79f7d6c60fe",
+      "methods": [
+        "DualVideoMessageAttachGlyphTests/testATemplateGlyphComesInTheChatsColour",
+        "DualVideoMessageAttachGlyphTests/testAnImageInItsOwnColoursIsKept",
+        "DualVideoMessageAttachGlyphTests/testTheTemplateGlyphAsItIsWouldBeBlue"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageAvailabilityTests.swift",
+      "sha256": "1e44e19ee7efe1e8eccb31c8241e8a292ed05c1e53c6cb50ec09f5f26ee58278",
+      "methods": [
+        "DualVideoMessageAvailabilityTests/testKillswitchAnyValueWins",
+        "DualVideoMessageAvailabilityTests/testKillswitchKey",
+        "DualVideoMessageAvailabilityTests/testNeedsIOS17",
+        "DualVideoMessageAvailabilityTests/testOffByDefault",
+        "DualVideoMessageAvailabilityTests/testOnWithoutKillswitch"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageChatStandInTests.swift",
+      "sha256": "0fcaa854081f95b81b9086343df7462bb43c8eb3f64502942b15040ddb0a3e07",
+      "methods": [
+        "DualVideoMessageChatStandInTests/testACoveredChatStandsStill",
+        "DualVideoMessageChatStandInTests/testAProtectedLayerDeepInsideIsFound",
+        "DualVideoMessageChatStandInTests/testAProtectedLayerUnderAHiddenOneIsNotShown",
+        "DualVideoMessageChatStandInTests/testAViewHiddenAlreadyIsLeftAlone",
+        "DualVideoMessageChatStandInTests/testNoProtectedLayerNoneFound",
+        "DualVideoMessageChatStandInTests/testNoStandInWithoutAPicture",
+        "DualVideoMessageChatStandInTests/testNoStandInWithoutASuperview",
+        "DualVideoMessageChatStandInTests/testNotBeforeTheBlurIsIn",
+        "DualVideoMessageChatStandInTests/testNotOnceTheScreenLetsTheChatGo",
+        "DualVideoMessageChatStandInTests/testNotWhileAFingerHoldsTheChatsButton",
+        "DualVideoMessageChatStandInTests/testRemovingGivesTheViewBack",
+        "DualVideoMessageChatStandInTests/testThePictureTakesTheViewsPlace",
+        "DualVideoMessageChatStandInTests/testTheRootItselfCounts"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageCircleSidesTests.swift",
+      "sha256": "59bd3369282f3a23a6f7efe501da7ca7f3c935f46ef18a8fa06d75f5b2cf73e5",
+      "methods": [
+        "DualVideoMessageCircleSidesTests/testAStripOnTheLeftToo",
+        "DualVideoMessageCircleSidesTests/testBesideTheDuoStripTheCircleKeepsSixteenPointsFromIt",
+        "DualVideoMessageCircleSidesTests/testWithoutAStripAsBefore"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageContinueOfferTests.swift",
+      "sha256": "ea4c5e0d8914523435b31176f16c47da102ed3fdf6c5452a3fdfb325991e1b5e",
+      "methods": [
+        "DualVideoMessageContinueOfferTests/testAMinuteLongMessageOffersNoMore",
+        "DualVideoMessageContinueOfferTests/testPlayOnceIsOverContinueRecordingOrInItsPlace",
+        "DualVideoMessageContinueOfferTests/testTheLastSecondIsNoRoomForAPart"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageControlRowInsetsTests.swift",
+      "sha256": "a27f1acde202795387051db2891d406e4a6924160c0701e99b3587ddc8939764",
+      "methods": [
+        "DualVideoMessageControlRowInsetsTests/testOnTheDesignsRowToo",
+        "DualVideoMessageControlRowInsetsTests/testTheStopKeepsTheFlashsInsetOnTheOtherSide"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageEffectsButtonTests.swift",
+      "sha256": "f7ffc95b232700b757f2054c4278cf9bcb320aa484c202148752374c8ece2528",
+      "methods": [
+        "DualVideoMessageEffectsButtonTests/testEffectsButton"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageEnqueueTests.swift",
+      "sha256": "4ec74a0f7c798e935bf9ad06c79adfded1fe3e4877d5e82fa6c8d128a8bd0c0f",
+      "methods": [
+        "DualVideoMessageEnqueueTests/testAudioOnlyFileMakesNoMessage",
+        "DualVideoMessageEnqueueTests/testDisplayMetadataInFileAttribute",
+        "DualVideoMessageEnqueueTests/testMappingRoundTrip",
+        "DualVideoMessageEnqueueTests/testMessageUsesDrawnPreviewAndFileSize",
+        "DualVideoMessageEnqueueTests/testNoDerivedData",
+        "DualVideoMessageEnqueueTests/testNoSidesNoDisplayMetadata",
+        "DualVideoMessageEnqueueTests/testTradesFromTheFile",
+        "DualVideoMessageEnqueueTests/testViewOnceAddsAutoremoveAttribute"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageFeaturesTests.swift",
+      "sha256": "95499317b41e88faa94ad5481690db093f7d07aaa070e5c980b2e4fb63956a84",
+      "methods": [
+        "DualVideoMessageFeaturesTests/testAccessibleCornerActionEncodesAllFourCornersAsInstantWhenMotionIsReduced",
+        "DualVideoMessageFeaturesTests/testFeaturesOnlyOpen",
+        "DualVideoMessageFeaturesTests/testFreshPermissionAfterRecordingAndRestrictedDestinationNeverPublish",
+        "DualVideoMessageFeaturesTests/testPagesAreTheLockedFeatures",
+        "DualVideoMessageFeaturesTests/testRememberedChoicesWaitForPremium",
+        "DualVideoMessageFeaturesTests/testResolve",
+        "DualVideoMessageFeaturesTests/testServerKeyIsNotPremium"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageGestureQueueTests.swift",
+      "sha256": "3949af6c67a1fed8e94466ecc114dede4834ad87c9a1418bb1c6359d430702bd",
+      "methods": [
+        "DualVideoMessageGestureQueueTests/testALockBeforeAReleaseStaysBeforeIt",
+        "DualVideoMessageGestureQueueTests/testCoalescesTranslationsInARow",
+        "DualVideoMessageGestureQueueTests/testDrainEmptiesIt",
+        "DualVideoMessageGestureQueueTests/testKeepsOrder"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageInputRowTests.swift",
+      "sha256": "f96f35842aa53f21ffe452cba8eaecad9f2e65526d2a7a8c5795308a108eaf03",
+      "methods": [
+        "DualVideoMessageInputRowTests/testIsOnTheVideoButtonUnderATallField",
+        "DualVideoMessageInputRowTests/testMovesWithTheInputPanelWhenTheKeyboardGoesDown",
+        "DualVideoMessageInputRowTests/testRunsFromTheAttachButtonToTheVideoButton",
+        "DualVideoMessageInputRowTests/testStartsAtTheFieldWithoutAnAttachButton",
+        "DualVideoMessageInputRowTests/testStaysWhenThePanelKeepsItsBottom",
+        "DualVideoMessageInputRowTests/testTakesTheChatsPaneAndKeepsNoAttachButton"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageLockTapTests.swift",
+      "sha256": "df9f5123e0d3748c1478e674246ed8178e102f59f605ee953434e39f28d38e19",
+      "methods": [
+        "DualVideoMessageLockTapTests/testATapLocksAHeldTake",
+        "DualVideoMessageLockTapTests/testATapLocksNothingOnceTheTakeIsNotHeld",
+        "DualVideoMessageLockTapTests/testATapLocksNothingUnderThePaywall",
+        "DualVideoMessageLockTapTests/testTheLockedLockIsTheStop",
+        "DualVideoMessageLockTapTests/testTheUnlockedLockReportsATapAndStopsNothing"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageLostTakeReportTests.swift",
+      "sha256": "470ac003febcb4028ac3788def970366e8a9253d8bde2bd52acb59d9469212ca",
+      "methods": [
+        "DualVideoMessageLostTakeReportTests/testContinuingToRecordResetsTheOnce",
+        "DualVideoMessageLostTakeReportTests/testDiscardedAndKeptReportNothingAndSpendNothing",
+        "DualVideoMessageLostTakeReportTests/testJoinFailureAfterACleanPartReportsOnceAsPartKept",
+        "DualVideoMessageLostTakeReportTests/testLostStopAloneReportsTheKindOfWhatSurvives",
+        "DualVideoMessageLostTakeReportTests/testWriterFailureThenLostStopReportsOnce",
+        "DualVideoMessageLostTakeReportTests/testWriterFailureThenLostStopWithAnEarlierPartReportsPartKeptOnce"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageNightColorsTests.swift",
+      "sha256": "487c50844a06856ad3614726959451ce536c2435ac0d2010d4dfe4f9a2834dbc",
+      "methods": [
+        "DualVideoMessageNightColorsTests/testAPlainTextIsDrawnInItsFontAndResolvedColour",
+        "DualVideoMessageNightColorsTests/testGlassStandInIsDarkAtNight",
+        "DualVideoMessageNightColorsTests/testPanelColours",
+        "DualVideoMessageNightColorsTests/testTextIsResolvedForItsView"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessagePassThroughNodeTests.swift",
+      "sha256": "1c8d99fffafb79b8dfc6d5160a3634726b2bcc935a3542e7e84846b110803950",
+      "methods": [
+        "DualVideoMessagePassThroughNodeTests/testChildTakesItsTouches",
+        "DualVideoMessagePassThroughNodeTests/testChildTurnedOffLetsTouchesThrough",
+        "DualVideoMessagePassThroughNodeTests/testOwnViewTakesNoTouch"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessagePaywallPauseTests.swift",
+      "sha256": "34a64951e7b13040cf20469c22286696c719c5e70387962190a7dd545616d90a",
+      "methods": [
+        "DualVideoMessagePaywallPauseTests/testCameraTakenAwayWhileGoingEndsTheRecordingOnceGone",
+        "DualVideoMessagePaywallPauseTests/testClosedAfterThePause",
+        "DualVideoMessagePaywallPauseTests/testClosedBeforeThePause",
+        "DualVideoMessagePaywallPauseTests/testClosedWhileTheFileIsFinishing",
+        "DualVideoMessagePaywallPauseTests/testClosesOnce",
+        "DualVideoMessagePaywallPauseTests/testInterruptedAfterThePause",
+        "DualVideoMessagePaywallPauseTests/testInterruptedBeforeAnythingWasRecorded",
+        "DualVideoMessagePaywallPauseTests/testLostPart",
+        "DualVideoMessagePaywallPauseTests/testNoSecondPaywallWhileThePauseIsFinishing",
+        "DualVideoMessagePaywallPauseTests/testNothingEndsOnceGoneWhenNothingFailedWhileGoing",
+        "DualVideoMessagePaywallPauseTests/testPausesAtOnce",
+        "DualVideoMessagePaywallPauseTests/testPausesAtOnceAfterAnEarlierPart",
+        "DualVideoMessagePaywallPauseTests/testPausesOnlyWhenAStopWouldKeepThePart",
+        "DualVideoMessagePaywallPauseTests/testTappedRightAfterGoingOn",
+        "DualVideoMessagePaywallPauseTests/testWaitsForSomethingToKeep",
+        "DualVideoMessagePaywallPauseTests/testWriterFailedBeforeThePause",
+        "DualVideoMessagePaywallPauseTests/testWriterFailingWhileGoingEndsTheRecordingOnceGone"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessagePlayerTakeOverTests.swift",
+      "sha256": "97ec8228af41309028fd16ccf9787b9df03febe475dbe30cde1b84c01b640fdb",
+      "methods": [
+        "DualVideoMessagePlayerTakeOverTests/testAnOldPlayerChangesNothing",
+        "DualVideoMessagePlayerTakeOverTests/testOnlyOnceAndOnlyInThePreview",
+        "DualVideoMessagePlayerTakeOverTests/testTheCurrentPlayerTakesOverTheFrozenPreview"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageSendMenuTests.swift",
+      "sha256": "9f7ad71b379fce550b73e48136d6f29c8667ab0b9e2360a0b7dca9f237e8c090",
+      "methods": [
+        "DualVideoMessageSendMenuTests/testAtRestItIsTheButtonsOwnSize",
+        "DualVideoMessageSendMenuTests/testGivenBackItStandsWhereItDid",
+        "DualVideoMessageSendMenuTests/testHidingItHidesTheButton",
+        "DualVideoMessageSendMenuTests/testItStandsOnTheButtonAsTheMenusRoundSend",
+        "DualVideoMessageSendMenuTests/testLentTheCircleIsTheMenus",
+        "DualVideoMessageSendMenuTests/testNoSizeIsNoScale",
+        "DualVideoMessageSendMenuTests/testNotLentWhenNotAtHome",
+        "DualVideoMessageSendMenuTests/testNotUnderAHandleNorTwice",
+        "DualVideoMessageSendMenuTests/testNotWhileRecordingOrUnderThePaywall",
+        "DualVideoMessageSendMenuTests/testOnlyOnTheSendButton",
+        "DualVideoMessageSendMenuTests/testOnlyOnceTheMessagePlaysAndIsThere",
+        "DualVideoMessageSendMenuTests/testOpensOnThePreviewsSend",
+        "DualVideoMessageSendMenuTests/testSendIsAsATapSends",
+        "DualVideoMessageSendMenuTests/testSendWhenOnline",
+        "DualVideoMessageSendMenuTests/testSendWithoutSound",
+        "DualVideoMessageSendMenuTests/testSentFromTheMenuItGoesFromWhereItIsOnScreen",
+        "DualVideoMessageSendMenuTests/testTakenElsewhereMeanwhileItIsNotTheLoansAnyMore",
+        "DualVideoMessageSendMenuTests/testTheMenuFindsItsSourceThroughTheView",
+        "DualVideoMessageSendMenuTests/testUnderTheFingerItStandsWhereTheButtonIsDrawn"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageShaderSourceTests.swift",
+      "sha256": "f8e5e9a88ebf32107609aba9e9321de86f05319422edb4b47ef2964f9943964c",
+      "methods": [
+        "DualVideoMessageShaderSourceTests/testShaderSourcesHaveNoSwiftAttributes"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageStopOutcomeTests.swift",
+      "sha256": "6f8e8dd99ac804690d6ea272b97aa08ff61ed96e25ebf3094b9e075ddb1855e5",
+      "methods": [
+        "DualVideoMessageStopOutcomeTests/testAMessageIsAtLeastOneSecond",
+        "DualVideoMessageStopOutcomeTests/testAPartRecordedOnNeedsNoSecondOfItsOwn"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageTakeEndTests.swift",
+      "sha256": "e99d0e9435fbd515e0e244ba010a74ffabbf82179f73f1188534354c7645674c",
+      "methods": [
+        "DualVideoMessageTakeEndTests/testOnlyClosingThePaywallEndsARecordingUnderIt",
+        "DualVideoMessageTakeEndTests/testRelease",
+        "DualVideoMessageTakeEndTests/testStop"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageTrimTests.swift",
+      "sha256": "a8b4f0965923408d2228da407470bddb0d498a36cc23243be29f5af21255f709",
+      "methods": [
+        "DualVideoMessageTrimTests/testACutIsFinishedOnce",
+        "DualVideoMessageTrimTests/testACutOfAPartLetGoOfIsRefused",
+        "DualVideoMessageTrimTests/testACutOfNoPartKeptDropsNothingOnSend",
+        "DualVideoMessageTrimTests/testACutTriedAgainRefusesTheFailedOnesLateEnd",
+        "DualVideoMessageTrimTests/testAFailedCutIsKeptAndRunsTheWaitingActionToTryAgain",
+        "DualVideoMessageTrimTests/testAFailedCutIsTriedAgainThenNothingGoes",
+        "DualVideoMessageTrimTests/testAFailedTakeDropsNothingOnSend",
+        "DualVideoMessageTrimTests/testAHeldHandleKeepsTheWaitingActionForLater",
+        "DualVideoMessageTrimTests/testALaterWaitingActionReplacesTheEarlier",
+        "DualVideoMessageTrimTests/testARefusedCutRunsNothingAndKeepsTheWaitingAction",
+        "DualVideoMessageTrimTests/testATokenFromBeforeAResetIsRefusedAfterTheSamePartIsCutAgain",
+        "DualVideoMessageTrimTests/testATrimmedRecordingNeverGoesWhole",
+        "DualVideoMessageTrimTests/testAnEarlierCutOfTheSameRangeIsRefused",
+        "DualVideoMessageTrimTests/testAnotherPartReplacesTheCut",
+        "DualVideoMessageTrimTests/testBackToTheWholeHandsTheCutBack",
+        "DualVideoMessageTrimTests/testContinueRecordingIsNotToldNothingWasSent",
+        "DualVideoMessageTrimTests/testContinuingDropsEverythingButTheBase",
+        "DualVideoMessageTrimTests/testContinuingForgetsTheFailedCuts",
+        "DualVideoMessageTrimTests/testContinuingForgetsTheWaitingAction",
+        "DualVideoMessageTrimTests/testDeleteDropsTheRecordingAndItsCut",
+        "DualVideoMessageTrimTests/testResetHandsTheCutBack",
+        "DualVideoMessageTrimTests/testSendingAPartDropsTheWholeButSendingTheWholeDropsNothing",
+        "DualVideoMessageTrimTests/testSendingWhileAnotherPartIsBeingCutDropsNothing",
+        "DualVideoMessageTrimTests/testTheWaitingActionRunsOnceTheCutIsKept",
+        "DualVideoMessageTrimTests/testTheWaitingActionWaitsWhileTheCutIsUnderWay",
+        "DualVideoMessageTrimTests/testTrimmedWaitsForItsCutThenTakesIt",
+        "DualVideoMessageTrimTests/testUntrimmedIsTheWhole"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageTrimmedTakeTests.swift",
+      "sha256": "880c1127a69f32dd2d90035ee044edba70c8fa8653da24770ff3b7ce01d97fc8",
+      "methods": [
+        "DualVideoMessageTrimmedTakeTests/testCutPartGoes",
+        "DualVideoMessageTrimmedTakeTests/testFailedCutIsRetriedThenNothingGoes",
+        "DualVideoMessageTrimmedTakeTests/testTrimmedNeverResolvesToTheWhole",
+        "DualVideoMessageTrimmedTakeTests/testUntrimmedIsTheWhole",
+        "DualVideoMessageTrimmedTakeTests/testWaitsForTheCut"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageUnlockGateTests.swift",
+      "sha256": "b3f29e4ebf7529d92962367c95427f2f94b02e9495d2a6c29862bbc74bc41a05",
+      "methods": [
+        "DualVideoMessageUnlockGateTests/testClosedWithoutBuying",
+        "DualVideoMessageUnlockGateTests/testPremiumBehindThePremiumScreen",
+        "DualVideoMessageUnlockGateTests/testPremiumFromElsewhere",
+        "DualVideoMessageUnlockGateTests/testSecondSubscribeTapOpensNothing",
+        "DualVideoMessageUnlockGateTests/testServerKeyUnlocksWithoutCongratulating",
+        "DualVideoMessageUnlockGateTests/testUnlocksOnce"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/DualVideoMessageViewOnceHintTests.swift",
+      "sha256": "bf5976812423e9ec8752bf52dee882c01b880cfc55dd878dd0888b3784847159",
+      "methods": [
+        "DualVideoMessageViewOnceHintTests/testNoIslandNoHint",
+        "DualVideoMessageViewOnceHintTests/testTheRestOfTheRuleHolds",
+        "DualVideoMessageViewOnceHintTests/testWithTheIslandTheHintComesLockedAndInThePreview"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/GenieRevealLandingTests.swift",
+      "sha256": "07acd0d91b282bfc786585bb76553b9b303643e679b617e9a6f6ef497474da0a",
+      "methods": [
+        "GenieRevealLandingTests/testItComesOutAsItAlwaysDidUntilItReachesItsPlace",
+        "GenieRevealLandingTests/testItEndsExactlyInPlace",
+        "GenieRevealLandingTests/testItIsBackInPlaceBeforeTheEnd",
+        "GenieRevealLandingTests/testItLandsAHairPastItsPlace",
+        "GenieRevealLandingTests/testItsSpeedIsHowFastItMoves"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/GlassToastViewTests.swift",
+      "sha256": "0819ac6c470db3c3254a0cd639eaf4b7c1e8084e0dc4f579a3470866e987d7b2",
+      "methods": [
+        "GlassToastViewTests/testGrowsOutOfItsEdge",
+        "GlassToastViewTests/testMeasuringLeavesItWhereItsOwnerPutIt",
+        "GlassToastViewTests/testStandsOnItsEdge"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/GlassTooltipPlacementTests.swift",
+      "sha256": "90217f9f97b0e608f3acc724518e856399b0e3352cce6f0e23740a91ff844272",
+      "methods": [
+        "GlassTooltipPlacementTests/testLongPickerTitleTakesASecondLine",
+        "GlassTooltipPlacementTests/testMeasuredCapsules",
+        "GlassTooltipPlacementTests/testPickerFitsItsWidth",
+        "GlassTooltipPlacementTests/testPlacementBelowIsWhatTheViewSetItself",
+        "GlassTooltipPlacementTests/testPlacementPointingRightIsWhatTheViewSetItself",
+        "GlassTooltipPlacementTests/testTheViewSetsNoFrameOfItsOwn"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/PaywallCardLayoutTests.swift",
+      "sha256": "17c50f8aa47eac850342c0999a436ccdad94b23b484a0176b7fdd7e5d88f854b",
+      "methods": [
+        "PaywallCardLayoutTests/testCorners",
+        "PaywallCardLayoutTests/testDuoFoldedLandscape",
+        "PaywallCardLayoutTests/testDuoFoldedPortrait",
+        "PaywallCardLayoutTests/testDuoUnfoldedLandscapeKeepsRoomForTheToast",
+        "PaywallCardLayoutTests/testDuoUnfoldedPortrait",
+        "PaywallCardLayoutTests/testEqualSideInsetsChangeNothing",
+        "PaywallCardLayoutTests/testLongTextMakesTheCardTaller",
+        "PaywallCardLayoutTests/testLongTextOnASmallPhoneTakesItFromThePhone",
+        "PaywallCardLayoutTests/testLongTitlePushesWhatIsUnderItDown",
+        "PaywallCardLayoutTests/testPhone",
+        "PaywallCardLayoutTests/testSmallPhone",
+        "PaywallCardLayoutTests/testTablet",
+        "PaywallCardLayoutTests/testTabletHeldSidewaysKeepsRoomForTheToast",
+        "PaywallCardLayoutTests/testToastElsewhere",
+        "PaywallCardLayoutTests/testToastKeepsClearOfACornerBlock"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/ReactionSignsTests.swift",
+      "sha256": "9e28ac6eed22982f389e5fbbcba902fbba4b05126a3ca680024f183575353699",
+      "methods": [
+        "ReactionSignsTests/testRoundMouthIsNoSign"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RecordingLockPanelChevronTests.swift",
+      "sha256": "b50c167e5c8e2e2899b93739337d48d44e0ce86d906c6829e34017e731537b16",
+      "methods": [
+        "RecordingLockPanelChevronTests/testTheChevronShowsOnlyOnceTheCapsuleHasRoomForIt",
+        "RecordingLockPanelChevronTests/testTheHintIsAnOffsetFromTheChevronsPlace"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RecordingLockPanelSizeTests.swift",
+      "sha256": "2db9988d0b1a9ac2c3151a38f45ad8e38542b33e6c0eb3f6dbf711f52fc3f63f",
+      "methods": [
+        "RecordingLockPanelSizeTests/testAPanelsHeightFollowsItsProgressUntilItLocks",
+        "RecordingLockPanelSizeTests/testIsACircleInLineWithTheRowAtTheStart",
+        "RecordingLockPanelSizeTests/testStretchesIntoTheCapsuleAsTheFingerSlidesUp"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RecordingProgressArcTrackTests.swift",
+      "sha256": "3f6222b412ed025013d76d411a3f81dd47220e44dd72d55b47b9688a21ca318b",
+      "methods": [
+        "RecordingProgressArcTrackTests/testATickIsNotAnimated",
+        "RecordingProgressArcTrackTests/testAnythingElseIsAnotherTrack",
+        "RecordingProgressArcTrackTests/testFillingKeepsTheTrack"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RecordingTimerPanelTextTests.swift",
+      "sha256": "c0c248c147727306251588e72b369b70de520746baf250fdcc82764e38a14ec2",
+      "methods": [
+        "RecordingTimerPanelTextTests/testANegativeDurationReadsAsTheFormatHasIt",
+        "RecordingTimerPanelTextTests/testTheTimersTextIsTheFormatsBetweenHundredthsAndAtLongerTakes",
+        "RecordingTimerPanelTextTests/testTheTimersTextIsTheFormatsForEveryHundredthOfTheFirstTwoMinutes"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RecordingTimerTextViewTests.swift",
+      "sha256": "dab5711e60a43cf394ef2e0a3c8a9e1f1be75d0f5ffdb0208cd7dacd42a8978e",
+      "methods": [
+        "RecordingTimerTextViewTests/testASeenCharacterIsNotDrawnAgain",
+        "RecordingTimerTextViewTests/testAShiftByPartOfAPixelShowsWhatTheTextViewShows",
+        "RecordingTimerTextViewTests/testATickIsNotAnimated",
+        "RecordingTimerTextViewTests/testATraitChangeDrawsItAgain",
+        "RecordingTimerTextViewTests/testAnotherLengthIsShownAsTheTextViewShowsIt",
+        "RecordingTimerTextViewTests/testItShowsWhatTheTextViewShows",
+        "RecordingTimerTextViewTests/testVoiceOverReadsTheValue"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RoundVideoPlayerViewTests.swift",
+      "sha256": "8724b17bd4fe70460dc370a1e503d2d4597b66d39a8a38395b756fea71abb1d4",
+      "methods": [
+        "RoundVideoPlayerViewTests/testDrawsSidesOfFinishedFile",
+        "RoundVideoPlayerViewTests/testFileWithoutSideTrackFails",
+        "RoundVideoPlayerViewTests/testHoldReportsAFrameDrawnBeforeItsSeekLanded",
+        "RoundVideoPlayerViewTests/testHoldsLastFrameThenReportsReady",
+        "RoundVideoPlayerViewTests/testLayoutTimeFollowsAFrameLeftBehind",
+        "RoundVideoPlayerViewTests/testScrubPastTheLoopedPartIsNotWrapped",
+        "RoundVideoPlayerViewTests/testSeekKeepsTheLayoutOfTheFrameShown",
+        "RoundVideoPlayerViewTests/testSnapshotIsNotSideBySide",
+        "RoundVideoPlayerViewTests/testTheClockTheDriverGetsNeverStepsBack",
+        "RoundVideoPlayerViewTests/testTheDisplayLinksTickNeverStepsBackEither",
+        "RoundVideoPlayerViewTests/testTicksOutsideTheDisplayLinkNeverStepBack"
+      ]
+    },
+    {
+      "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
+      "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/RoundVideoWriterTests.swift",
+      "sha256": "fe2d0edda6e02e5836bf97f1af4b6912960077bd8285c7762c14cc764f88de09",
+      "methods": [
+        "RoundVideoWriterTests/testFinishWithoutFramesGivesNoFileAndLeavesNone",
+        "RoundVideoWriterTests/testWritesLongTakeWithSparseTrades",
+        "RoundVideoWriterTests/testWritesSideBySideFileWithSideTrack"
+      ]
+    }
+  ]
+}

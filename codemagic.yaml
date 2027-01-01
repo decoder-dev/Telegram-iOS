@@ -195,3 +195,44 @@ workflows:
       vars:
         CM_CLONE_DEPTH: "1"
         BANANA_QA_PHASE: saved-profile
+
+  # Additive native XCTest evidence. No trigger or publishing; separate host /
+  # simulator workloads keep the existing 9 QA lanes and their artifacts intact.
+  bananagram-round-native-mac: &round_native
+    <<: *sim_qa
+    name: BananaGram Round Video Native Apple Host XCTest
+    scripts:
+      - name: Execute exact Mac XCTest inventory (model, file, Metal, safe export)
+        script: python3 -u build-system/qa/run_round_native.py --lane mac
+    artifacts:
+      - artifacts/*-round-native-*.zip
+      - artifacts/*-round-native-*.zip.sha256
+      - round-native-artifacts/**
+
+  bananagram-round-native-playback:
+    <<: *round_native
+    name: BananaGram Round Video Native Playback XCTest
+    scripts:
+      - name: Execute playback and interactive chat native XCTest
+        script: python3 -u build-system/qa/run_round_native.py --lane playback
+
+  bananagram-round-native-camera:
+    <<: *round_native
+    name: BananaGram Round Video Native Camera UI XCTest
+    scripts:
+      - name: Execute recorder UI and capture policy XCTest (simulator, not physical sensors)
+        script: python3 -u build-system/qa/run_round_native.py --lane camera
+
+  bananagram-round-native-media:
+    <<: *round_native
+    name: BananaGram Round Video Native Media Integration XCTest
+    scripts:
+      - name: Execute frame pipeline, chat list and notification metadata XCTest
+        script: python3 -u build-system/qa/run_round_native.py --lane media
+
+  bananagram-round-native-core:
+    <<: *round_native
+    name: BananaGram Round Video Native Core Metadata XCTest
+    scripts:
+      - name: Execute exact offline core and wire metadata XCTest
+        script: python3 -u build-system/qa/run_round_native.py --lane core
