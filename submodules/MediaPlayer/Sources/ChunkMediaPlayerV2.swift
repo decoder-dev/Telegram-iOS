@@ -1004,7 +1004,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         let finishingRound = self.isRoundVideo && reachedEnd && !isTooShortToPlay
         if !finishingRound && (effectiveRate != 0.0 || needsAudioPrimer || (isTooShortToPlay && self.isPlaying)) {
             self.triggerRequestMediaData(now: now)
-        } else if let frameOutput, frameOutput.needsFrameForStandingClock {
+        } else if !finishingRound, let frameOutput, frameOutput.needsFrameForStandingClock {
+            // A paused seek needs a picture, not an audio enqueue. At a round's end
+            // let its existing drain/loop path finish before requesting either stream again.
             self.triggerRequestMediaData(now: now, audio: false)
         }
         

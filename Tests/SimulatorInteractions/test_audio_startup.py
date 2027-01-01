@@ -13,8 +13,92 @@ class AudioStartup(unittest.TestCase):
         self.assertLess(drain.index("self.dataQueue.async"), drain.index("renderer.stopRequestingMediaData()"))
         self.assertLess(drain.index("renderer.stopRequestingMediaData()"), drain.index("Queue.mainQueue().async"))
         self.assertIn("self.seekId == seekId, self.audioRenderer === renderer", drain)
-        self.assertIn("if !self.drainingRoundAudio, !self.audioIsRequestingMediaData", source)
+        # The custom-frame paused-seek path passes audio:false. Both the original
+        # drain/duplicate guards AND this additional opt-out must precede arming audio.
+        self.assertIn("if audio, !self.drainingRoundAudio, !self.audioIsRequestingMediaData, now >= self.audioRearmNotBefore, let audioRenderer = self.audioRenderer", source)
         self.assertEqual(source.count("if singleSample { break outer }"), 2)
+
+    @unittest.skipUnless(shutil.which("swiftc"), "requires Swift")
+    def test_custom_frame_requests_preserve_round_end_and_audio_guards(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "submodules/MediaPlayer/Sources/ChunkMediaPlayerV2.swift").read_text()
+
+        # Check every invocation: ordinary running/preroll path and custom paused
+        # seek path only. Execute the exact product dispatch block in a Swift fixture.
+        self.assertEqual(source.count("self.triggerRequestMediaData("), 2)
+        self.assertIn("private func triggerRequestMediaData(now: Double, audio: Bool = true)", source)
+        start = source.index("let finishingRound =")
+        end = source.index("if isBuffering || waitingForAudio", start)
+        dispatch = source[start:end]
+        guard_start = source.index("if audio, !self.drainingRoundAudio, !self.audioIsRequestingMediaData,")
+        guard_end = source.index("\n", guard_start)
+        audio_guard = source[guard_start:guard_end]
+        fixture = """
+struct Output {
+    var needsFrameForStandingClock: Bool
+}
+struct Player {
+    var isRoundVideo = true
+    var isPlaying = false
+    var frameOutput: Output?
+    var calls: [Bool] = []
+    mutating func triggerRequestMediaData(now: Double, audio: Bool = true) {
+        calls.append(audio)
+    }
+    mutating func dispatch(reachedEnd: Bool, isTooShortToPlay: Bool, effectiveRate: Double, needsAudioPrimer: Bool) {
+        let now = 42.0
+""" + dispatch + """
+    }
+    var drainingRoundAudio = false
+    var audioIsRequestingMediaData = false
+    var audioRearmNotBefore = 42.0
+    var audioRenderer: Int?
+    mutating func requestAudio(now: Double, audio: Bool) {
+""" + audio_guard + """
+            _ = audioRenderer
+            self.audioIsRequestingMediaData = true
+        }
+    }
+}
+
+let bools = [false, true]
+let outputs: [Output?] = [nil, Output(needsFrameForStandingClock: false), Output(needsFrameForStandingClock: true)]
+var dispatchChecks = 0
+for round in bools { for reachedEnd in bools { for tooShort in bools {
+    for playing in bools { for moving in bools { for primer in bools {
+        for output in outputs {
+            var player = Player(isRoundVideo: round, isPlaying: playing, frameOutput: output)
+            player.dispatch(reachedEnd: reachedEnd, isTooShortToPlay: tooShort, effectiveRate: moving ? 1.0 : 0.0, needsAudioPrimer: primer)
+            // Existing path: no UI-only revision may change the legacy full request.
+            let finishing = round && reachedEnd && !tooShort
+            let full = !finishing && (moving || primer || (tooShort && playing))
+            let standing = !finishing && !full && output?.needsFrameForStandingClock == true
+            let expected: [Bool] = full ? [true] : (standing ? [false] : [])
+            precondition(player.calls == expected, "request-dispatch mismatch")
+            dispatchChecks += 1
+        }
+    } } }
+} } }
+precondition(dispatchChecks == 192)
+var guardChecks = 0
+for enabled in bools { for draining in bools { for alreadyArmed in bools {
+    for due in bools { for rendererPresent in bools {
+        var player = Player(drainingRoundAudio: draining, audioIsRequestingMediaData: alreadyArmed, audioRenderer: rendererPresent ? 1 : nil)
+        player.requestAudio(now: due ? 42.0 : 41.0, audio: enabled)
+        let expected = alreadyArmed || (enabled && !draining && due && rendererPresent)
+        precondition(player.audioIsRequestingMediaData == expected, "audio guard mismatch")
+        guardChecks += 1
+    } }
+} } }
+precondition(guardChecks == 32)
+print("192 media dispatch combinations and 32 audio-arm combinations passed")
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.swift"
+            main.write_text(fixture)
+            executable = main.with_name("check")
+            subprocess.run(["swiftc", "-warnings-as-errors", str(main), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
 
     @unittest.skipUnless(shutil.which("swiftc"), "requires Swift")
     def test_only_audible_round_video_waits_for_output(self):
