@@ -98,6 +98,9 @@ public final class DualVideoMessageCameraScreen: ViewController {
     private let themeDisposable = MetaDisposable()
     private let featuresDisposable = MetaDisposable()
     private let ownerDisposable = MetaDisposable()
+    private let switchDisposable = MetaDisposable()
+    /// The opening chat owns the destination and fork-specific entry/send policy.
+    public var destinationStillPermits: (() -> Bool)?
     private var lease = BananaCaptureOwnerLease()
     private weak var captureScene: UIWindowScene?
     private var hostAppearance = 0 // 0 detached, 1 appearing, 2 appeared
@@ -152,6 +155,7 @@ public final class DualVideoMessageCameraScreen: ViewController {
         self.themeDisposable.dispose()
         self.featuresDisposable.dispose()
         self.ownerDisposable.dispose()
+        self.switchDisposable.dispose()
     }
 
     override public func loadDisplayNode() {
@@ -204,6 +208,7 @@ public final class DualVideoMessageCameraScreen: ViewController {
         self.idleTimerExtensionDisposable.set(nil)
         self.themeDisposable.set(nil)
         self.featuresDisposable.set(nil)
+        self.switchDisposable.set(nil)
         self.complete(nil, options: DualVideoMessageSendOptions())
         if !self.isGone {
             self.isGone = true
@@ -217,6 +222,7 @@ public final class DualVideoMessageCameraScreen: ViewController {
         guard self.lease.admitted, !self.isGone, self.cameraController == nil, self.hostAppearance != 0,
               let scene = self.viewIfLoaded?.window?.windowScene, scene.activationState == .foregroundActive,
               DualVideoMessageAvailability.isRecordingEnabled(context: self.context) else { return }
+        guard self.destinationStillPermits?() == true else { self.revokeOwner(); return }
         self.captureScene = scene
         // The screen stays on while recording (and while the result is looked at), until it has gone.
         self.idleTimerExtensionDisposable.set(self.context.sharedContext.applicationBindings.pushIdleTimerExtension())
@@ -267,7 +273,7 @@ public final class DualVideoMessageCameraScreen: ViewController {
             let isViewOnce = result.isViewOnce
             let sendOptions = result.sendOptions
             Task {
-                let sent = await DualVideoMessageEnqueue.prepareMessage(context: context, fileURL: fileURL, isFinished: isFinished, metadata: metadata, isViewOnce: isViewOnce, ownerPermits: { self.ownsCapture && !self.didComplete }, publish: { message in
+                let sent = await DualVideoMessageEnqueue.prepareMessage(context: context, fileURL: fileURL, isFinished: isFinished, metadata: metadata, isViewOnce: isViewOnce, ownerPermits: { self.ownsCapture && !self.didComplete }, destinationPermits: { self.destinationStillPermits?() == true }, publish: { message in
                     self.complete(message, options: sendOptions)
                 })
                 DispatchQueue.main.async {
@@ -324,9 +330,23 @@ public final class DualVideoMessageCameraScreen: ViewController {
             }
             DualVideoMessagePremiumScreen.present(context: self.context, closed: closed)
         }
-        self.featuresDisposable.set(DualVideoMessageFeatures.updates(context: self.context, isDualSupported: pipeline.isDualSupported).start(next: { [weak controller] features in
-            controller?.updateFeatures(features)
+        self.featuresDisposable.set(DualVideoMessageFeatures.updates(context: self.context, isDualSupported: pipeline.isDualSupported).start(next: { [weak self, weak controller] features in
+            guard let self, let controller else { return }
+            // An in-flight grant may open. A real withdrawal cannot authorize a further
+            // camera frame, effect or a stale menu/finished file on this presentation.
+            if DualVideoMessageFeature.allCases.contains(where: { controller.features[$0] == .open && features[$0] != .open }) {
+                self.revokeOwner()
+                return
+            }
+            controller.updateFeatures(features)
         }))
+        self.switchDisposable.set((self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App())
+        |> map { $0.data?[DualVideoMessageAvailability.killswitchKey] != nil }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] disabled in
+            if disabled { self?.revokeOwner() }
+        }))
+        guard !self.lease.revoked else { return }
 
         self.addChild(controller)
         controller.view.frame = self.view.bounds

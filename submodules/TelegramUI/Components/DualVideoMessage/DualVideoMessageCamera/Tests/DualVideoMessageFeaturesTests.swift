@@ -47,6 +47,40 @@ final class DualVideoMessageFeaturesTests: XCTestCase {
         }
     }
 
+    func testFreshPermissionAfterRecordingAndRestrictedDestinationNeverPublish() {
+        let free = self.resolve(premium: false)
+        let paid = self.resolve(premium: true)
+        let serverOpened = self.resolve(key: false, premium: false)
+        let mono = DualRoundVideoState(mainCamera: .front, isDualEnabled: false)
+        let dual = DualRoundVideoState(mainCamera: .back, isDualEnabled: true)
+        var metadata = DualRoundVideoMetadata(hadDual: false, frame: .standard, duration: 1, initialState: mono, inputs: [], reactions: [], flips: [])
+        XCTAssertTrue(free.permitsRecording(metadata))
+        let protectedInputs: [DualRoundVideoLayoutInput] = [.setShape(.heart, animated: false), .reset(mono, shape: .hexagon, corner: .topLeft), .setState(dual, animated: true, flipDirection: nil), .reset(dual, shape: .circle, corner: .topRight), .beginPipDrag, .endPipDrag(velocity: .zero), .updatePipDrag(center: .zero), .settlePip(corner: .bottomRight, velocity: .zero, animated: false)]
+        for step in protectedInputs {
+            metadata.inputs = [.init(time: 0, input: step), .init(time: 0.9, input: .reset(mono, shape: .circle, corner: .topRight))]
+            XCTAssertTrue(paid.permitsRecording(metadata))
+            XCTAssertTrue(serverOpened.permitsRecording(metadata))
+            XCTAssertFalse(free.permitsRecording(metadata))
+            for owner in [false, true] {
+                for destination in [false, true] {
+                    for current in [paid, free] {
+                        var stagedWrites = 0
+                        let expected = owner && destination && current == paid
+                        let result = BananaCaptureOwnerLease.publishIfAllowed(owner: owner, destination: destination, content: current.permitsRecording(metadata)) { stagedWrites += 1 }
+                        XCTAssertEqual(result, expected)
+                        XCTAssertEqual(stagedWrites, expected ? 1 : 0)
+                    }
+                }
+            }
+        }
+        metadata.inputs = []
+        metadata.hadDual = true
+        XCTAssertFalse(free.permitsRecording(metadata))
+        metadata.hadDual = false
+        metadata.reactions = [.init(kind: .like, time: 0.3, position: .zero)]
+        XCTAssertFalse(free.permitsRecording(metadata))
+    }
+
     func testFeaturesOnlyOpen() {
         let locked = self.resolve(premium: false)
         let open = self.resolve(premium: true)

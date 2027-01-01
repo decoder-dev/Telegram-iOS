@@ -278,8 +278,16 @@ extension ChatControllerImpl {
     // Keep the legacy recorder for protected/scheduled/paid destinations, slow mode, missing
     // hardware/permissions and the fork's explicit confirm-before-send preference.
     private var canUseDualVideoRecorder: Bool {
-        guard BananaDualVideoCapturePolicy.rawAtlasDeliveryVerified,
-              let peer = self.chatLocation.peerId, peer.namespace != Namespaces.Peer.SecretChat,
+        let state = self.presentationInterfaceState
+        guard BananaDualVideoCapturePolicy.rawAtlasDeliveryVerified, self.isNodeLoaded, self.view.window != nil,
+              let peerId = self.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat,
+              let peer = state.renderedPeer?.peer, peer.id == peerId, canSendMessagesToPeer(EnginePeer(peer)),
+              state.subject == nil, !state.isNotAccessible, !state.peerIsBlocked, state.voiceMessagesAvailable,
+              !state.isPremiumRequiredForMessaging, !state.copyProtectionEnabled, !state.myCopyProtectionEnabled,
+              state.autoremoveTimeout == nil, state.isGeneralThreadClosed != true,
+              state.threadData?.isClosed != true, state.forumTopicData?.isClosed != true,
+              state.interfaceState.editMessage == nil, state.interfaceState.forwardMessageIds == nil,
+              state.interfaceState.postSuggestionState == nil,
               self.presentationInterfaceState.subject != .scheduledMessages,
               self.presentationInterfaceState.sendPaidMessageStars == nil,
               self.presentationInterfaceState.slowmodeState == nil,
@@ -289,6 +297,12 @@ extension ChatControllerImpl {
               DualVideoMessageAvailability.isRecordingEnabled(context: self.context) else {
             return false
         }
+        if case .customChatContents = self.chatLocation { return false }
+        if let channel = peer as? TelegramChannel {
+            guard channel.hasBannedPermission(.banSendInstantVideos) == nil, channel.hasBannedPermission(.banSendVideos) == nil else { return false }
+        } else if let group = peer as? TelegramGroup {
+            guard !group.hasBannedPermission(.banSendInstantVideos), !group.hasBannedPermission(.banSendVideos) else { return false }
+        } else if !(peer is TelegramUser) { return false }
         #if targetEnvironment(simulator)
         // Simulator camera input is synthetic. Test that pipeline via native fixtures, never
         // attach synthetic recordings to an account's outgoing queue.
@@ -420,6 +434,15 @@ extension ChatControllerImpl {
                 self.sendMessages(transformedMessages)
             }
         )
+        let destination = self.chatLocation
+        let reply = self.presentationInterfaceState.interfaceState.replyMessageSubject
+        let sendAs = self.presentationInterfaceState.currentSendAsPeerId
+        screen.destinationStillPermits = { [weak self] in
+            guard let self, self.chatLocation == destination,
+                  self.presentationInterfaceState.interfaceState.replyMessageSubject == reply,
+                  self.presentationInterfaceState.currentSendAsPeerId == sendAs else { return false }
+            return self.canUseDualVideoRecorder
+        }
         // A take the file could not be written for is lost: said here, the screen going as a stop goes. Over the window,
         // where the screen is: a part recorded on after a stop goes back to the preview, which stays up, and the chat's
         // own context is under it.

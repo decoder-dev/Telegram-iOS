@@ -69,7 +69,7 @@ public enum DualVideoMessageEnqueue {
     /// timescale (the display metadata is measured against them; without either it fails closed), then
     /// `makeMessage`. The file at `fileURL` stays where it is (its owner removes it). Nil when the file has no video
     /// track.
-    static func prepareMessage(context: AccountContext, fileURL: URL, isFinished: Bool, metadata: DualRoundVideoMetadata, isViewOnce: Bool, ownerPermits: @escaping @MainActor () -> Bool, publish: @escaping @MainActor (EnqueueMessage) -> Void) async -> Bool {
+    static func prepareMessage(context: AccountContext, fileURL: URL, isFinished: Bool, metadata: DualRoundVideoMetadata, isViewOnce: Bool, ownerPermits: @escaping @MainActor () -> Bool, destinationPermits: @escaping @MainActor () -> Bool, publish: @escaping @MainActor (EnqueueMessage) -> Void) async -> Bool {
         guard BananaDualVideoCapturePolicy.rawAtlasDeliveryVerified,
               DualVideoMessageAvailability.isRecordingEnabled(context: context) else { return false }
         var sentURL = fileURL
@@ -105,9 +105,12 @@ public enum DualVideoMessageEnqueue {
         guard let message else { return false }
         return await MainActor.run {
             guard ownerPermits(), DualVideoMessageAvailability.isRecordingEnabled(context: context) else { return false }
-            staged.publish(to: EngineResourceStore(resources: context.engine.resources))
-            publish(message)
-            return true
+            let now = DualVideoMessageFeatures.current(context: context, isDualSupported: AVCaptureMultiCamSession.isMultiCamSupported)
+
+            return BananaCaptureOwnerLease.publishIfAllowed(owner: ownerPermits(), destination: destinationPermits(), content: now.permitsRecording(metadata)) {
+                staged.publish(to: EngineResourceStore(resources: context.engine.resources))
+                publish(message)
+            }
         }
     }
 

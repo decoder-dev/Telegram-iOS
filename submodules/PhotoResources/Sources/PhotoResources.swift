@@ -3113,7 +3113,7 @@ private func drawAlbumArtPlaceholder(into c: CGContext, arguments: TransformImag
 }
 
 public func playerAlbumArt(engine: TelegramEngine, fileReference: FileMediaReference?, albumArt: SharedMediaPlaybackAlbumArt?, thumbnail: Bool, overlayColor: UIColor? = nil, emptyColor: UIColor? = nil, drawPlaceholderWhenEmpty: Bool = true, attemptSynchronously: Bool = false) -> Signal<(TransformImageArguments) -> DrawingContext?, NoError> {
-    if fileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false { return blankDisplayMappedThumbnail() }
+    if (fileReference.map { VideoRawExportPolicy.requiresComposition($0.abstract) } ?? false) { return blankDisplayMappedThumbnail() }
     let postbox = engine.account.postbox
     var fileArtworkData: Signal<Data?, NoError> = .single(nil)
     if let fileReference = fileReference {

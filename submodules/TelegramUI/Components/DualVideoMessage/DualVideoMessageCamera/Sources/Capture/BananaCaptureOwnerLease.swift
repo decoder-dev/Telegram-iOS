@@ -6,6 +6,13 @@ struct BananaCaptureOwnerLease {
     var admitted: Bool { self.state == .admitted }
     var revoked: Bool { self.state == .revoked }
 
+    /// Same non-suspending main-thread turn for validation, storage and outgoing intent.
+    static func publishIfAllowed(owner: Bool, destination: Bool, content: Bool, _ publish: () -> Void) -> Bool {
+        guard owner, destination, content else { return false }
+        publish()
+        return true
+    }
+
     mutating func observe(ownerAndSceneMatch: Bool) {
         guard !self.revoked else { return }
         self.state = ownerAndSceneMatch ? .admitted : .revoked

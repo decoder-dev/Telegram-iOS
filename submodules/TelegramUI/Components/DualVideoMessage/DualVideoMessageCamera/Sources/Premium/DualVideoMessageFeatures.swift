@@ -91,6 +91,28 @@ public struct DualVideoMessageFeatures: Equatable {
 }
 
 extension DualVideoMessageFeatures {
+    /// Match actual outgoing content, not the shape of the last visible frame.
+    /// A noncircle choice, PiP, a reset or an earlier joined part counts as well.
+    /// Ordinary single-camera/circle content does not require Premium.
+    func permitsRecording(_ metadata: DualRoundVideoMetadata) -> Bool {
+        if (metadata.hadDual || metadata.initialState.isDualEnabled) && self.dual != .open { return false }
+        if !metadata.reactions.isEmpty && self.effects != .open { return false }
+        for entry in metadata.inputs {
+            switch entry.input {
+            case let .setShape(shape, _):
+                if shape != .circle && self.shapes != .open { return false }
+            case let .reset(state, shape, _):
+                if state.isDualEnabled && self.dual != .open { return false }
+                if shape != .circle && self.shapes != .open { return false }
+            case let .setState(state, _, _):
+                if state.isDualEnabled && self.dual != .open { return false }
+            case .beginPipDrag, .updatePipDrag, .endPipDrag, .settlePip:
+                if self.dual != .open { return false }
+            }
+        }
+        return true
+    }
+
     /// As they are now.
     public static func current(context: AccountContext, isDualSupported: Bool) -> DualVideoMessageFeatures {
         return self.resolve(
