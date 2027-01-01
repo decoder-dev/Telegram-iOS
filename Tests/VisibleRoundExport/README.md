@@ -49,3 +49,28 @@ Required before flipping the private proof constant:
 * Native Files promise lifetime, provider/extension consuming after dismissal, and Photos
   asynchronous importing must be checked. Retained artifact cannot be deleted before consumer's
   ownership finishes; cancel/lock during pre-handoff cannot reveal a native sheet or file URL.
+
+## Admission / missing-callback regression
+
+A UIKit presentation request is not a handoff. Before dismissing the original progress controller,
+arm one monotonic ten-second deadline covering dismissal, fresh authorization and native presentation.
+The exact original main UIWindow must still be attached to its foreground-active UIWindowScene;
+a switched scene, overlay/key-window change, busy root or ambiguous presenter fails closed.
+Present directly through that root (the app binding normally calls the same root), nonanimated,
+and require its exact ownership relationship and the actual post-viewDidAppear completion in
+the original active scene. A callback arriving after timeout/cancel cannot claim the artifact.
+Before a genuine handoff, remove the unclaimed file and clear consumer callbacks; dismiss only
+our own controller, and dismiss a late completion again. Terminal reporting/observer disposal
+does not depend on UIKit returning a dismissal callback. Never remove a genuinely claimed file
+early: Photos remains a separate asynchronous import lease and has an independent 120s reporting
+timeout that ends our operation without deleting the external lease.
+
+Run Tests/VisibleRoundExport/Host/check.sh (SWIFTC can point to a pinned host Swift). This executes
+the production Foundation-only VisibleRoundExportHandoff state machine, not a mocked replacement:
+waiting for missing dismissal/recheck/presentation callbacks, deadline boundary, reprompt prevention,
+wrong or inactive scene, cancellation then delayed callbacks, actual claimed ownership, one terminal
+result, Photos in flight without a callback. Actual UIKit appearance/order and Photos/File/Activity
+consumer behavior remain native acceptance gates. Specifically test occupied root, inactive/switching
+scene, queued UIKit completion, cancel with no completion, and a late completion after deletion;
+capture actual screen and absence of a reachable artifact. Test a real share provider holding the
+artifact beyond the pre-handoff deadline and a Photos import after backgrounding. The proof flag stays false.

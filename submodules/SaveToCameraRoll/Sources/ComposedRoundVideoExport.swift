@@ -189,8 +189,10 @@ private final class VisibleRoundExportOperation {
     private var began=false
     private var sourcePath:String?
     private var delivering=false
-    private var reachedDestination=false
+    private var handoff=VisibleRoundExportHandoff()
+    private weak var ownerWindow:UIWindow?
     private var ownerObserver:NSObjectProtocol?
+    private var sceneObserver:NSObjectProtocol?
     private weak var status:ExportProgressViewController?
     private weak var consumer:UIViewController?
     private var highest=0.0
@@ -200,7 +202,34 @@ private final class VisibleRoundExportOperation {
         self.context=context; self.candidate=candidate; self.destination=destination; self.completion=completion
     }
 
+    private var now:Double { ProcessInfo.processInfo.systemUptime }
+
+    private func ownerSceneIsActive() -> Bool {
+        guard let window=ownerWindow, !window.isHidden,
+              window === context.sharedContext.mainWindow?.hostView.containerView.window,
+              let scene=window.windowScene, scene.activationState == .foregroundActive else { return false }
+        return UIApplication.shared.applicationState == .active
+    }
+
+    /// Use the same main app root as its native presenting binding, but obtain a real completion.
+    /// Never queue work with a currently occupied presenter, a different scene or a lock overlay window.
+    private func availableOwnerPresenter() -> UIViewController? {
+        guard ownerSceneIsActive(), let owner=ownerWindow, owner.isKeyWindow,
+              let root=owner.rootViewController, root.viewIfLoaded?.window === owner,
+              root.presentedViewController == nil, !root.isBeingDismissed, !root.isBeingPresented,
+              root.transitionCoordinator == nil else { return nil }
+        return root
+    }
+
+    private static func dismissIfOwned(_ controller:UIViewController) {
+        if controller.presentingViewController?.presentedViewController === controller {
+            controller.dismiss(animated:false)
+        }
+    }
+
     func start() {
+        ownerWindow=context.sharedContext.mainWindow?.hostView.containerView.window
+        guard ownerSceneIsActive() else { cancel(); return }
         if destination == .photos {
             DeviceAccess.authorizeAccess(to:.mediaLibrary(.save),presentationData:context.sharedContext.currentPresentationData.with { $0 },present:{ c,a in
                 self.context.sharedContext.presentGlobalController(c,a)
@@ -214,18 +243,26 @@ private final class VisibleRoundExportOperation {
     }
     private func showProgress() {
         guard !ended else { return }
+        guard let root=availableOwnerPresenter() else { cancel(); return }
         let strings=context.sharedContext.currentPresentationData.with { $0 }.strings
         let vc=ExportProgressViewController(heading:strings.Channel_NotificationLoading,cancelTitle:strings.Common_Cancel)
         status=vc
-        vc.onStart={ [self] in observeAndFetch() }
+        vc.onStart={ [self,weak vc] in
+            guard let vc, !ended, ownerSceneIsActive(), vc.viewIfLoaded?.window?.windowScene === ownerWindow?.windowScene,
+                  vc.presentingViewController?.presentedViewController === vc else { cancel(); return }
+            observeAndFetch()
+        }
         vc.onCancel={ [self] in cancel() }
         vc.onUnexpectedDismissal={ [weak self] in
             if let self, !self.delivering && !self.ended { self.cancel() }
         }
-        context.sharedContext.applicationBindings.presentNativeController(vc)
-        // A queued/failed presentation cannot start a hidden export. Do not retain a native controller indefinitely.
-        DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
-            if let self, !self.began && !self.ended { self.cancel() }
+        root.present(vc,animated:false,completion:{ [weak self,weak vc] in
+            if let vc, self == nil || self?.ended == true { Self.dismissIfOwned(vc) }
+        })
+        if root.presentedViewController !== vc || vc.presentingViewController !== root { cancel() }
+        // Retain only until this bounded request resolves, including absence of a UIKit callback.
+        DispatchQueue.main.asyncAfter(deadline:.now()+10) { [self] in
+            if !began && !ended { cancel() }
         }
     }
 
@@ -278,6 +315,13 @@ private final class VisibleRoundExportOperation {
         // Inactive before handoff means even a temporary lock or account chooser must not finalize in the background.
         if !ended {
             ownerObserver=NotificationCenter.default.addObserver(forName:UIApplication.didEnterBackgroundNotification,object:nil,queue:.main) { [weak self] _ in self?.cancel() }
+            if let scene=ownerWindow?.windowScene {
+                sceneObserver=NotificationCenter.default.addObserver(forName:UIScene.willDeactivateNotification,object:scene,queue:.main) { [weak self] _ in
+                    guard let self, !self.ended else { return }
+                    // Do not wait for app-global foreground when this particular scene lost authority.
+                    if !self.handoff.acceptsNativeResult && !self.handoff.acceptsPhotosResult { self.cancel() }
+                }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
             if let self, !self.authorized && !self.ended { self.cancel() }
@@ -328,74 +372,125 @@ private final class VisibleRoundExportOperation {
 
     private func beforeHandoff() {
         guard !ended, authorized, artifact != nil, let status else { deny(); return }
+        guard handoff.begin(now:now,timeout:10) else { cancel(); return }
         delivering=true
+        // Start BEFORE dismissal or recheck; either callback may never come. Requesting UIKit's
+        // presentation does not disarm this watchdog until we observe it in the original scene.
+        DispatchQueue.main.asyncAfter(deadline:.now()+10.1) { [self] in
+            if handoff.waitingForHandoff { cancel() }
+        }
         status.onUnexpectedDismissal=nil; status.onStart=nil; status.onCancel=nil
-        status.dismiss(animated:true) { [self] in
+        status.dismiss(animated:false) { [self] in
             guard !self.ended else { return }
             self.recheck.set((self.authorization() |> take(1)).start(next:{ [weak self] valid in
                 guard let self, !self.ended else { return }
                 if valid { self.deliver() } else { self.cancel() }
             }))
-            DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
-                if let self, !self.reachedDestination && !self.ended { self.cancel() }
-            }
         }
     }
 
     private func deliver() {
-        guard !ended, authorized, let artifact, UIApplication.shared.applicationState == .active,
+        guard !ended, authorized, let artifact, ownerSceneIsActive(),
               ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId:context.account.peerId),
               HiddenAccountsSession.shared.state.isResolved,
               !HiddenAccountsSession.shared.state.hiddenAccountIds.contains(context.account.id.int64)
               else { cancel(); return }
-        reachedDestination=true
         switch destination {
         case .photos:
+            guard handoff.submitPhotos(now:now,ownerSceneActive:ownerSceneIsActive()) else { cancel(); return }
             PHPhotoLibrary.shared().performChanges({
                 PHAssetCreationRequest.forAsset().addResource(with:.video,fileURL:artifact.movieURL,options:nil)
-            },completionHandler:{ [self,artifact] ok,error in
+            },completionHandler:{ [weak self,artifact] ok,error in
                 _=artifact // Hold through Photos import even when the user locks/backgrounds the application.
-                DispatchQueue.main.async { self.finish(activity:nil,success:ok && error == nil,showError:!ok || error != nil) }
+                DispatchQueue.main.async {
+                    guard let self, self.handoff.acceptsPhotosResult else { return }
+                    self.finish(activity:nil,success:ok && error == nil,showError:!ok || error != nil)
+                }
             })
+            // Import may outlive the HUD, the scene and its callbacks. Bound our observers/result
+            // lifetime too, without deleting the independent file lease retained by Photos' completion.
+            // Retain our operation only until its bounded result window; an OS callback that never
+            // arrives can retain the OS artifact lease, but cannot retain the whole operation forever.
+            DispatchQueue.main.asyncAfter(deadline:.now()+120) { [self] in
+                if handoff.acceptsPhotosResult { cancel() }
+            }
         case .files:
             if #available(iOS 14.0, *) {
                 let picker=OwnedExportPicker(forExporting:[artifact.movieURL],asCopy:true)
                 picker.ownedArtifact=artifact; picker.delegate=picker
-                picker.result={ [self] success in finish(activity:nil,success:success) }
-                consumer=picker
-                context.sharedContext.applicationBindings.presentNativeController(picker)
+                picker.result={ [self] success in nativeResult(activity:nil,success:success) }
+                presentConsumer(picker)
             } else { deny() }
         case .share:
             let share=UIActivityViewController(activityItems:[artifact.movieURL],applicationActivities:nil)
             share.completionWithItemsHandler={ [self,artifact] type,done,_,error in
                 _=artifact
-                DispatchQueue.main.async { self.finish(activity:type,success:done && error == nil,showError:error != nil) }
+                DispatchQueue.main.async { self.nativeResult(activity:type,success:done && error == nil,showError:error != nil) }
             }
-            if let source=context.sharedContext.mainWindow?.hostView.containerView {
-                share.popoverPresentationController?.sourceView=source
-                share.popoverPresentationController?.sourceRect=CGRect(x:source.bounds.midX,y:source.bounds.maxY-1,width:1,height:1)
-            }
-            consumer=share
-            context.sharedContext.applicationBindings.presentNativeController(share)
+            guard let source=context.sharedContext.mainWindow?.hostView.containerView,
+                  source.window === ownerWindow else { cancel(); return }
+            share.popoverPresentationController?.sourceView=source
+            share.popoverPresentationController?.sourceRect=CGRect(x:source.bounds.midX,y:source.bounds.maxY-1,width:1,height:1)
+            presentConsumer(share)
         }
     }
+    private func presentConsumer(_ controller:UIViewController) {
+        guard !ended, let root=availableOwnerPresenter(), handoff.requestPresentation(now:now) else { cancel(); return }
+        consumer=controller
+        // Nonanimated direct presentation avoids queued app-level requests. Actual handoff is proved
+        // only by UIKit's post-viewDidAppear completion, exact presenter relation and current owner scene.
+        root.present(controller,animated:false,completion:{ [weak self,weak controller,weak root] in
+            guard let controller else { self?.cancel(); return }
+            guard let self, !self.ended else { Self.dismissIfOwned(controller); return }
+            guard let root, root.presentedViewController === controller, controller.presentingViewController === root,
+                  let scene=self.ownerWindow?.windowScene, controller.viewIfLoaded?.window?.windowScene === scene,
+                  self.handoff.confirmPresentation(now:self.now,ownerSceneActive:self.ownerSceneIsActive(),attachedToOwner:true)
+                  else { self.cancel(); Self.dismissIfOwned(controller); return }
+        })
+        // If UIKit didn't even establish ownership synchronously, it refused (or delayed)
+        // this request. Do NOT allow a future appearance to own or expose the export.
+        if ended || root.presentedViewController !== controller || controller.presentingViewController !== root {
+            cancel(); Self.dismissIfOwned(controller)
+        }
+    }
+
+    private func nativeResult(activity:UIActivity.ActivityType?,success:Bool,showError:Bool=false) {
+        guard !ended else { return }
+        guard handoff.acceptsNativeResult else { cancel(); return }
+        finish(activity:activity,success:success,showError:showError)
+    }
+
     func cancel() { finish(activity:nil,success:false) }
     private func deny() { finish(activity:nil,success:false,showError:true) }
     private func finish(activity:UIActivity.ActivityType?,success:Bool,showError:Bool=false) {
-        guard !ended else { return }; ended=true; exporter?.cancel(); exporter=nil
+        guard !ended else { return }; ended=true
+        let ownership=handoff.terminate()
+        exporter?.cancel(); exporter=nil
         lifetime.dispose(); media.dispose(); recheck.dispose()
         if let ownerObserver { NotificationCenter.default.removeObserver(ownerObserver); self.ownerObserver=nil }
+        if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver); self.sceneObserver=nil }
         let progress=status; progress?.onStart=nil; progress?.onCancel=nil; progress?.onUnexpectedDismissal=nil
-        // The consumer additionally retains the artifact through its callback/deinit. Never remove a URL
-        // while Photos, Files or a share extension may still be asynchronously reading it.
+        if ownership == .revokeUnclaimedArtifact {
+            // No consumer owned the URL. Remove it immediately, even if a late UIKit callback
+            // holds the controller or would otherwise retain the sanitized file after revocation.
+            artifact?.remove()
+            if let picker=consumer as? OwnedExportPicker { picker.result=nil; picker.ownedArtifact=nil }
+            if let share=consumer as? UIActivityViewController { share.completionWithItemsHandler=nil }
+        }
+        // Once a native consumer truly owns the artifact, preserve its separate lease until
+        // completion/deinit. The Photos async callback likewise retains through import.
         artifact=nil
-        let report={ [self] in if showError { presentVideoExportUnavailable(context:context) }; completion(activity,success) }
-        if let progress, progress.presentingViewController != nil { progress.dismiss(animated:true,completion:report) }
-        else if let consumer, !success, consumer.presentingViewController != nil { consumer.dismiss(animated:true,completion:report) }
-        else { report() }
+        if let progress { Self.dismissIfOwned(progress) }
+        if !success, let consumer { Self.dismissIfOwned(consumer) }
+        // Reporting and resource cleanup must not depend on a UIKit dismissal callback either.
+        DispatchQueue.main.async { [self] in
+            if showError && ownerSceneIsActive() { presentVideoExportUnavailable(context:context) }
+            completion(activity,success)
+        }
     }
     deinit {
         if let ownerObserver { NotificationCenter.default.removeObserver(ownerObserver) }
+        if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver) }
         lifetime.dispose(); media.dispose(); recheck.dispose(); exporter?.cancel()
     }
 }

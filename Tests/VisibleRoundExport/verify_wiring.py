@@ -18,7 +18,7 @@ checks = {
     "monitor account/foreground/hidden": all(x in op for x in ["accounts.primary === self.context","applicationInForeground","hidden.isResolved","storedUnhidden","isPasscodeLocked"]),
     "exact Keychain absence": "SecItemCopyMatching(self.query(peerId: peerId) as CFDictionary, nil) == errSecItemNotFound" in keychain,
     "archive mirror pending fence": "ArchiveProtectionPresentationFence.state(" in op and "fence.revision == nil || fence.committed" in op and "!state.isPasswordConfigured" in op,
-    "fresh recheck after HUD dismissal": "self.authorization() |> take(1)" in op and "status.dismiss(animated:true)" in op,
+    "fresh recheck after HUD dismissal": "self.authorization() |> take(1)" in op and "status.dismiss(animated:false)" in op,
     "only original cache input stays in exporter": op.count("data.path")==3 and "DualRoundVideoSafeExporter.start(source:URL(fileURLWithPath:data.path)" in op,
     "no raw fallback branch": op.count("artifact.movieURL")==3 and "artifact.thumbnailURL" not in op and "fetchMediaData(" not in op and "copyItem(" not in op and "linkItem(" not in op,
     "raw helpers remain closed": camera.count("VideoRawExportPolicy.requiresComposition") >= 3 and "ComposedRound" not in camera,
@@ -30,6 +30,14 @@ checks = {
     "screen save completion checked": "destination:.photos,completion:" in screen and "if success { self.actionCompleted?(); self.close() }" in screen,
     "chat explicit actions": "destination:.photos,completion:" in chat and "destination:.files)" in chat and "if resourceAvailable, !isCopyProtected" in chat,
     "cancel revokes job": "exporter?.cancel()" in op and "didEnterBackgroundNotification" in op and "self.sourcePath != data.path" in op,
+    "presentation proof not request": "handoff.confirmPresentation(" in op and "controller.viewIfLoaded?.window?.windowScene === scene" in op and "root.presentedViewController === controller" in op and "reachedDestination" not in op,
+    "active original scene and idle presenter": "scene.activationState == .foregroundActive" in op and "owner.isKeyWindow" in op and "root.presentedViewController == nil" in op and "root.transitionCoordinator == nil" in op,
+    "watchdog before dismissal": op.index("handoff.begin(now:now,timeout:10)") < op.index("if handoff.waitingForHandoff { cancel() }") < op.index("status.dismiss(animated:false)"),
+    "revocation before claim unlinks artifact": "ownership == .revokeUnclaimedArtifact" in op and "artifact?.remove()" in op and "picker.ownedArtifact=nil" in op,
+    "result after proof only": "guard handoff.acceptsNativeResult else" in op and "guard let self, self.handoff.acceptsPhotosResult" in op,
+    "Photos missing callback releases operation": "completionHandler:{ [weak self,artifact]" in op and "deadline:.now()+120) { [self]" in op,
+    "bounded late presentation": "root.present(controller,animated:false" in op and "if ended || root.presentedViewController !== controller" in op and "Self.dismissIfOwned(controller); return" in op,
+    "no UI callback controls terminal cleanup": "let ownership=handoff.terminate()" in op and "lifetime.dispose(); media.dispose(); recheck.dispose()" in op and "completion:report" not in op and "sceneObserver" in op,
     "native progress accessible": "accessibilityPerformEscape()" in op and "greaterThanOrEqualToConstant:44" in op and "adjustsFontForContentSizeCategory" in op and "progress.accessibilityValue=percent" in op,
 }
 for name, passed in checks.items():
