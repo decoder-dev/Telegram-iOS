@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-import yaml
+import re
 
 ROOT=Path(__file__).resolve().parents[2]
 loader=importlib.util.spec_from_file_location("hosted_cache",ROOT/"build-system/qa/hosted_cache.py")
@@ -39,17 +39,23 @@ class HostedQACache(unittest.TestCase):
         expected={"~/banana-bazel-qa-actions","~/banana-bazel-qa-repositories","~/banana-libxray-verified"}
         keys=[]
         for name in ("banana136-native-arm64.yml","banana136-signature-arm64.yml"):
-            y=yaml.safe_load((ROOT/".github/workflows"/name).read_text())
-            job=next(iter(y["jobs"].values()))
-            self.assertEqual(job["runs-on"],"macos-26")
-            steps=[s for s in job["steps"] if s.get("uses","").startswith("actions/cache/")]
+            raw=(ROOT/".github/workflows"/name).read_text()
+            self.assertIn("runs-on: macos-26",raw)
+            # Parse only the deliberately fixed indentation of the two cache steps;
+            # avoid adding PyYAML as a dependency to the existing portable host suite.
+            steps=re.findall(r"(?ms)^      - name: ([^\n]+)\n((?:(?!^      - name: ).)*?)(?=^      - name: |\Z)",raw)
+            steps=[body for _,body in steps if "uses: actions/cache/" in body]
             self.assertEqual(len(steps),2)
-            for step in steps:
-                self.assertEqual(set(step["with"]["path"].split()),expected)
-                self.assertTrue(step["continue-on-error"])
-                self.assertIn("@0057852bfaa89a56745cba8c7296529d2fc39830",step["uses"])
-            self.assertEqual(steps[0]["with"]["key"],steps[1]["with"]["key"])
-            keys.append(steps[0]["with"]["key"])
+            step_keys=[]
+            for body in steps:
+                path=re.search(r"(?m)^          path: \|\n((?:            [^\n]+\n)+)",body)
+                self.assertIsNotNone(path,body)
+                self.assertEqual(set(path.group(1).split()),expected)
+                self.assertIn("continue-on-error: true",body)
+                self.assertIn("@0057852bfaa89a56745cba8c7296529d2fc39830",body)
+                step_keys.append(re.search(r"(?m)^          key: (.+)$",body).group(1))
+            self.assertEqual(step_keys[0],step_keys[1])
+            keys.append(step_keys[0])
         self.assertEqual(keys[0],keys[1])
         self.assertEqual(sum(cache.LIMITS.values()),(4*1024+256)*1024**2)
 
