@@ -5,10 +5,11 @@ cd "$(git rev-parse --show-toplevel)"
 out=signature-unit-artifacts
 mkdir -p "$out" artifacts
 sha="$(git rev-parse HEAD)"
-test -n "${CM_BUILD_ID:-}"
-test "${CM_COMMIT:-}" = "$sha"
+source build-system/qa/native_provider.sh
+banana_native_identity signature-unit "$sha"
+banana_native_provider_receipt "$out" signature-unit "$sha"
 printf '%s\n' "$sha" > "$out/commit.txt"
-printf '%s\n' "$CM_BUILD_ID" > "$out/build-id.txt"
+printf '%s\n' "$BANANA_NATIVE_BUILD_ID" > "$out/build-id.txt"
 stage=setup
 finish() {
     local rc=$?

@@ -18,7 +18,12 @@ case "$QA_PHASE" in full|static|light|dark|signature|gift|round-gallery|saved-pr
 # Leave ~20 minutes of script-time headroom for final ZIP/upload; the scheduler's
 # independent 120-minute limit can still interrupt an exceptionally slow build.
 if [ "$QA_PHASE" != full ]; then
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    # Standard ARM64 hosted Macs are slower than the Codemagic M4.
+    export BANANA_QA_DEADLINE_EPOCH="$(( $(date +%s) + 18000 ))"
+  else
   export BANANA_QA_DEADLINE_EPOCH="$(( $(date +%s) + 6000 ))"
+  fi
 fi
 check_qa_budget() {
   if [ -n "${BANANA_QA_DEADLINE_EPOCH:-}" ] && [ "$(date +%s)" -ge "$BANANA_QA_DEADLINE_EPOCH" ]; then
@@ -40,6 +45,11 @@ if [ -n "${CM_COMMIT:-}" ] && [ "$actual_commit" != "$CM_COMMIT" ]; then
 fi
 if [ -n "${BANANA_QA_EXPECTED_COMMIT:-}" ] && [ "$actual_commit" != "$BANANA_QA_EXPECTED_COMMIT" ]; then
   echo "Checked-out commit does not match requested QA candidate" >&2; exit 1
+fi
+if [ "$QA_PHASE" != full ]; then
+  source build-system/qa/native_provider.sh
+  banana_native_identity "$QA_PHASE" "$actual_commit"
+  banana_native_provider_receipt "$QA_OUT" "$QA_PHASE" "$actual_commit"
 fi
 # Preserve partial evidence on early build or capture errors, too. Keep the failing exit code.
 qa_stage=setup
@@ -127,9 +137,9 @@ python3 -u build-system/Make/Make.py \
 # Bind per-shard evidence to the source, actual freshly built archive and
 # independent native builder. Binary hashes may differ between rebuilds.
 if [ "$QA_PHASE" != full ]; then
-  test -n "${CM_BUILD_ID:-}"
+  test -n "${BANANA_NATIVE_BUILD_ID:-}"
   ipa_sha="$(shasum -a 256 bazel-bin/Telegram/Telegram.ipa | awk '{print $1}')"
-  python3 - "$QA_OUT/shard-provenance.json" "$actual_commit" "$QA_PHASE" "$CM_BUILD_ID" "$ipa_sha" <<'PYPROVENANCE'
+  python3 - "$QA_OUT/shard-provenance.json" "$actual_commit" "$QA_PHASE" "$BANANA_NATIVE_BUILD_ID" "$ipa_sha" <<'PYPROVENANCE'
 import json,sys
 from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps(dict(commit=sys.argv[2],phase=sys.argv[3],buildId=sys.argv[4],ipaSha256=sys.argv[5]))+"\n")

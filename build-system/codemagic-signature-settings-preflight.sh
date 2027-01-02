@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out="${1:?Missing Settings preflight output}"
 commit="${2:?Missing exact source commit}"
-build="${CM_BUILD_ID:?Missing native build ID}"
+build="${BANANA_NATIVE_BUILD_ID:-${CM_BUILD_ID:?Missing native build ID}}"
 mkdir -p "$out"
 test "$(git rev-parse HEAD)" = "$commit"
 printf '%s\n' "$commit" > "$out/source-commit.txt"
