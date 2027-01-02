@@ -293,6 +293,8 @@ typedef void (^JokerAudioRecordingHandler)(const int16_t * _Nonnull samples, siz
 + (void)applyServerConfig:(NSString * _Nullable)data;
 + (int32_t)maxLayer;
 + (NSArray<NSString *> * _Nonnull)versionsWithIncludeReference:(bool)includeReference;
+/// Only engines that implement the managed SOCKS5 media route are eligible.
++ (bool)supportsManagedProxyForVersion:(NSString * _Nonnull)version NS_SWIFT_NAME(supportsManagedProxy(version:));
 
 /// Updates the shared RTCAudioSessionConfiguration only, leaving the live AVAudioSession alone.
 /// Callers that have not yet taken ownership of the audio session must use this rather than

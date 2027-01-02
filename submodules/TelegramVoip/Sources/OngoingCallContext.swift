@@ -1052,7 +1052,7 @@ public final class OngoingCallContext {
         }
     }
     
-    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, dataSaving: VoiceCallDataSaving, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, opusDnnWeights: Data? = nil, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
+    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, dataSaving: VoiceCallDataSaving, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, opusDnnWeights: Data? = nil, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?, onManagedProxyUnsupported: (() -> Void)? = nil) {
         let _ = setupLogs
         
         self.callId = callId
@@ -1081,6 +1081,15 @@ public final class OngoingCallContext {
                 var allowP2P = allowP2P
                 
                 let voipProxyServer = OngoingCallContext.resolvedVoipProxyServer(for: proxyServer)
+                if let voipProxyServer, voipProxyServer.managed,
+                   !OngoingCallThreadLocalContextWebrtc.supportsManagedProxy(version: version),
+                   let onManagedProxyUnsupported {
+                    // The native context will fail closed. Explain why without exposing proxy
+                    // credentials, selecting a different version or changing network settings.
+                    Queue.mainQueue().async {
+                        onManagedProxyUnsupported()
+                    }
+                }
                 
                 let unfilteredConnections: [CallSessionConnection]
                 unfilteredConnections = [connections.primary] + connections.alternatives
@@ -1151,7 +1160,7 @@ public final class OngoingCallContext {
                 }
                 
                 var directConnection: OngoingCallDirectConnection?
-                if version == "9.0.0" && !"".isEmpty {
+                if voipProxyServer?.managed != true && version == "9.0.0" && !"".isEmpty {
                     if #available(iOS 12.0, *) {
                         for connection in filteredConnections {
                             if connection.username == "reflector" && connection.reflectorId == 1 && !connection.hasTcp && connection.hasTurn {

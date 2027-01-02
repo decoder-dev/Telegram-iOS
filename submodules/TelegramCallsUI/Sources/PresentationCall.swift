@@ -8,6 +8,7 @@ import TelegramVoip
 import TelegramAudio
 import TelegramUIPreferences
 import TelegramPresentationData
+import PresentationDataUtils
 import DeviceAccess
 import UniversalMediaPlayer
 import AccountContext
@@ -1282,7 +1283,42 @@ public final class PresentationCallImpl: PresentationCall {
                             if self.incomingConferenceSource == nil, let breadcrumb = self.setupDiagnostics.recordMediaRequest() {
                                 Logger.shared.log("CallSetup", breadcrumb)
                             }
-                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: .default, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
+                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: .default, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice, onManagedProxyUnsupported: { [weak self] in
+                                guard let self, let callManager = self.context.sharedContext.callManager else {
+                                    return
+                                }
+                                // The native rejection is asynchronous. A late alert must not reveal
+                                // a previous account's call/proxy state after a switch or teardown.
+                                let ownership = combineLatest(queue: Queue.mainQueue(), callManager.currentCallSignal, self.context.sharedContext.activeAccountContexts)
+                                |> map { [weak self] currentCall, accounts -> Bool in
+                                    guard let self, let currentCall, currentCall === self,
+                                          accounts.primary === self.context, !self.isMovedToConference,
+                                          let sessionState = self.sessionState else {
+                                        return false
+                                    }
+                                    if case .terminated = sessionState.state {
+                                        return false
+                                    }
+                                    return true
+                                }
+                                |> take(1)
+                                |> timeout(0.5, queue: Queue.mainQueue(), alternate: .single(false))
+                                let _ = ownership.startStandalone(next: { [weak self] isOwned in
+                                    guard isOwned, let self else {
+                                        return
+                                    }
+                                    let context = self.context
+                                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                                    let russian = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+                                    let text = russian
+                                        ? "Этот звонок не поддерживает выбранный защищённый прокси. Звонок завершён, чтобы не передавать данные в обход прокси."
+                                        : "This call does not support the selected protected proxy. The call ended to prevent traffic from bypassing the proxy."
+                                    let alert = textAlertController(context: context, title: nil, text: text, actions: [
+                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                                    ])
+                                    context.sharedContext.presentGlobalController(alert, nil)
+                                })
+                            })
                             self.ongoingContext = ongoingContext
                             ongoingContext.setIsMuted(self.isMutedValue)
                             if let requestedVideoAspect = self.requestedVideoAspect {

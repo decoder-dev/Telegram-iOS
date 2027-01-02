@@ -1900,6 +1900,15 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     });
 }
 
++ (bool)supportsManagedProxyForVersion:(NSString * _Nonnull)version {
+    // m159-managed-media.patch implements the managed route in InstanceV2Impl's
+    // NativeNetworkingImpl. Reference (10/11), Compat (14), and Pump (18/19)
+    // do not implement it. Never guess that a future engine supports the route.
+    return [version isEqualToString:@"7.0.0"] || [version isEqualToString:@"8.0.0"] ||
+        [version isEqualToString:@"9.0.0"] || [version isEqualToString:@"12.0.0"] ||
+        [version isEqualToString:@"13.0.0"];
+}
+
 + (NSArray<NSString *> * _Nonnull)versionsWithIncludeReference:(bool)includeReference {
     [self ensureRegisteredImplementations];
     
@@ -2065,12 +2074,16 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
         }
         
         std::shared_ptr<tgcalls::DirectConnectionChannel> directConnectionChannel;
-        if (directConnection) {
+        if (directConnection && !(proxy != nil && proxy.managed)) {
             directConnectionChannel = std::static_pointer_cast<tgcalls::DirectConnectionChannel>(std::make_shared<DirectConnectionChannelImpl>(directConnection));
         }
         
         __weak OngoingCallThreadLocalContextWebrtc *weakSelf = self;
-        _tgVoip = tgcalls::Meta::Create([version UTF8String], (tgcalls::Descriptor){
+        // Keep the negotiated protocol unchanged. Never instantiate a direct-route
+        // engine on an authenticated managed proxy, even if another caller bypasses
+        // the Swift setup path. The existing no-engine failure path ends this call.
+        const bool managedProxyUnsupported = proxy != nil && proxy.managed && ![OngoingCallThreadLocalContextWebrtc supportsManagedProxyForVersion:version];
+        _tgVoip = managedProxyUnsupported ? nullptr : tgcalls::Meta::Create([version UTF8String], (tgcalls::Descriptor){
             .version = [version UTF8String],
             .config = config,
             .persistentState = (tgcalls::PersistentState){ derivedStateValue },
@@ -2227,7 +2240,9 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
             // call fails at once instead of waiting for state updates that never come. Scheduled, not dispatched:
             // `dispatch:` runs inline on the current queue, and the owner sets `stateChanged` after this returns.
             if (InternalVoipLoggingFunction) {
-                InternalVoipLoggingFunction([NSString stringWithFormat:@"OngoingCallThreadLocalContext: no engine for version %@", version]);
+                InternalVoipLoggingFunction(managedProxyUnsupported
+                    ? @"OngoingCallThreadLocalContext: managed proxy unsupported by negotiated engine"
+                    : @"OngoingCallThreadLocalContext: no engine for negotiated version");
             }
             _noEngineFailureDisposable = [queue scheduleBlock:^{
                 __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;

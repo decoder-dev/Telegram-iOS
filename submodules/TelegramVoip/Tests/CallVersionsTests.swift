@@ -15,6 +15,42 @@ final class CallVersionsTests: XCTestCase {
         XCTAssertTrue(versions.contains("13.0.0"))
     }
 
+    func testManagedProxyCompatibilityIsRestrictedToAuditedEngines() {
+        let supported = Set(["7.0.0", "8.0.0", "9.0.0", "12.0.0", "13.0.0"])
+        let advertised = Set(OngoingCallContext.versions(includeExperimental: true, includeReference: true).map { $0.version })
+        XCTAssertTrue(supported.isSubset(of: advertised))
+        for version in advertised.union(["5.0.0", "99.0.0", "unknown"]) {
+            XCTAssertEqual(OngoingCallThreadLocalContextWebrtc.supportsManagedProxy(version: version), supported.contains(version), version)
+        }
+    }
+
+    func testUnsupportedManagedProxyEnginesFailWithoutStartingOrSendingMediaSignaling() {
+        for version in ["10.0.0", "11.0.0", "14.0.0", "18.0.0", "19.0.0", "99.0.0"] {
+            let proxy = VoipProxyServerWebrtc(host: "127.0.0.1", port: 1, username: "fixture", password: "fixture")
+            proxy.managed = true
+            let failed = self.expectation(description: "managed engine rejects \(version)")
+            failed.assertForOverFulfill = true
+            let context = self.makeContextWithoutEngine(version: version, proxy: proxy, onSignal: { _ in
+                XCTFail("Unsupported managed engine must never send media signaling")
+            })
+            context.stateChanged = { state, _, _, _, _, _ in
+                if state == .failed {
+                    failed.fulfill()
+                } else if state == .connected || state == .reconnecting {
+                    XCTFail("Unsupported managed engine must not connect")
+                }
+            }
+            self.wait(for: [failed], timeout: 2.0)
+            let stopped = self.expectation(description: "managed rejection returns empty traffic \(version)")
+            context.stop { debugLog, wifiSent, wifiReceived, mobileSent, mobileReceived in
+                XCTAssertEqual(debugLog, "")
+                XCTAssertEqual(wifiSent + wifiReceived + mobileSent + mobileReceived, 0)
+                stopped.fulfill()
+            }
+            self.wait(for: [stopped], timeout: 2.0)
+        }
+    }
+
     // A version no engine is registered for (a legacy one, say) gets no engine: the call must end as failed rather
     // than wait for state updates that never come, or crash on the missing engine.
     func testUnknownVersionFailsInsteadOfCrashing() {
@@ -76,13 +112,13 @@ final class CallVersionsTests: XCTestCase {
     }
 
     // A version no engine is registered for: the context has no engine.
-    private func makeContextWithoutEngine() -> OngoingCallThreadLocalContextWebrtc {
+    private func makeContextWithoutEngine(version: String = "5.0.0", proxy: VoipProxyServerWebrtc? = nil, onSignal: @escaping (Data) -> Void = { _ in }) -> OngoingCallThreadLocalContextWebrtc {
         return OngoingCallThreadLocalContextWebrtc(
-            version: "5.0.0",
+            version: version,
             customParameters: nil,
             opusDnnWeights: nil,
             queue: ContextQueueImpl(queue: Queue.mainQueue()),
-            proxy: nil,
+            proxy: proxy,
             networkType: .wifi,
             dataSaving: .never,
             derivedState: Data(),
@@ -95,7 +131,7 @@ final class CallVersionsTests: XCTestCase {
             enableStunMarking: false,
             logPath: "",
             statsLogPath: "",
-            sendSignalingData: { _ in },
+            sendSignalingData: onSignal,
             videoCapturer: nil,
             preferredVideoCodec: nil,
             audioInputDeviceId: "",
