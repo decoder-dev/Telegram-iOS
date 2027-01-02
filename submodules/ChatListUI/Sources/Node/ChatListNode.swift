@@ -2392,9 +2392,10 @@ public final class ChatListNode: ListViewImpl {
             ArchiveProtectionPresentationFence.state(accountId: context.account.id.int64, accountPeerId: context.account.peerId)
         )
         |> map { unlocked, passwordProtected, settings, presentationFence -> ChatListLockedRows in
-            let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId)
-            let protected = settings.isPasswordConfigured || passwordProtected
-            return ChatListLockedRows(protectionPresentationRevision: presentationFence.presentedRevision(stored: settings.protectionPresentationRevision), archive: protected && settings.locksArchive && !authorized, savedMessages: protected && settings.locksSavedMessages && !authorized, individual: protected && !authorized ? settings.individuallyLockedPeers : [])
+            let pending = settings.pendingCredentialRevision != nil
+            let authorized = !pending && unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId)
+            let protected = pending || settings.isPasswordConfigured || passwordProtected
+            return ChatListLockedRows(protectionPresentationRevision: presentationFence.presentedRevision(stored: settings.protectionPresentationRevision), archive: protected && (pending || settings.locksArchive) && !authorized, savedMessages: protected && (pending || settings.locksSavedMessages) && !authorized, individual: protected && !authorized ? settings.effectivePresentationLockedPeers : [])
         }
         |> distinctUntilChanged
         

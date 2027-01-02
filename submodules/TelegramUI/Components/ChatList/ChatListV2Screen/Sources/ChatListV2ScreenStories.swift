@@ -799,7 +799,7 @@ extension ChatListV2Screen {
         }
     }
 
-    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32) {
+    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32, authorizePresentation: @escaping () -> Signal<Bool, NoError>) {
         let presentationData = self.presentationData
         let progressSignal = Signal<Never, NoError> { [weak self] subscriber in
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
@@ -814,7 +814,7 @@ extension ChatListV2Screen {
         |> delay(0.8, queue: Queue.mainQueue())
         let progressDisposable = progressSignal.start()
 
-        let signal: Signal<Never, NoError> = self.context.engine.messages.peerStoriesAreReady(
+        let signal: Signal<Bool, NoError> = self.context.engine.messages.peerStoriesAreReady(
             id: peerId,
             minId: storyId
         )
@@ -822,15 +822,17 @@ extension ChatListV2Screen {
         |> deliverOnMainQueue
         |> timeout(5.0, queue: .mainQueue(), alternate: .single(false))
         |> take(1)
-        |> ignoreValues
+        |> mapToSignal { ready -> Signal<Bool, NoError> in
+            return ready ? authorizePresentation() : .single(false)
+        }
         |> afterDisposed {
             Queue.mainQueue().async {
                 progressDisposable.dispose()
             }
         }
 
-        self.sharedOpenStoryProgressDisposable.set((signal |> deliverOnMainQueue).startStrict(completed: { [weak self] in
-            guard let self else {
+        self.sharedOpenStoryProgressDisposable.set((signal |> deliverOnMainQueue).startStrict(next: { [weak self] allowed in
+            guard let self, allowed else {
                 return
             }
             StoryContainerScreen.openPeerStoriesCustom(
@@ -840,6 +842,7 @@ extension ChatListV2Screen {
                 isHidden: false,
                 singlePeer: true,
                 parentController: self,
+                authorizePresentation: authorizePresentation,
                 transitionIn: {
                     return nil
                 },

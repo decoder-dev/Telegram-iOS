@@ -39,8 +39,15 @@ func openWebAppImpl(
     /// shimmers) and the `.requestInProgress` title panel is suppressed — two simultaneous progress
     /// indicators for one tap read as a bug. When nil, the panel behaves exactly as before, which is
     /// what surfaces with no inline affordance (reply keyboard, pinned-message panel) rely on.
-    progress: Promise<Bool>? = nil
+    progress: Promise<Bool>? = nil,
+    notificationPermit: ArchiveExternalPresentationPermit? = nil
 ) {
+    if let notificationPermit {
+        // This permit is deliberately only for the direct main mini-app
+        // notification route, not unrelated in-chat actions or payment flows.
+        guard source == .generic, simple, url.isEmpty, payload == nil, chatPeer == nil, !isOnramp,
+              notificationPermit.peerId == botPeer.id, notificationPermit.isCurrent(context: context) else { return }
+    }
     if context.isFrozen {
         parentController.push(context.sharedContext.makeAccountFreezeInfoScreen(context: context))
         return
@@ -125,6 +132,22 @@ func openWebAppImpl(
         }
     }
     
+    func afterNotificationPermit(_ action: @escaping () -> Void) {
+        if let notificationPermit {
+            let _ = (notificationPermit.validationSignal(context: context)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { allowed in
+                if allowed && notificationPermit.isCurrent(context: context) {
+                    action()
+                } else {
+                    updateProgress()
+                }
+            })
+        } else {
+            action()
+        }
+    }
+
     var botPeer = botPeer
     if case let .inline(bot) = source {
         botPeer = bot
@@ -149,8 +172,18 @@ func openWebAppImpl(
             }
         )
     }
-    let _ = botAppData.start(next: { [parentController] appSettings, noticed, attachMenuBots, attachMenuBot in
-        let openWebView: (Bool) -> Void = { [weak parentController] justInstalled in
+    let gatedBotAppData = botAppData
+    |> mapToSignal { data -> Signal<(BotAppSettings?, Bool, [AttachMenuBot], AttachMenuBot?), NoError> in
+        guard let notificationPermit else { return .single(data) }
+        return notificationPermit.validationSignal(context: context)
+        |> filter { allowed in
+            if !allowed { updateProgress() }
+            return allowed && notificationPermit.isCurrent(context: context)
+        }
+        |> map { _ in data }
+    }
+    let _ = gatedBotAppData.start(next: { [parentController] appSettings, noticed, attachMenuBots, attachMenuBot in
+        let openWebViewUnchecked: (Bool) -> Void = { [weak parentController] justInstalled in
             guard let parentController else {
                 return
             }
@@ -285,43 +318,50 @@ func openWebAppImpl(
                     updateProgress()
                 })
                 |> deliverOnMainQueue).start(next: { [weak parentController] result in
-                    guard let parentController else {
-                        return
-                    }
-                    var presentImpl: ((ViewController, Any?) -> Void)?
-                    let source: WebAppParameters.Source
-                    if isInline {
-                        source = .inline
-                    } else {
-                        source = url.isEmpty ? .generic : .simple
-                    }
-                    let params = WebAppParameters(source: source, peerId: chatPeer?.id ?? botId, botId: botId, botName: botName, botVerified: botVerified, botAddress: botPeer.addressName ?? "", appName: "", url: result.url, queryId: nil, payload: payload, buttonText: buttonText, keepAliveSignal: nil, forceHasSettings: false, fullSize: result.flags.contains(.fullSize), isFullscreen: result.flags.contains(.fullScreen), sameOrigin: result.flags.contains(.sameOrigin), appSettings: appSettings, isOnramp: isOnramp)
-                    let controller = standaloneWebAppController(context: context, updatedPresentationData: updatedPresentationData, params: params, threadId: threadId, openUrl: { [weak parentController] url, concealed, forceUpdate, commit in
-                        ChatControllerImpl.botOpenUrl(context: context, peerId: chatPeer?.id ?? botId, controller: parentController as? ChatControllerImpl, url: url, concealed: concealed, forceUpdate: forceUpdate, present: { c, a in
-                            presentImpl?(c, a)
-                        }, commit: commit)
-                    }, requestSwitchInline: { [weak parentController] query, chatTypes, completion in
-                        ChatControllerImpl.botRequestSwitchInline(context: context, controller: parentController as? ChatControllerImpl, peerId: chatPeer?.id ?? botId, botAddress: botAddress, query: query, chatTypes: chatTypes, completion: completion)
-                    }, getNavigationController: { [weak parentController] in
-                        var navigationController: NavigationController?
-                        if let parentController = parentController as? ChatControllerImpl {
-                            navigationController = parentController.effectiveNavigationController
+                    afterNotificationPermit { [weak parentController] in
+                        guard let parentController else {
+                            return
                         }
-                        return navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController)
-                    }, verifyAgeCompletion: verifyAgeCompletion)
-                    controller.navigationPresentation = .flatModal
-                    if let navigationController = parentController.navigationController as? NavigationController {
-                        willOpen()
-                        navigationController.pushViewController(controller, completion: opened)
-                    }
+                        var presentImpl: ((ViewController, Any?) -> Void)?
+                        let source: WebAppParameters.Source
+                        if isInline {
+                            source = .inline
+                        } else {
+                            source = url.isEmpty ? .generic : .simple
+                        }
+                        let params = WebAppParameters(source: source, peerId: chatPeer?.id ?? botId, botId: botId, botName: botName, botVerified: botVerified, botAddress: botPeer.addressName ?? "", appName: "", url: result.url, queryId: nil, payload: payload, buttonText: buttonText, keepAliveSignal: nil, forceHasSettings: false, fullSize: result.flags.contains(.fullSize), isFullscreen: result.flags.contains(.fullScreen), sameOrigin: result.flags.contains(.sameOrigin), appSettings: appSettings, isOnramp: isOnramp)
+                        let controller = standaloneWebAppController(context: context, updatedPresentationData: updatedPresentationData, params: params, threadId: threadId, openUrl: { [weak parentController] url, concealed, forceUpdate, commit in
+                            ChatControllerImpl.botOpenUrl(context: context, peerId: chatPeer?.id ?? botId, controller: parentController as? ChatControllerImpl, url: url, concealed: concealed, forceUpdate: forceUpdate, present: { c, a in
+                                presentImpl?(c, a)
+                            }, commit: commit)
+                        }, requestSwitchInline: { [weak parentController] query, chatTypes, completion in
+                            ChatControllerImpl.botRequestSwitchInline(context: context, controller: parentController as? ChatControllerImpl, peerId: chatPeer?.id ?? botId, botAddress: botAddress, query: query, chatTypes: chatTypes, completion: completion)
+                        }, getNavigationController: { [weak parentController] in
+                            var navigationController: NavigationController?
+                            if let parentController = parentController as? ChatControllerImpl {
+                                navigationController = parentController.effectiveNavigationController
+                            }
+                            return navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController)
+                        }, verifyAgeCompletion: verifyAgeCompletion)
+                        controller.navigationPresentation = .flatModal
+                        if let notificationPermit {
+                            markArchiveExternalPeerScoped(controller, peerId: notificationPermit.peerId)
+                        }
+                        if let navigationController = parentController.navigationController as? NavigationController {
+                            willOpen()
+                            navigationController.pushViewController(controller, completion: opened)
+                        }
                     
-                    presentImpl = { [weak controller] c, a in
-                        controller?.present(c, in: .window(.root), with: a)
+                        presentImpl = { [weak controller] c, a in
+                            controller?.present(c, in: .window(.root), with: a)
+                        }
                     }
                 }, error: { [weak parentController] error in
-                    if let parentController {
-                        parentController.present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                        })]), in: .window(.root))
+                    afterNotificationPermit { [weak parentController] in
+                        if let parentController {
+                            parentController.present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
+                            })]), in: .window(.root))
+                        }
                     }
                 }))
             } else {
@@ -388,6 +428,10 @@ func openWebAppImpl(
             }
         }
         
+        let openWebView: (Bool) -> Void = { justInstalled in
+            afterNotificationPermit { openWebViewUnchecked(justInstalled) }
+        }
+
         if isOnramp {
             openWebView(false)
             return
@@ -406,13 +450,16 @@ func openWebAppImpl(
             if let isAttachMenuBotInstalled {
                 if !isAttachMenuBotInstalled {
                     let controller = webAppTermsAlertController(context: context, updatedPresentationData: updatedPresentationData, completion: { allowWrite in
-                        let _ = ApplicationSpecificNotice.setBotGameNotice(accountManager: context.sharedContext.accountManager, peerId: botPeer.id).startStandalone()
-                        let _ = (context.engine.messages.addBotToAttachMenu(botId: botPeer.id, allowWrite: allowWrite)
-                        |> deliverOnMainQueue).startStandalone(error: { _ in
-                        }, completed: {
-                            openWebView(true)
-                        })
+                        afterNotificationPermit {
+                            let _ = ApplicationSpecificNotice.setBotGameNotice(accountManager: context.sharedContext.accountManager, peerId: botPeer.id).startStandalone()
+                            let _ = (context.engine.messages.addBotToAttachMenu(botId: botPeer.id, allowWrite: allowWrite)
+                            |> deliverOnMainQueue).startStandalone(error: { _ in
+                            }, completed: {
+                                openWebView(true)
+                            })
+                        }
                     })
+                    if let notificationPermit { markArchiveExternalPeerScoped(controller, peerId: notificationPermit.peerId) }
                     parentController.present(controller, in: .window(.root))
                 } else {
                     openWebView(false)
@@ -422,8 +469,10 @@ func openWebAppImpl(
                     openWebView(false)
                 } else {
                     let controller = webAppLaunchConfirmationController(context: context, updatedPresentationData: updatedPresentationData, peer: botPeer, completion: { _ in
-                        let _ = ApplicationSpecificNotice.setBotGameNotice(accountManager: context.sharedContext.accountManager, peerId: botPeer.id).startStandalone()
-                        openWebView(false)
+                        afterNotificationPermit {
+                            let _ = ApplicationSpecificNotice.setBotGameNotice(accountManager: context.sharedContext.accountManager, peerId: botPeer.id).startStandalone()
+                            openWebView(false)
+                        }
                     }, dismissedWithoutConfirmation: {
                         // The title panel's progress state is set before the confirmation is presented, and is
                         // otherwise only cleared once the web view request settles — which never happens here.
@@ -434,6 +483,7 @@ func openWebAppImpl(
                             context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: presentationData.strings.WebApp_LaunchTermsConfirmation_URL, forceExternal: false, presentationData: presentationData, navigationController: navigationController, dismissInput: {})
                         }
                     })
+                    if let notificationPermit { markArchiveExternalPeerScoped(controller, peerId: notificationPermit.peerId) }
                     parentController.present(controller, in: .window(.root))
                 }
             }

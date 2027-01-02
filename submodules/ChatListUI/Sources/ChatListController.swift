@@ -1684,9 +1684,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     }
                     return
                 }
+                let privacyEpoch = strongSelf.archivePrivacySearchEpoch
+                guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) else { return }
                 strongSelf.openMessageFromSearchDisposable.set((strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer)
                 |> deliverOnMainQueue).startStrict(next: { [weak strongSelf] actualPeer in
-                    if let strongSelf = strongSelf {
+                    if let strongSelf, strongSelf.archivePrivacySearchEpoch == privacyEpoch,
+                       ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) == generation {
                         if let navigationController = strongSelf.navigationController as? NavigationController {
                             var scrollToEndIfExists = false
                             if let layout = strongSelf.validLayout, case .regular = layout.metrics.widthClass {
@@ -1720,9 +1723,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     }
                     return
                 }
+                let privacyEpoch = strongSelf.archivePrivacySearchEpoch
+                guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) else { return }
                 let storedPeer = strongSelf.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer) |> map { _ -> Void in return Void() }
                 strongSelf.openMessageFromSearchDisposable.set((storedPeer |> deliverOnMainQueue).startStrict(completed: { [weak strongSelf] in
-                    if let strongSelf = strongSelf {
+                    if let strongSelf, strongSelf.archivePrivacySearchEpoch == privacyEpoch,
+                       ArchiveLockSession.shared.authorizationGeneration(accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) == generation {
                         if dismissSearch {
                             strongSelf.deactivateSearch(animated: true)
                         }
@@ -4429,7 +4435,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         })
     }
     
-    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32) {
+    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32, authorizePresentation: @escaping () -> Signal<Bool, NoError>) {
         let presentationData = self.presentationData
         let progressSignal = Signal<Never, NoError> { [weak self] subscriber in
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
@@ -4444,7 +4450,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         |> delay(0.8, queue: Queue.mainQueue())
         let progressDisposable = progressSignal.start()
         
-        let signal: Signal<Never, NoError> = self.context.engine.messages.peerStoriesAreReady(
+        let signal: Signal<Bool, NoError> = self.context.engine.messages.peerStoriesAreReady(
             id: peerId,
             minId: storyId
         )
@@ -4452,15 +4458,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         |> deliverOnMainQueue
         |> timeout(5.0, queue: .mainQueue(), alternate: .single(false))
         |> take(1)
-        |> ignoreValues
+        |> mapToSignal { ready -> Signal<Bool, NoError> in
+            return ready ? authorizePresentation() : .single(false)
+        }
         |> afterDisposed {
             Queue.mainQueue().async {
                 progressDisposable.dispose()
             }
         }
         
-        self.sharedOpenStoryProgressDisposable.set((signal |> deliverOnMainQueue).startStrict(completed: { [weak self] in
-            guard let self else {
+        self.sharedOpenStoryProgressDisposable.set((signal |> deliverOnMainQueue).startStrict(next: { [weak self] allowed in
+            guard let self, allowed else {
                 return
             }
             StoryContainerScreen.openPeerStoriesCustom(
@@ -4470,6 +4478,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 isHidden: false,
                 singlePeer: true,
                 parentController: self,
+                authorizePresentation: authorizePresentation,
                 transitionIn: {
                     return nil
                 },
@@ -4877,15 +4886,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
         
     private var isActivatingSearch = false
+    private var archivePrivacySearchEpoch: UInt64 = 0
     func activateSearch(filter: ChatListSearchFilter = .chats, query: String? = nil, skipScrolling: Bool = false, searchContentNode: NavigationBarSearchContentNode?) {
+        let privacyEpoch = self.archivePrivacySearchEpoch
         Task { @MainActor [weak self] in
-            guard let self else {
-                return
-            }
-
+            guard let self, self.archivePrivacySearchEpoch == privacyEpoch else { return }
             guard !self.isActivatingSearch else { return }
             self.isActivatingSearch = true
-            defer { self.isActivatingSearch = false }
+            defer {
+                if self.archivePrivacySearchEpoch == privacyEpoch { self.isActivatingSearch = false }
+            }
             
             if let storyTooltip = self.storyTooltip {
                 storyTooltip.dismiss()
@@ -4898,6 +4908,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             
             if self.chatListDisplayNode.searchDisplayController == nil {            
                 let (_, _) = await combineLatest(self.chatListDisplayNode.mainContainerNode.currentItemNode.contentsReady |> take(1), self.context.account.postbox.tailChatListView(groupId: .root, count: 16, summaryComponents: ChatListEntrySummaryComponents()) |> take(1)).get()
+                guard self.archivePrivacySearchEpoch == privacyEpoch else { return }
 
                 do {
                     // The chat side list searches one chat: no global tabs.
@@ -4908,11 +4919,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     if case let .forum(peerId) = self.location {
                         forumPeer = await self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
                     }
+                    guard self.archivePrivacySearchEpoch == privacyEpoch else { return }
                     // Opened from a topic icon tag, the search shows its topics rather than ask for a query (the
                     // search's node takes the pending tag as it is made).
                     let focusesInput = filter != .downloads && self.sideListSelectedTopicIconFileId == nil
                     
                     if let filterContainerNodeAndActivate = await self.chatListDisplayNode.activateSearch(placeholderNode: searchContentNode?.placeholderNode, displaySearchFilters: displaySearchFilters, forumPeer: forumPeer, hasDownloads: self.hasDownloads, initialFilter: filter, navigationController: self.navigationController as? NavigationController, searchBarIsExternal: false) {
+                        guard self.archivePrivacySearchEpoch == privacyEpoch else { return }
                         let activate = filterContainerNodeAndActivate
                         
                         activate(focusesInput)
@@ -5001,6 +5014,23 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
     }
     
+    public var hasArchivePrivacyTransientContent: Bool {
+        return self.isSearchActive || self.isActivatingSearch || self.pendingSecondaryContext != nil
+            || self.secondaryContext != nil || self.chatListDisplayNode.hasArchivePrivacyTransientContent
+    }
+
+    public func retireArchivePrivacyTransientContent() {
+        self.archivePrivacySearchEpoch &+= 1
+        self.openMessageFromSearchDisposable.set(nil)
+        self.isActivatingSearch = false
+        self.pendingSecondaryContext = nil
+        if self.isSearchActive || !self.displayNavigationBar { self.deactivateSearch(animated: false) }
+        if self.secondaryContext != nil || self.chatListDisplayNode.inlineStackContainerNode != nil {
+            self.setInlineChatList(location: nil, animated: false)
+        }
+        self.chatListDisplayNode.retireArchivePrivacyTransientContent()
+    }
+
     public func activateCompose() {
         self.composePressed()
     }

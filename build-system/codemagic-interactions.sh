@@ -39,6 +39,8 @@ case "${BANANA_QA_SCOPE:-release}" in
   gift) scope_args=(--gift) ;;
   signature) scope_args=(--signature) ;;
   archive-containment) scope_args=(--archive-containment) ;;
+  archive-settings-legacy-lock) scope_args=(--archive-settings-legacy-lock) ;;
+  archive-settings-lock) scope_args=(--archive-settings-lock) ;;
   archive-containment-tablet) scope_args=(--archive-containment-tablet) ;;
   signature-layout) scope_args=(--signature-layout) ;;
   round-video) scope_args=(--scenarios round_video_playback) ;;

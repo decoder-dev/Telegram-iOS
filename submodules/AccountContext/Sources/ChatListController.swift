@@ -22,6 +22,11 @@ public protocol ChatListController: ViewController {
     var isSearchActive: Bool { get }
     func activateSearch(filter: ChatListSearchFilter, query: String?)
     func deactivateSearch(animated: Bool)
+    /// Explicit privacy transition: cancel pending activations and immediately
+    /// retire live/departing search and inline presentations. The actual
+    /// attached visual/AX state, not an activity flag, is the acknowledgement.
+    func retireArchivePrivacyTransientContent()
+    var hasArchivePrivacyTransientContent: Bool { get }
     func activateCompose()
     func maybeAskForPeerChatRemoval(peer: EngineRenderedPeer, joined: Bool, deleteGloballyIfPossible: Bool, completion: @escaping (Bool) -> Void, removed: @escaping () -> Void)
     
@@ -30,7 +35,7 @@ public protocol ChatListController: ViewController {
     func navigateToFolder(folderId: Int32, completion: @escaping () -> Void)
     
     func openStories(peerId: EnginePeer.Id)
-    func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32)
+    func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32, authorizePresentation: @escaping () -> Signal<Bool, NoError>)
     
     func resetForumStackIfOpen()
     

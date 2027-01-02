@@ -7,7 +7,7 @@ import json
 root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / 'submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift').read_text()
 session = source[source.index('public enum ArchiveFolderPresentation'):source.index('public func updateChatArchiveSettings')]
-settings = source[source.index('public struct ChatArchiveSettings'):source.index('public enum ArchiveFolderPresentation')]
+settings = source[source.index('public struct ArchivePendingCredential'):source.index('public enum ArchiveFolderPresentation')]
 coding_key = (root / 'submodules/TelegramCore/Sources/TelegramEngine/Utils/StringCodingKey.swift').read_text()
 # The background relock in the session also closes the hidden accounts, so their session is compiled with it.
 hidden_source = (root / 'submodules/TelegramUIPreferences/Sources/HiddenAccountsSession.swift').read_text()

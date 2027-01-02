@@ -22,6 +22,46 @@ private func listSearchBarFrame(navigationBarFrame: CGRect, fieldStyle: SearchBa
     return navigationBarFrame
 }
 
+/// A weak receipt for all actual search presentation roots. The search
+/// controller may be released while its UIKit/ASDisplayNode dismissal is
+/// still animating; retirement must retain no searches or private queries.
+public final class SearchPrivacyPresentation {
+    private final class Reference {
+        weak var node: ASDisplayNode?
+        init(_ node: ASDisplayNode) { self.node = node }
+    }
+    private let nodes: [Reference]
+
+    fileprivate init(nodes: [ASDisplayNode]) {
+        self.nodes = nodes.map(Reference.init)
+    }
+
+    public var isAttached: Bool {
+        self.nodes.contains { reference in
+            guard let node = reference.node else { return false }
+            return node.supernode != nil || (node.isNodeLoaded && node.view.superview != nil)
+        }
+    }
+
+    public func retire() {
+        for reference in self.nodes {
+            guard let node = reference.node else { continue }
+            node.isHidden = true
+            node.accessibilityElementsHidden = true
+            node.isUserInteractionEnabled = false
+            if node.isNodeLoaded {
+                node.view.endEditing(true)
+                node.layer.removeAllAnimations()
+            }
+            if node.supernode != nil {
+                node.removeFromSupernode()
+            } else if node.isNodeLoaded {
+                node.view.removeFromSuperview()
+            }
+        }
+    }
+}
+
 public final class SearchDisplayController {
     private final class BackgroundNode: ASDisplayNode {
         var isTransparent: Bool = false
@@ -352,6 +392,20 @@ public final class SearchDisplayController {
         }
     }
     
+    public func privacyPresentation() -> SearchPrivacyPresentation {
+        var nodes: [ASDisplayNode] = [self.contentNode, self.backgroundNode]
+        if !self.searchBarIsExternal, let searchBar = self.searchBar { nodes.append(searchBar) }
+        return SearchPrivacyPresentation(nodes: nodes)
+    }
+
+    public func retireForArchivePrivacy() {
+        self.isDeactivating = true
+        self.isSearchingDisposable?.dispose()
+        self.isSearchingDisposable = nil
+        self.searchBar?.deactivate(clear: false)
+        self.privacyPresentation().retire()
+    }
+
     public func deactivate(placeholder: SearchBarPlaceholderNode?, animated: Bool = true, completion: (() -> Void)? = nil) {
         self.isDeactivating = true
         self.isSearchingDisposable?.dispose()

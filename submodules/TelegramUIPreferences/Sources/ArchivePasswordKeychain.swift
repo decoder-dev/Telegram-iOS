@@ -62,14 +62,26 @@ public enum ArchivePasswordKeychain {
     /// First enrollment may only add a genuinely absent item. A generic
     /// update would let an obsolete setup prompt overwrite an existing lock.
     /// Return the exact salted verifier only after the atomic Keychain add.
+    public static func prepareCredentialVerifier(password: String) -> String? {
+        return makePBKDF2StoredBlob(password: password)
+    }
+
     public static func storeNewPassword(password: String, peerId: EnginePeer.Id) -> String? {
-        guard let blob = makePBKDF2StoredBlob(password: password) else { return nil }
+        guard let blob = prepareCredentialVerifier(password: password),
+              installPreparedCredentialVerifier(blob, peerId: peerId, initialEnrollment: true) else { return nil }
+        return blob
+    }
+
+    /// Install exactly the PBKDF2 verifier identified by the durable pending
+    /// marker. The first enrollment remains a strict atomic add.
+    public static func installPreparedCredentialVerifier(_ blob: String, peerId: EnginePeer.Id, initialEnrollment: Bool) -> Bool {
+        guard isStrongVerifier(blob) else { return false }
+        if !initialEnrollment { return storeHash(blob, peerId: peerId) }
         var query = self.query(peerId: peerId)
         // No negative inference from a failed data/verifier read.
-        guard SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound else { return nil }
+        guard SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound else { return false }
         query[kSecValueData as String] = Data(blob.utf8)
-        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { return nil }
-        return blob
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 
     /// Hash and store a plaintext password with PBKDF2-HMAC-SHA256 and a random per-password salt.

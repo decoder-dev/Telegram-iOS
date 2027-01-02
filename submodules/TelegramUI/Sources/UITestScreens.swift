@@ -35,6 +35,28 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     let context = applicationContext.context
     let rootController = applicationContext.rootController
 #if targetEnvironment(simulator)
+    // QA setup on a newly created, isolated phone. Use exactly the persisted
+    // Debug Settings "Chat list: legacy screen [Restart App]" preference.
+    // Do not replace a controller or manufacture the renderer proof: the
+    // independent next process must select the actual root and report it.
+    if screen == "qa-prepare-legacy-archive-root" {
+        guard arguments.contains("--ui-test-keep-data"),
+              let requested = arguments.firstIndex(of: "--ui-test-owned-archive-udid"), requested + 1 < arguments.count,
+              let ownedDevice = UUID(uuidString: arguments[requested + 1]),
+              let currentDevice = ProcessInfo.processInfo.environment["SIMULATOR_UDID"].flatMap({ UUID(uuidString: $0) }),
+              currentDevice == ownedDevice,
+              context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)) else { return }
+        let _ = (updateExperimentalUISettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+            var updated = current
+            updated.chatListLegacy = true
+            return updated
+        }) |> deliverOnMainQueue).startStandalone(completed: {
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? Data(ownedDevice.uuidString.utf8).write(to: documents.appendingPathComponent("ui-test-legacy-archive-prepared"), options: .atomic)
+            }
+        })
+        return
+    }
     // Only the disposable synthetic account requests this observation. It does
     // not select a renderer or change any experimental setting: it identifies
     // the actual root tab's attached view and chat-list controller instance.

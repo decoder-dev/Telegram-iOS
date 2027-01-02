@@ -14,9 +14,14 @@ target_start = settings_source.index('    public func withUpdatedLockTargets(')
 target_end = settings_source.index('    public func withUpdatedIndividualLock(', target_start)
 assert fixtures.count('// INSERT_PRODUCTION_TARGET_NORMALIZATION') == 1
 fixtures = fixtures.replace('    // INSERT_PRODUCTION_TARGET_NORMALIZATION', settings_source[target_start:target_end].replace('public func', 'func', 1).rstrip())
+pending_start = settings_source.index('public struct ArchivePendingCredential')
+pending_end = settings_source.index('public struct ChatArchiveSettings', pending_start)
+fixtures = fixtures.replace('// INSERT_PRODUCTION_PENDING_CREDENTIAL', settings_source[pending_start:pending_end].replace('public ', ''))
 # Compile the real replacement and persistence code rather than an always-successful stub.
-replacement_start = source.index('public func setArchivePassword(')
+replacement_start = source.index('private var archiveCredentialReservationsInFlight:')
 replacement_end = source.index('/// Recovery for a password', replacement_start)
+change_start = source.index('public func changeArchivePassword(')
+change_end = source.index('/// Toggle per-account Face ID', change_start)
 tests = '''
 let context = AccountContext()
 var successes = 0
@@ -245,7 +250,9 @@ let revision = ArchiveProtectionPresentationFence.active
 mockSession.accountId = 2
 mockSession.authorizationGeneration += 1
 pendingArchiveWrites.removeFirst()()
-precondition(delayedResult == false && commitCovers == 0)
+precondition(delayedResult == false && commitCovers == 1 && pendingProtectedCloses.count == 1)
+pendingProtectedCloses.removeFirst()() // native retirement proof, not the stale callback
+precondition(commitCovers == 0)
 precondition(archiveSettings.isPasswordConfigured && archiveSettings.protectionPresentationRevision == revision)
 precondition(ArchiveProtectionPresentationFence.active == revision && mockSession.unlockCount == originalUnlockCount)
 mockSession.accountId = 1
@@ -288,6 +295,9 @@ ArchivePasswordKeychain.stored = nil
 unreadableProtectionSettings = true
 rejectedInitialSetup()
 unreadableProtectionSettings = false
+unavailableCommitCover = true
+rejectedInitialSetup()
+unavailableCommitCover = false
 var preReadStale: Bool? = nil
 delayProtectionSettings = true
 let beforeReadFence = ArchiveProtectionPresentationFence.active
@@ -302,6 +312,39 @@ precondition(ArchiveProtectionPresentationFence.active == beforeReadFence && act
 mockSession.accountId = 1
 mockSession.authorizationGeneration += 1
 delayProtectionSettings = false
+// A root can retire before either asynchronous stage returns. Neither
+// retirement nor the bounded mirror timeout may replay a credential write.
+archiveSettings=ChatArchiveSettings(isPasswordConfigured:false,passwordVerifier:nil)
+ArchivePasswordKeychain.stored=nil
+ArchivePasswordKeychain.backup=nil
+var preRetireResults:[Bool]=[]
+delayProtectionSettings=true
+setArchivePassword(context:context,expectedGeneration:mockSession.authorizationGeneration,unlockSession:false,present:{_ in},completion:{preRetireResults.append($0)})
+submit("not-written");Queue.drain();submit("not-written");Queue.drain()
+precondition(commitCovers == 1 && pendingProtectionReads.count == 1 && ArchivePasswordKeychain.stored == nil)
+mockSession.accountId=2;mockSession.authorizationGeneration += 1
+lastCommitCover?.simulateRetiredRoot()
+precondition(commitCovers == 0 && preRetireResults == [false])
+pendingProtectionReads.removeFirst()()
+precondition(preRetireResults == [false] && ArchivePasswordKeychain.stored == nil)
+mockSession.accountId=1;mockSession.authorizationGeneration += 1
+delayProtectionSettings=false
+delayArchiveWrites=true
+var postRetireResults:[Bool]=[]
+setArchivePassword(context:context,expectedGeneration:mockSession.authorizationGeneration,unlockSession:false,present:{_ in},completion:{postRetireResults.append($0)})
+submit("write-once");Queue.drain();submit("write-once");Queue.drain()
+precondition(commitCovers == 1 && pendingArchiveWrites.count == 1 && ArchivePasswordKeychain.stored == "write-once")
+precondition(lastCommitCover?.hasRecovery == true && postRetireResults.isEmpty)
+lastCommitCover?.simulateRetry()
+precondition(commitCovers == 1 && pendingArchiveWrites.count == 1 && postRetireResults.isEmpty)
+mockSession.accountId=2;mockSession.authorizationGeneration += 1
+lastCommitCover?.simulateRetiredRoot()
+precondition(commitCovers == 0 && postRetireResults == [false] && pendingArchiveWrites.count == 1)
+pendingArchiveWrites.removeFirst()()
+precondition(archiveSettings.isPasswordConfigured && ArchivePasswordKeychain.stored == "write-once" && postRetireResults == [false])
+mockSession.accountId=1;mockSession.authorizationGeneration += 1
+delayArchiveWrites=false
+print("Pending read retirement cancels only before Keychain; pending mirror retry/retirement preserves one durable write and one terminal result: passed")
 print("Credential confirmation waits for durable policy; exact presentation fence survives account switch and rolls back storage failure: passed")
 
 // Start with the actual retained target flags left by removing the first
@@ -323,8 +366,370 @@ for (oldArchive, oldSaved, expectedArchive, expectedSaved) in [
     precondition(archiveSettings.protectionPresentationRevision == ArchiveProtectionPresentationFence.active)
 }
 print("Fresh generic enrollment normalizes only an empty target set; valid prior scopes and existing individual/owner behavior preserved: passed")
+
+// Actual recording repro: enroll from Archive settings while the existing
+// protected destination still lives on the native navigation stack. The
+// exact production default must not unlock; status success is durable, cover
+// remains until the independently verified native close boundary completes.
+archiveSettings = ChatArchiveSettings(isPasswordConfigured:false,passwordVerifier:nil)
+ArchivePasswordKeychain.stored=nil
+ArchivePasswordKeychain.backup=nil
+let enrollmentUnlockCount=mockSession.unlockCount
+delayProtectedClose=true
+var settingsResult:Bool?=nil
+setArchivePassword(context:context,unlockSession:false,requiresUnconfigured:true,closeProtectedScreensOnSuccess:true,present:{_ in},completion:{settingsResult=$0})
+submit("settings-new");Queue.drain();submit("settings-new");Queue.drain()
+precondition(settingsResult == true && archiveSettings.isPasswordConfigured && ArchivePasswordKeychain.stored == "settings-new")
+precondition(mockSession.unlockCount == enrollmentUnlockCount, "Setting a password must not open Archive")
+precondition(commitCovers == 1 && pendingProtectedCloses.count == 1)
+precondition(protectedCloseReceipts.last! == archiveSettings.protectionPresentationRevision)
+pendingProtectedCloses.removeFirst()()
+precondition(commitCovers == 0)
+delayProtectedClose=false
+
+// A setting can only be closed/locked or authorized for recovery; inconsistent
+// arguments must not present any password alert or write a credential.
+var invalidClose:Bool?=nil
+setArchivePassword(context:context,unlockSession:true,requiresUnconfigured:false,closeProtectedScreensOnSuccess:true,present:{_ in},completion:{invalidClose=$0})
+precondition(invalidClose == false && presented.isEmpty && ArchivePasswordKeychain.stored == "settings-new")
+var invalidEnrollment:Bool?=nil
+setArchivePassword(context:context,unlockSession:true,requiresUnconfigured:true,present:{_ in},completion:{invalidEnrollment=$0})
+precondition(invalidEnrollment == false && presented.isEmpty && ArchivePasswordKeychain.stored == "settings-new")
+
+
+// Change uses exact same durable scoped verifier write only after proving the
+// old password, leaves no old verifier valid, and does not unlock the Archive.
+var changedResult:Bool?=nil
+changeArchivePassword(context:context,present:{_ in},completion:{changedResult=$0})
+submit("settings-new");Queue.drain()
+submit("changed-new");Queue.drain();submit("changed-new");Queue.drain()
+precondition(changedResult == true && ArchivePasswordKeychain.stored == "changed-new")
+precondition(ArchivePasswordKeychain.backup == "changed-new" && !ArchivePasswordKeychain.matchesPassword("settings-new",peerId:1))
+precondition(mockSession.unlockCount == enrollmentUnlockCount && commitCovers == 0)
+var staleChange:Bool?=nil
+changeArchivePassword(context:context,present:{_ in},completion:{staleChange=$0})
+submit("changed-new")
+mockSession.authorizationGeneration += 1
+Queue.drain()
+precondition(staleChange == false && presented.isEmpty && ArchivePasswordKeychain.stored == "changed-new")
+print("Settings enrollment and authenticated change preserve locked session, exact receipt and cover; stale change denied: passed")
+
+// Hold the reservation write before the Keychain side effect; its exact
+// committed pending UUID is observable from another reader before install.
+archiveSettings = ChatArchiveSettings(isPasswordConfigured:false,passwordVerifier:nil)
+ArchivePasswordKeychain.stored = nil; ArchivePasswordKeychain.backup = nil
+var pendingResult: Bool? = nil
+delayCredentialReservation = true
+setArchivePassword(context:context,expectedGeneration:mockSession.authorizationGeneration,unlockSession:false,present:{_ in},completion:{pendingResult=$0})
+submit("reserved-only");Queue.drain();submit("reserved-only")
+while pendingCredentialReservations.isEmpty && !Queue.callbacks.isEmpty { Queue.callbacks.removeFirst()() }
+precondition(ArchivePasswordKeychain.stored == nil && pendingCredentialReservations.count == 1 && pendingResult == nil)
+delayCredentialReservation = false
+pendingCredentialReservations.removeFirst()()
+Queue.drain()
+precondition(ArchivePasswordKeychain.stored == "reserved-only" && archiveSettings.pendingCredentialRevision == nil && pendingResult == true)
+print("Durable reservation precedes Keychain, exact mirror clears reservation: passed")
+
+// Process-restart model: the registry is gone but durable intent and Keychain
+// remain independently. Exact new fingerprint commits, exact old absence
+// rolls back, and an unrelated verifier cannot clear the reservation.
+var interrupted = ChatArchiveSettings(isPasswordConfigured:false,passwordVerifier:nil)
+let interruptedPlan = ArchivePendingCredential(revision: UUID().uuidString, verifierFingerprint: archivePasswordHash("interrupted-new"), previousVerifierFingerprint:nil, previousKeychainAbsent:true, initialEnrollment:true, firstLockedPeerId:42, biometricsDomainState:nil)
+interrupted.pendingCredential = interruptedPlan
+archiveSettings = interrupted
+ArchivePasswordKeychain.stored = "interrupted-new"
+reconcileDurableArchiveCredential(context:context,settings:interrupted,generation:mockSession.authorizationGeneration,isCurrentRoot:{true})
+precondition(archiveSettings.pendingCredentialRevision == nil && archiveSettings.isPasswordConfigured && archiveSettings.individuallyLockedPeers == [42])
+precondition(!archiveSettings.locksArchive && !archiveSettings.locksSavedMessages)
+archiveSettings = interrupted
+ArchivePasswordKeychain.stored = nil
+reconcileDurableArchiveCredential(context:context,settings:interrupted,generation:mockSession.authorizationGeneration,isCurrentRoot:{true})
+precondition(archiveSettings.pendingCredentialRevision == nil && !archiveSettings.isPasswordConfigured)
+archiveSettings = interrupted
+ArchivePasswordKeychain.stored = "other-verifier"
+reconcileDurableArchiveCredential(context:context,settings:interrupted,generation:mockSession.authorizationGeneration,isCurrentRoot:{true})
+precondition(archiveSettings.pendingCredentialRevision == interruptedPlan.revision && !archiveSettings.isPasswordConfigured)
+ArchivePasswordKeychain.stored = "interrupted-new"
+reconcileDurableArchiveCredential(context:context,settings:interrupted,generation:mockSession.authorizationGeneration-1,isCurrentRoot:{true})
+precondition(archiveSettings.pendingCredentialRevision == interruptedPlan.revision)
+reconcileDurableArchiveCredential(context:context,settings:interrupted,generation:mockSession.authorizationGeneration,isCurrentRoot:{false})
+precondition(archiveSettings.pendingCredentialRevision == interruptedPlan.revision)
+print("Restart reconciliation: exact new/old, unknown, stale and detached owner gates passed")
+
+// A failed OS return with neither the expected prepared verifier nor the
+// provably unchanged prior item is ambiguous, not a safe marker rollback.
+archiveSettings = ChatArchiveSettings(isPasswordConfigured:false,passwordVerifier:nil)
+ArchivePasswordKeychain.stored = nil; ArchivePasswordKeychain.backup = nil
+ArchivePasswordKeychain.indeterminatePreparedInstall = true
+var unknownInstallResult: Bool?=nil
+setArchivePassword(context:context,expectedGeneration:mockSession.authorizationGeneration,unlockSession:false,present:{_ in},completion:{unknownInstallResult=$0})
+submit("unknown-install");Queue.drain();submit("unknown-install");Queue.drain()
+precondition(archiveSettings.pendingCredentialRevision != nil && unknownInstallResult == nil)
+precondition(commitCovers == 1 && lastCommitCover?.hasRecovery == true)
+let uncertainRevision = archiveSettings.pendingCredentialRevision
+lastCommitCover?.simulateRetry()
+precondition(archiveSettings.pendingCredentialRevision == uncertainRevision && unknownInstallResult == nil && commitCovers == 1)
+ArchivePasswordKeychain.indeterminatePreparedInstall = false
+ArchivePasswordKeychain.stored = nil // actual old absence finally proven
+lastCommitCover?.simulateRetry()
+Queue.drain()
+precondition(archiveSettings.pendingCredentialRevision == nil && !archiveSettings.isPasswordConfigured && commitCovers == 0 && unknownInstallResult != true)
+print("Ambiguous failed Keychain result keeps exact marker and cover until proven old state: passed")
+
 '''
 with tempfile.TemporaryDirectory(prefix='archive-password-flow-') as tmp:
     path = pathlib.Path(tmp) / 'main.swift'
-    path.write_text(fixtures + '\n' + source[start:end] + '\n' + source[replacement_start:replacement_end] + '\n' + tests, encoding='utf-8')
+    path.write_text(fixtures + '\n' + source[start:end] + '\n' + source[replacement_start:replacement_end] + '\n' + source[change_start:change_end] + '\n' + tests, encoding='utf-8')
     subprocess.run(['swift', str(path)], check=True)
+
+# Execute the exact durable CAS writer and the exact policy identity with a
+# transaction/delivery fixture. A held main callback cannot delay either
+# invalidation edge: the first precedes mutation and the second follows commit.
+# This is a boundary-order witness, not SQLite or real Darwin IPC evidence.
+writer_start = source.index("private func archiveProtectionIdentityMatches(")
+writer_end = source.index("/// The credentials remain process-local", writer_start)
+boundary_fixtures = r'''
+import Foundation
+typealias NoError = Never
+typealias PeerId = Int64
+struct ChatArchiveSettings: Equatable {
+    var isPasswordConfigured = false
+    var passwordVerifier: String? = nil
+    var legacyLockPasswordHash: String? = nil
+    var locksArchive = true
+    var locksSavedMessages = true
+    var individuallyLockedPeers: Set<Int64> = []
+    var protectionPresentationRevision: String? = nil
+    var pendingCredential: String? = nil
+    static let `default` = ChatArchiveSettings()
+}
+var events: [String] = []
+enum SharePresentationBoundary {
+    static func invalidate() { events.append("invalidate") }
+}
+struct AuthorizedAccountState { let peerId: PeerId }
+struct EnginePreferencesEntry {
+    let value: ChatArchiveSettings?
+    init(_ value: ChatArchiveSettings?) { self.value = value }
+    func get<T>(_ type: T.Type) -> T? { value as? T }
+}
+enum ApplicationSpecificPreferencesKeys { static let chatArchiveSettings = 1 }
+final class Transaction {
+    var value: EnginePreferencesEntry?
+    var state: Any = AuthorizedAccountState(peerId: 77)
+    func getState() -> Any { state }
+    func getPreferencesEntry(key: Int) -> EnginePreferencesEntry? { value }
+    func updatePreferencesEntry(key: Int, _ f: (EnginePreferencesEntry?) -> EnginePreferencesEntry?) {
+        events.append("mutate")
+        value = f(value)
+    }
+}
+struct Signal<T, E: Error> { let value: T }
+infix operator |> : AdditionPrecedence
+func |> <T, U>(value: T, f: (T) -> U) -> U { f(value) }
+func map<T, U>(_ f: @escaping (T) -> U) -> (Signal<T, NoError>) -> Signal<U, NoError> {
+    { signal in Signal(value: f(signal.value)) }
+}
+final class Postbox {
+    let tx = Transaction()
+    func transaction<T>(_ body: (Transaction) -> T) -> Signal<T, NoError> {
+        events.append("begin")
+        let result = body(tx)
+        events.append("commit")
+        return Signal(value: result)
+    }
+}
+struct Account { let postbox = Postbox(); let peerId: PeerId = 77 }
+final class AccountContext { let account = Account() }
+'''
+boundary_tests = r'''
+let context2 = AccountContext()
+var reserved2 = ChatArchiveSettings.default
+reserved2.pendingCredential = "synthetic-uuid"
+let result = writeArchiveCredentialMirror(context: context2, confirmed: .default) { _ in reserved2 }
+var deliveredOnMain = false
+let heldMain: () -> Void = { deliveredOnMain = result.value }
+precondition(!deliveredOnMain)
+precondition(events == ["begin", "invalidate", "mutate", "commit", "invalidate"])
+precondition(context2.account.postbox.tx.value?.value?.pendingCredential == "synthetic-uuid")
+heldMain()
+precondition(deliveredOnMain)
+events = []
+let stale = writeArchiveCredentialMirror(context: context2, confirmed: .default) { _ in .default }
+precondition(!stale.value && events == ["begin", "commit"])
+precondition(context2.account.postbox.tx.value?.value?.pendingCredential == "synthetic-uuid")
+events = []
+context2.account.postbox.tx.state = AuthorizedAccountState(peerId: 88)
+let wrongAccount = writeArchiveCredentialMirror(context: context2, confirmed: reserved2) { _ in .default }
+precondition(!wrongAccount.value && events == ["begin", "commit"])
+events = []
+context2.account.postbox.tx.state = AuthorizedAccountState(peerId:77)
+context2.account.postbox.tx.value = EnginePreferencesEntry(nil)
+let malformed = writeArchiveCredentialMirror(context: context2, confirmed: .default) { _ in .default }
+precondition(!malformed.value && events == ["begin", "commit"])
+print("Exact CAS Share invalidation precedes mutate and follows commit, independent of held main callback; stale/wrong/malformed writer denied")
+'''
+with tempfile.TemporaryDirectory(prefix="archive-pending-boundary-") as directory:
+    path = pathlib.Path(directory) / "main.swift"
+    path.write_text(boundary_fixtures + source[writer_start:writer_end] + boundary_tests)
+    subprocess.run(["swift", str(path)], check=True)
+
+# Execute the exact root storage gate with controllable preference observation,
+# fresh read completion and a retirement acknowledgement boundary. No UIKit or
+# native mount is claimed; this catches premature lease release, default-on-
+# corrupt, pre-read/old-root races, and missing pending recovery wiring.
+gate_start = source.index("private func observeArchiveStorePresentationGate(")
+gate_end = source.index("/// Retired windows may leave a durable-but-not-renderable receipt.", gate_start)
+gate_fixtures = r'''
+import Foundation
+typealias NoError = Never
+protocol Disposable { func dispose() }
+final class ActionDisposable: Disposable {
+    let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action }
+    func dispose() { action() }
+}
+infix operator |> : AdditionPrecedence
+func |> <T,U>(value: T, f: (T)->U)->U { f(value) }
+func deliverOnMainQueue<T>(_ stream: Stream<T>)->Stream<T> { stream }
+final class Stream<T> {
+    var value: T
+    var subscriber: ((T)->Void)?
+    init(_ value: T) { self.value = value }
+    func startStrict(next: @escaping (T)->Void)->Disposable {
+        self.subscriber=next
+        next(value)
+        return ActionDisposable { self.subscriber=nil }
+    }
+    func emit(_ value: T) { self.value=value; subscriber?(value) }
+}
+struct ChatArchiveSettings {
+    var isPasswordConfigured=false
+    var passwordVerifier: String?=nil
+    var legacyLockPasswordHash: String?=nil
+    var individuallyLockedPeers: Set<Int64>=[]
+    var protectionPresentationRevision: String?=nil
+    var pendingCredentialRevision: String?=nil
+    static let `default`=ChatArchiveSettings()
+}
+struct Entry {
+    let value: ChatArchiveSettings?
+    init(_ value: ChatArchiveSettings?) { self.value=value }
+    func get<T>(_ type: T.Type)->T? { value as? T }
+}
+enum ApplicationSpecificPreferencesKeys { static let chatArchiveSettings=1 }
+enum TelegramEngine { enum EngineData { enum Item { enum Configuration {
+    struct ApplicationSpecificPreference { let key: Int }
+}}}}
+final class EngineData {
+    let stream=Stream<Entry?>(nil)
+    func subscribe(_ value: TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference)->Stream<Entry?> { stream }
+}
+final class Engine { let data=EngineData() }
+final class NavigationController {}
+final class Window { var viewController: AnyObject?=NavigationController() }
+final class SharedContext { let mainWindow: Window?=Window() }
+struct RecordID { let int64:Int64=1 }
+struct Account { let id=RecordID(); let peerId:Int64=7 }
+final class AccountContext { let account=Account(); let sharedContext=SharedContext(); let engine=Engine() }
+final class ArchiveLockSession {
+    static let shared=ArchiveLockSession()
+    func authorizationGeneration(accountId:Int64, accountPeerId:Int64)->UInt64? { 10 }
+}
+enum ArchivePasswordKeychain {
+    static var absent=true
+    static func definitelyAbsentForVisibleExport(peerId:Int64)->Bool { absent }
+}
+var archiveCredentialReservationsInFlight: [Int64:String]=[:]
+var covers=0
+var last: ArchiveProtectionCommitCover?
+var closes=0
+var reconciles=0
+final class ArchiveProtectionCommitCover {
+    private(set) var isHeld=true
+    var retired=false
+    var retirement:(()->Void)?
+    var retry:(()->Void)?
+    init(window:Window,root:NavigationController,context:AccountContext) { covers+=1; last=self }
+    func release() { guard isHeld else{return}; isHeld=false; covers-=1; retirement=nil; retry=nil }
+    func watchPendingRetirement(_ action:(()->Void)?) { retirement=action }
+    func originalAccountRetired(accountId:Int64,accountPeerId:Int64)->Bool { retired }
+    func waitForRecovery(_ action:@escaping ()->Void) { retry=action }
+    func acknowledgeRetired() { retired=true; retirement?() }
+    func retryNow() { let action=retry; retry=nil; action?() }
+}
+var reads:[(ChatArchiveSettings?)->Void]=[]
+func readArchiveProtectionSettingsForConfirmation(context:AccountContext,completion:@escaping(ChatArchiveSettings?)->Void) { reads.append(completion) }
+func reconcileDurableArchiveCredential(context:AccountContext,settings:ChatArchiveSettings,generation:UInt64,isCurrentRoot:@escaping()->Bool) { precondition(isCurrentRoot()); reconciles+=1 }
+func closeArchiveProtectedPresentationAfterCommit(context:AccountContext,expectedRevision:String?,expectedGeneration:UInt64,cover:ArchiveProtectionCommitCover) {
+    precondition(expectedGeneration == 10 && cover.isHeld)
+    closes+=1
+    cover.release()
+}
+'''
+gate_tests = r'''
+let gateContext=AccountContext()
+var rootIsCurrent=true
+let firstGate=observeArchiveStorePresentationGate(context:gateContext,isCurrentRoot:{rootIsCurrent})
+precondition(covers==1 && reads.count==1) // cover exists before first authoritative read
+reads.removeFirst()(.default)
+precondition(covers==0)
+gateContext.engine.data.stream.emit(Entry(nil)) // present but malformed
+precondition(covers==1 && reads.count==1)
+reads.removeFirst()(nil)
+precondition(covers==1 && last?.retry != nil)
+var repaired=ChatArchiveSettings.default
+repaired.isPasswordConfigured=true
+repaired.protectionPresentationRevision="repaired"
+gateContext.engine.data.stream.emit(Entry(repaired))
+reads.removeFirst()(repaired)
+precondition(covers==0 && closes==1)
+firstGate.dispose()
+
+let coldPendingContext=AccountContext()
+var pendingGate=ChatArchiveSettings.default
+pendingGate.pendingCredentialRevision="pending"
+coldPendingContext.engine.data.stream.value=Entry(pendingGate)
+let cold=observeArchiveStorePresentationGate(context:coldPendingContext,isCurrentRoot:{true})
+precondition(covers==1)
+reads.removeFirst()(pendingGate)
+precondition(covers==1 && reconciles==1)
+coldPendingContext.engine.data.stream.emit(Entry(repaired))
+reads.removeFirst()(repaired)
+precondition(covers==0 && closes==2)
+cold.dispose()
+
+let lockedKeychainContext=AccountContext()
+ArchivePasswordKeychain.absent=false
+let locked=observeArchiveStorePresentationGate(context:lockedKeychainContext,isCurrentRoot:{true})
+reads.removeFirst()(.default)
+precondition(covers==1 && last?.retry != nil)
+ArchivePasswordKeychain.absent=true
+last?.retryNow()
+reads.removeFirst()(.default)
+precondition(covers==0)
+locked.dispose()
+
+let oldContext=AccountContext()
+rootIsCurrent=true
+let oldObserver=observeArchiveStorePresentationGate(context:oldContext,isCurrentRoot:{rootIsCurrent})
+let oldCover=last!
+rootIsCurrent=false
+oldObserver.dispose()
+precondition(oldCover.isHeld) // observer disposal is not retirement proof
+oldCover.acknowledgeRetired()
+precondition(covers==0)
+let newContext=AccountContext()
+let newGate=observeArchiveStorePresentationGate(context:newContext,isCurrentRoot:{true})
+precondition(reads.count==2 && covers==1)
+reads.removeFirst()(.default) // detached old transaction cannot release new gate
+precondition(covers==1)
+reads.removeFirst()(.default)
+precondition(covers==0)
+newGate.dispose()
+print("Exact root storage gate: first frame, malformed repair, cold pending, inaccessible Keychain, retired root and stale reads passed")
+'''
+with tempfile.TemporaryDirectory(prefix="archive-root-storage-gate-") as directory:
+    path=pathlib.Path(directory)/"main.swift"
+    path.write_text(gate_fixtures+source[gate_start:gate_end]+gate_tests)
+    subprocess.run(["swift",str(path)],check=True)

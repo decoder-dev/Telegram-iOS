@@ -70,14 +70,14 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
                 }, completion: { _ in })
             })))
             if ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
-                items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.lockArchiveAction, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.lockArchiveAction, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { _, f in
                     guard isCurrent() else {
                         f(.default)
                         return
                     }
-                    ArchiveLockSession.shared.relock()
-                    HiddenAccountsSession.shared.relock()
-                    dismissOpenArchiveControllers(from: chatListController?.navigationController, context: context)
+                    // Close the preview and any already-open protected
+                    // surface under the shared account-scoped cover.
+                    lockArchiveAndCloseProtectedScreens(context: context)
                     f(.default)
                 })))
             }
@@ -94,7 +94,7 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
                     ArchiveLockSession.shared.relock()
                 }
                 guard let setupGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else { return }
-                setArchivePassword(context: context, expectedGeneration: setupGeneration, unlockSession: false, requiresUnconfigured: true, present: { controller in
+                setArchivePassword(context: context, expectedGeneration: setupGeneration, unlockSession: false, requiresUnconfigured: true, closeProtectedScreensOnSuccess: true, present: { controller in
                     chatListController.present(controller, in: .window(.root))
                 }, completion: { _ in })
             })))
@@ -157,14 +157,19 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
             // Removal keeps its original generation and password proof.
             var mutationGeneration = generation
             var ticket: ArchiveProtectionPresentationFence.Ticket?
-            var releaseCommitCover: (() -> Void)?
+            var commitCover: ArchiveProtectionCommitCover?
             if !isLocked {
+                guard let cover = beginArchiveProtectionCommitCover(context: context) else { return }
                 ArchiveLockSession.shared.relock()
                 guard let freshGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId),
-                      let freshTicket = ArchiveProtectionPresentationFence.begin(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: freshGeneration) else { return }
+                      freshGeneration == generation &+ 1,
+                      let freshTicket = ArchiveProtectionPresentationFence.begin(accountId: context.account.id.int64, accountPeerId: context.account.peerId, generation: freshGeneration) else {
+                    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: nil, expectedGeneration: generation &+ 1, cover: cover)
+                    return
+                }
                 mutationGeneration = freshGeneration
                 ticket = freshTicket
-                releaseCommitCover = beginArchiveProtectionCommitCover(context: context)
+                commitCover = cover
             }
             let _ = (updateChatArchiveSettings(engine: context.engine) { current in
                 var updated = current.isPasswordConfigured ? current.withUpdatedIndividualLock(peerId, locked: !isLocked) : current
@@ -175,9 +180,12 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
             }
             |> deliverOnMainQueue).startStandalone(completed: {
                 if let ticket { ArchiveProtectionPresentationFence.markDurablyCommitted(ticket) }
-                releaseCommitCover?()
                 if !isLocked {
                     clearStaleArchiveNotifications(context: context, peerIds: [peerId])
+                    if let commitCover, let ticket {
+                        closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: ticket.revision, expectedGeneration: mutationGeneration, cover: commitCover)
+                    }
+                    return
                 }
                 guard ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == mutationGeneration else {
                     return
@@ -199,10 +207,8 @@ public func individualChatLockItem(context: AccountContext, peerId: EnginePeer.I
                 ArchiveLockSession.shared.relock()
             }
             guard let setupGeneration = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else { return }
-            setArchivePassword(context: context, firstLockedPeer: peerId, expectedGeneration: setupGeneration, unlockSession: false, present: present, completion: { didSet in
-                if didSet, ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) == setupGeneration {
-                    ArchiveLockSession.shared.relock()
-                }
+            setArchivePassword(context: context, firstLockedPeer: peerId, expectedGeneration: setupGeneration, unlockSession: false, closeProtectedScreensOnSuccess: true, present: present, completion: { _ in
+                // The shared covered close owns revocation and exact epoch verification.
             })
         }
     }))

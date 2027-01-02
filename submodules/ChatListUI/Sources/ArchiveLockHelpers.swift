@@ -12,6 +12,7 @@ import AccountContext
 import LocalAuth
 import GalleryUI
 import StoryContainerScreen
+import ContextUI
 
 public enum ArchiveUnlockResult {
     case unlocked
@@ -21,6 +22,7 @@ public enum ArchiveUnlockResult {
 }
 
 private func migrateAndResolvePasswordProtected(context: AccountContext, settings: ChatArchiveSettings) -> Bool {
+    if settings.pendingCredentialRevision != nil { return true }
     let peerId = context.account.peerId
     let protected = archiveIsPasswordProtected(peerId: peerId, settings: settings)
     // Only fill a missing backup: a differing one may be the newer password (the Keychain can hold a stale one from another install).
@@ -32,7 +34,7 @@ private func migrateAndResolvePasswordProtected(context: AccountContext, setting
     if let hash = keychainHash, settings.passwordVerifier == nil || (backupIsWeak && ArchivePasswordKeychain.isStrongVerifier(hash)) {
         // Keep a copy of the verifier beside the account's data so a re-signed build can restore the Keychain from it.
         let _ = updateChatArchiveSettings(engine: context.engine) { current in
-            current.withUpdatedPasswordVerifier(hash)
+            current.pendingCredentialRevision == nil ? current.withUpdatedPasswordVerifier(hash) : current
         }.startStandalone()
     }
     if ArchivePasswordKeychain.hasPassword(peerId: peerId), settings.legacyLockPasswordHash != nil || (protected && !settings.isPasswordConfigured) {
@@ -40,7 +42,7 @@ private func migrateAndResolvePasswordProtected(context: AccountContext, setting
         // flag existed, so the notification/CallKit redaction check (which only has Postbox,
         // not Keychain, access in the Notification Service Extension) stays correct.
         let _ = updateChatArchiveSettings(engine: context.engine) { current in
-            current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true)
+            current.pendingCredentialRevision == nil ? current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true) : current
         }.startStandalone()
     }
     return protected
@@ -171,8 +173,14 @@ public func archivePasswordProtectionSignal(context: AccountContext) -> Signal<B
         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
     )
     |> map { preference -> Bool in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
-        if settings.isPasswordConfigured {
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { return true }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        if settings.pendingCredentialRevision != nil || settings.isPasswordConfigured {
             return true
         }
         let protected = archiveIsPasswordProtected(peerId: peerId, settings: settings)
@@ -180,7 +188,7 @@ public func archivePasswordProtectionSignal(context: AccountContext) -> Signal<B
             // Accounts that set the password before the Postbox mirror existed: write the mirror now, so search, contacts,
             // notifications and a launch with the device still locked (Keychain unreadable) all see the lock.
             let _ = updateChatArchiveSettings(engine: context.engine) { current in
-                current.withUpdatedIsPasswordConfigured(true)
+                current.pendingCredentialRevision == nil ? current.withUpdatedIsPasswordConfigured(true) : current
             }.startStandalone()
         }
         return protected
@@ -212,7 +220,14 @@ private func archiveLockTargetsSignal(context: AccountContext) -> Signal<(archiv
         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
     )
     |> map { preference -> (archive: Bool, savedMessages: Bool) in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { return (archive: true, savedMessages: true) }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        if settings.pendingCredentialRevision != nil { return (true, true) }
         return (settings.locksArchive, settings.locksSavedMessages)
     }
     |> distinctUntilChanged(isEqual: { $0.archive == $1.archive && $0.savedMessages == $1.savedMessages })
@@ -220,9 +235,15 @@ private func archiveLockTargetsSignal(context: AccountContext) -> Signal<(archiv
 
 private weak var archiveSwitcherCoveringView: WindowCoveringView?
 
-private func navigationContainsArchiveUI(_ navigationController: NavigationController, archivedPeerIds: Set<EnginePeer.Id>) -> Bool {
+private struct ArchiveConfirmedScreenPolicy: Equatable {
+    let revision: String?
+    let archiveFolderProtected: Bool
+    let lockedPeerIds: Set<EnginePeer.Id>
+}
+
+private func navigationContainsArchiveUI(_ navigationController: NavigationController, archivedPeerIds: Set<EnginePeer.Id>, archiveFolderProtected: Bool? = nil) -> Bool {
     let check: (UIViewController) -> Bool = { controller in
-        return archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds)
+        return archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds, archiveFolderProtected: archiveFolderProtected)
     }
     if navigationController.viewControllers.contains(where: check) {
         return true
@@ -622,7 +643,14 @@ public func ensureArchiveUnlocked(
             completion(.cancelled)
             return
         }
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { completion(.cancelled); return }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        guard settings.pendingCredentialRevision == nil else { completion(.cancelled); return }
         guard migrateAndResolvePasswordProtected(context: context, settings: settings) else {
             completion(.notProtected)
             return
@@ -794,7 +822,14 @@ public func archivePeerLockStatusSignal(context: AccountContext, peerId: EngineP
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
     )
     |> map { group, preference -> ArchivePeerLockStatus in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { return .protected }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        if settings.pendingCredentialRevision != nil { return .protected }
         guard archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings) else {
             return .notProtected
         }
@@ -834,7 +869,14 @@ public func ensureArchivedPeerAccessible(
             completion(.cancelled)
             return
         }
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { completion(.cancelled); return }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        guard settings.pendingCredentialRevision == nil else { completion(.cancelled); return }
         let protected = migrateAndResolvePasswordProtected(context: context, settings: settings)
         let isSavedMessages = peerId == context.account.peerId
         let covered = settings.individuallyLockedPeers.contains(peerId) || (isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive))
@@ -1207,22 +1249,530 @@ private func presentUIAlert(context: AccountContext, alert: UIAlertController, o
     }
 }
 
-/// Block ordinary navigation while the authenticated Keychain write and its
-/// durable Postbox policy are in flight. Never replace App Lock or remove a
-/// cover owned by another account/surface. Individual list fences outlive
-/// this transaction and only uncover their own new rendered rows.
-func beginArchiveProtectionCommitCover(context: AccountContext) -> () -> Void {
-    guard let window = context.sharedContext.mainWindow, window.coveringView == nil else { return {} }
-    let cover = WindowCoveringView()
-    cover.backgroundColor = context.sharedContext.currentPresentationData.with({ $0 }).theme.chatList.backgroundColor.withAlphaComponent(1.0)
-    cover.accessibilityViewIsModal = true
-    cover.isUserInteractionEnabled = true
-    window.coveringView = cover
-    return {
-        if window.coveringView === cover {
-            window.coveringView = nil
+private final class ArchiveCoveredController {
+    weak var controller: UIViewController?
+    init(_ controller: UIViewController) {
+        self.controller = controller
+    }
+}
+
+/// A composited Window1 lease; independent App Lock, import and another
+/// Archive operation can coexist without replacing or releasing this cover.
+/// No account data is displayed on its explicit, accessible recovery surface.
+final class ArchiveProtectionCommitCover: WindowCoveringView {
+    weak var privacyWindow: Window1?
+    private weak var originalRoot: NavigationController?
+    private var originalControllers: [ArchiveCoveredController] = []
+    private var acknowledgedRootRetirement = false
+    private var acknowledgedSignedOutRetirement = false
+    private var leaseId: UUID?
+    private var observer: NSObjectProtocol?
+    private var recoveryAction: (() -> Void)?
+    // Installed from the start of a pending database operation, independently
+    // of its later retry UI. Exact retired-root proof never waits on Postbox.
+    private var pendingRetirementAction: (() -> Void)?
+    private let recoveryLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
+    private let recoveryStack = UIStackView()
+
+    init(window: Window1, root: NavigationController, context: AccountContext) {
+        self.privacyWindow = window
+        self.originalRoot = root
+        super.init(frame: .zero)
+        let theme = context.sharedContext.currentPresentationData.with({ $0 }).theme
+        self.backgroundColor = theme.chatList.backgroundColor.withAlphaComponent(1.0)
+        self.accessibilityViewIsModal = true
+        self.isUserInteractionEnabled = true
+        self.recoveryLabel.text = ArchiveLockLocalizedString.closeRecovery
+        self.recoveryLabel.font = UIFont.preferredFont(forTextStyle: .body)
+        self.recoveryLabel.adjustsFontForContentSizeCategory = true
+        self.recoveryLabel.numberOfLines = 0
+        self.recoveryLabel.textAlignment = .center
+        self.recoveryLabel.textColor = theme.list.itemPrimaryTextColor
+        self.retryButton.setTitle(ArchiveLockLocalizedString.retryClose, for: .normal)
+        self.retryButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .headline)
+        self.retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        self.retryButton.titleLabel?.numberOfLines = 0
+        self.retryButton.setTitleColor(theme.list.itemAccentColor, for: .normal)
+        self.retryButton.accessibilityIdentifier = "archive.protection.retryClose"
+        self.retryButton.addTarget(self, action: #selector(self.retryProtectionClose), for: .touchUpInside)
+        self.recoveryStack.axis = .vertical
+        self.recoveryStack.alignment = .fill
+        self.recoveryStack.spacing = 12.0
+        self.recoveryStack.addArrangedSubview(self.recoveryLabel)
+        self.recoveryStack.addArrangedSubview(self.retryButton)
+        self.recoveryStack.translatesAutoresizingMaskIntoConstraints = false
+        self.recoveryStack.isHidden = true
+        self.addSubview(self.recoveryStack)
+        NSLayoutConstraint.activate([
+            self.recoveryStack.centerXAnchor.constraint(equalTo: self.safeAreaLayoutGuide.centerXAnchor),
+            self.recoveryStack.centerYAnchor.constraint(equalTo: self.safeAreaLayoutGuide.centerYAnchor),
+            self.recoveryStack.leadingAnchor.constraint(greaterThanOrEqualTo: self.safeAreaLayoutGuide.leadingAnchor, constant: 20.0),
+            self.recoveryStack.trailingAnchor.constraint(lessThanOrEqualTo: self.safeAreaLayoutGuide.trailingAnchor, constant: -20.0),
+            self.recoveryStack.widthAnchor.constraint(lessThanOrEqualToConstant: 440.0),
+            self.retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44.0)
+        ])
+        // Track previous content outside the old root too. An account change
+        // alone is not proof that its retained overlay has disappeared.
+        let capture: (UIViewController) -> Void = { [weak self] controller in
+            guard let self else { return }
+            if archivePrivacyTracksController(controller) {
+                if !self.originalControllers.contains(where: { $0.controller === controller }) {
+                    self.originalControllers.append(ArchiveCoveredController(controller))
+                }
+            }
+        }
+        root.viewControllers.forEach(capture)
+        root.forEachController { contained in
+            if let controller = contained as? UIViewController { capture(controller) }
+            return true
+        }
+        root.overlayControllers.forEach(capture)
+        root.globalOverlayControllers.forEach(capture)
+        window.forEachViewController { controller in
+            if let controller = controller as? UIViewController { capture(controller) }
+            return true
+        }
+        self.leaseId = window.acquirePrivacyCover(self)
+        self.observer = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.retryProtectionClose()
         }
     }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    var isHeld: Bool { self.leaseId != nil && self.privacyWindow != nil }
+
+    func release() {
+        guard let id = self.leaseId else { return }
+        self.leaseId = nil
+        self.recoveryAction = nil
+        self.pendingRetirementAction = nil
+        if let observer = self.observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
+        self.privacyWindow?.releasePrivacyCover(id)
+    }
+
+    deinit {
+        if let observer = self.observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func waitForRecovery(_ action: @escaping () -> Void) {
+        guard self.isHeld else { return }
+        self.recoveryAction = action
+        self.recoveryStack.isHidden = false
+        UIAccessibility.post(notification: .screenChanged, argument: self.recoveryLabel)
+    }
+
+    func watchPendingRetirement(_ action: (() -> Void)?) {
+        guard self.isHeld else { return }
+        self.pendingRetirementAction = action
+    }
+
+    func clearRecoveryAction() {
+        self.recoveryAction = nil
+        self.recoveryStack.isHidden = true
+    }
+
+    @objc private func retryProtectionClose() {
+        guard self.isHeld, let action = self.recoveryAction else { return }
+        // One attempt per explicit tap or real lifecycle event; no idle retry loop.
+        self.recoveryAction = nil
+        self.recoveryStack.isHidden = true
+        action()
+    }
+
+    override func windowRootDidChange() {
+        self.pendingRetirementAction?()
+        self.retryProtectionClose()
+    }
+
+    override func windowRootDidRetire(_ root: UIViewController, signedOut: Bool) {
+        guard root === self.originalRoot else { return }
+        self.acknowledgedRootRetirement = true
+        self.acknowledgedSignedOutRetirement = signedOut
+        self.pendingRetirementAction?()
+        self.retryProtectionClose()
+    }
+
+    // A stale operation may release its own lease only after a different
+    // account's authoritative root is present and the old visual/AX surfaces
+    // are actually gone. Never close another account's navigation from here.
+    func currentRootContext(accountId: Int64, accountPeerId: EnginePeer.Id) -> AccountContext? {
+        guard let root = self.privacyWindow?.viewController as? NavigationController else { return nil }
+        var controllers = root.viewControllers
+        if let tab = root.viewControllers.first as? TabBarController { controllers.append(contentsOf: tab.controllers) }
+        for controller in controllers {
+            if let list = controller as? ChatListController, case .chatList(groupId: .root) = list.location,
+               list.context.account.id.int64 == accountId, list.context.account.peerId == accountPeerId {
+                return list.context
+            }
+        }
+        return nil
+    }
+
+    func originalAccountRetired(accountId: Int64, accountPeerId: EnginePeer.Id) -> Bool {
+        guard self.acknowledgedRootRetirement, let window = self.privacyWindow,
+              self.originalRoot?.viewIfLoaded?.window == nil,
+              self.originalRoot?.viewControllers.isEmpty != false else { return false }
+        guard self.originalControllers.allSatisfy({ item in
+            guard let view = item.controller?.viewIfLoaded else { return true }
+            return view.window == nil || (view.isHidden && view.accessibilityElementsHidden)
+        }) else { return false }
+        // An explicit completed logout has no authorized chat-list root.
+        // The AppDelegate acknowledgement is bound to THIS outgoing root;
+        // neither a transient nil root nor a stale session flag can prove it.
+        if self.acknowledgedSignedOutRetirement, window.viewController == nil, window.topLevelOverlayControllers.isEmpty {
+            var oldPresentationRemains = false
+            window.forEachViewController { contained in
+                if let controller = contained as? UIViewController, archivePrivacyTracksController(controller),
+                   let view = controller.viewIfLoaded, view.window != nil, !view.isHidden || !view.accessibilityElementsHidden {
+                    oldPresentationRemains = true
+                }
+                return true
+            }
+            return !oldPresentationRemains
+        }
+        guard let root = window.viewController as? NavigationController, root !== self.originalRoot else { return false }
+        var controllers = root.viewControllers
+        if let tab = root.viewControllers.first as? TabBarController { controllers.append(contentsOf: tab.controllers) }
+        return controllers.contains { controller in
+            guard let list = controller as? ChatListController, case .chatList(groupId: .root) = list.location,
+                  (list.context.account.id.int64 != accountId || list.context.account.peerId != accountPeerId),
+                  ArchiveLockSession.shared.authorizationGeneration(accountId: list.context.account.id.int64, accountPeerId: list.context.account.peerId) != nil else { return false }
+            return true
+        }
+    }
+}
+
+func beginArchiveProtectionCommitCover(context: AccountContext) -> ArchiveProtectionCommitCover? {
+    guard let window = context.sharedContext.mainWindow, let root = window.viewController as? NavigationController,
+          !rootChatLists(navigationController: root, context: context).isEmpty else { return nil }
+    return ArchiveProtectionCommitCover(window: window, root: root, context: context)
+}
+
+/// Read an authoritative scope from the account's own Postbox. Recovery may
+/// accept a verified, already removed password, but not an unreadable mirror.
+private func confirmedArchiveClosePolicy(context: AccountContext, expectedRevision: String?, allowRemoved: Bool) -> Signal<ArchiveConfirmedScreenPolicy?, NoError> {
+    return context.account.postbox.transaction { transaction -> ArchiveConfirmedScreenPolicy? in
+        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == context.account.peerId else { return nil }
+        let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+        guard let settings = (entry == nil ? ChatArchiveSettings.default : entry?.get(ChatArchiveSettings.self)),
+              settings.pendingCredentialRevision == nil,
+              expectedRevision == nil || settings.protectionPresentationRevision == expectedRevision else { return nil }
+        if !settings.isPasswordConfigured {
+            guard allowRemoved, !archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings),
+                  ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: context.account.peerId) else { return nil }
+            return ArchiveConfirmedScreenPolicy(revision: settings.protectionPresentationRevision, archiveFolderProtected: false, lockedPeerIds: [])
+        }
+        var lockedPeerIds = archiveLockedPeerIds(transaction: transaction)
+        if settings.isSavedMessagesLocked { lockedPeerIds.insert(context.account.peerId) }
+        return ArchiveConfirmedScreenPolicy(revision: settings.protectionPresentationRevision, archiveFolderProtected: settings.isArchiveLocked, lockedPeerIds: lockedPeerIds)
+    }
+    |> deliverOnMainQueue
+    |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
+}
+
+private func readConfirmedArchiveClosePolicy(context: AccountContext, expectedRevision: String?, allowRemoved: Bool, completion: @escaping (ArchiveConfirmedScreenPolicy?) -> Void) {
+    var answered = false
+    func answer(_ policy: ArchiveConfirmedScreenPolicy?) {
+        guard !answered else { return }
+        answered = true
+        completion(policy)
+    }
+    let _ = confirmedArchiveClosePolicy(context: context, expectedRevision: expectedRevision, allowRemoved: allowRemoved).startStandalone(next: answer, completed: { answer(nil) })
+}
+
+/// Create a new opaque *presentation only* receipt after the session is
+/// locked. All decoded policy and credential fields are preserved except
+/// for this UUID; no password/target changes, no default on corruption.
+private func persistLockedArchivePresentationRevision(context: AccountContext, generation: UInt64, expectedRevision: String?, allowRemoved: Bool, completion: @escaping (String?) -> Void) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+          !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId),
+          !ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: peerId),
+          let ticket = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peerId, generation: generation, requiresLocked: true) else { completion(nil); return }
+    var answered = false
+    func answer(_ value: String?) {
+        guard !answered else { return }
+        answered = true
+        completion(value)
+    }
+    // A timeout can only reveal the retry UI, never rollback an uncertain
+    // transaction or remove the opaque presentation mask.
+    Queue.mainQueue().after(5.0) { answer(nil) }
+    let _ = (context.account.postbox.transaction { transaction -> Bool in
+        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == peerId,
+              let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings),
+              var settings = entry.get(ChatArchiveSettings.self),
+              settings.protectionPresentationRevision == expectedRevision else { return false }
+        if !settings.isPasswordConfigured {
+            guard allowRemoved, settings.passwordVerifier == nil, settings.legacyLockPasswordHash == nil,
+                  ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId) else { return false }
+        }
+        settings.protectionPresentationRevision = ticket.revision
+        transaction.updatePreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, { _ in EnginePreferencesEntry(settings) })
+        return true
+    }
+    |> deliverOnMainQueue).startStandalone(next: { written in
+        if written {
+            let rendered = ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)
+            answer(rendered ? ticket.revision : nil)
+        } else {
+            ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
+            answer(nil)
+        }
+    }, completed: { answer(nil) })
+}
+
+/// Main-root privacy gate for an unreadable *present* protection record or
+/// an interrupted durable reservation. The current root is covered before it
+/// can first render, and a warm corrupt record cannot silently become stock
+/// Archive. Only a new authoritative read can release or hand off the lease.
+private func observeArchiveStorePresentationGate(context: AccountContext, isCurrentRoot: @escaping () -> Bool) -> Disposable {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    var gate: ArchiveProtectionCommitCover?
+    var recoveryRequired = false
+    var reading = false
+    var storeEpoch: UInt64 = 0
+
+    func acquire() {
+        guard gate == nil, isCurrentRoot(),
+              let window = context.sharedContext.mainWindow, let root = window.viewController as? NavigationController else { return }
+        let cover = ArchiveProtectionCommitCover(window: window, root: root, context: context)
+        gate = cover
+        cover.watchPendingRetirement { [weak cover] in
+            guard let cover, cover.originalAccountRetired(accountId: accountId, accountPeerId: peerId) else { return }
+            if gate === cover { gate = nil }
+            cover.release()
+        }
+    }
+    func verify() {
+        guard let cover = gate, cover.isHeld, isCurrentRoot(), !reading else { return }
+        reading = true
+        let requestedStoreEpoch = storeEpoch
+        readArchiveProtectionSettingsForConfirmation(context: context) { settings in
+            reading = false
+            guard gate === cover, cover.isHeld, isCurrentRoot() else { return }
+            guard requestedStoreEpoch == storeEpoch else { verify(); return }
+            func pause() {
+                recoveryRequired = true
+                cover.waitForRecovery { [weak cover] in
+                    guard let cover, gate === cover, cover.isHeld else { return }
+                    verify()
+                }
+            }
+            guard let settings else { pause(); return }
+            if settings.pendingCredentialRevision != nil {
+                pause()
+                if let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) {
+                    reconcileDurableArchiveCredential(context: context, settings: settings, generation: generation, isCurrentRoot: isCurrentRoot)
+                }
+                return
+            }
+            // A valid old "unconfigured" record is not proof of an absent
+            // Keychain item. Hold the initial gate through migration or an
+            // unavailable device-protected Keychain instead of showing stock.
+            if !settings.isPasswordConfigured &&
+                (settings.passwordVerifier != nil || settings.legacyLockPasswordHash != nil ||
+                 !settings.individuallyLockedPeers.isEmpty || !ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId)) {
+                pause()
+                return
+            }
+            if recoveryRequired {
+                guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) else { pause(); return }
+                if settings.isPasswordConfigured {
+                    // A repaired protected store still needs a new locked
+                    // render receipt and retirement of previously attached UI.
+                    gate = nil
+                    recoveryRequired = false
+                    cover.watchPendingRetirement(nil)
+                    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: settings.protectionPresentationRevision, expectedGeneration: generation, cover: cover)
+                    return
+                }
+                // Definitive repaired/unconfigured state only. A conflicting
+                // credential or inaccessible Keychain is never inferable absence.
+                guard settings.passwordVerifier == nil, settings.legacyLockPasswordHash == nil,
+                      settings.individuallyLockedPeers.isEmpty,
+                      ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId) else { pause(); return }
+            }
+            gate = nil
+            recoveryRequired = false
+            cover.watchPendingRetirement(nil)
+            cover.release()
+        }
+    }
+
+    // The actual authorized root mounts and calls this synchronously on main.
+    // No reliance on the first asynchronous Postbox observer to hide its first frame.
+    acquire()
+    let observation = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
+    |> deliverOnMainQueue).startStrict(next: { entry in
+        guard isCurrentRoot() else { return }
+        storeEpoch &+= 1
+        if let entry {
+            if let settings = entry.get(ChatArchiveSettings.self) {
+                if settings.pendingCredentialRevision != nil && (gate != nil || archiveCredentialReservationsInFlight[accountId] == nil) {
+                    recoveryRequired = true
+                    acquire()
+                }
+            } else {
+                recoveryRequired = true
+                acquire()
+            }
+        }
+        if gate != nil { verify() }
+    })
+    if gate != nil { verify() }
+    return ActionDisposable { observation.dispose() }
+}
+
+/// Retired windows may leave a durable-but-not-renderable receipt. Only the
+/// actual current authorized root, in a fresh locked epoch, may revalidate it.
+public func observePendingArchivePresentationReceipts(context: AccountContext, isCurrentRoot: @escaping () -> Bool) -> Disposable {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    let storageGate = observeArchiveStorePresentationGate(context: context, isCurrentRoot: isCurrentRoot)
+    let pending = (combineLatest(
+        context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)),
+        ArchiveLockSession.shared.authorizationGenerationSignal
+    ) |> deliverOnMainQueue).startStrict(next: { entry, generation in
+        if let settings = entry?.get(ChatArchiveSettings.self) {
+            reconcileDurableArchiveCredential(context: context, settings: settings, generation: generation, isCurrentRoot: isCurrentRoot)
+        }
+    })
+    let receipts = (combineLatest(ArchiveProtectionPresentationFence.state(accountId: accountId, accountPeerId: peerId), ArchiveLockSession.shared.authorizationGenerationSignal)
+    |> deliverOnMainQueue
+    |> mapToSignal { fence, generation -> Signal<(String, UInt64), NoError> in
+        guard isCurrentRoot(), fence.durable, !fence.committed, let revision = fence.revision,
+              ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+              !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId),
+              !ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: peerId) else { return .complete() }
+        return confirmedArchiveClosePolicy(context: context, expectedRevision: revision, allowRemoved: true)
+        |> filter { $0?.revision == revision }
+        |> map { _ in (revision, generation) }
+    }
+    |> deliverOnMainQueue).startStrict(next: { revision, generation in
+        guard isCurrentRoot() else { return }
+        ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peerId, generation: generation, storedRevision: revision)
+    })
+    return ActionDisposable {
+        storageGate.dispose()
+        pending.dispose()
+        receipts.dispose()
+    }
+}
+
+/// Keep the operation-owned cover through exact account epoch, fresh durable
+/// policy and a verified closed navigation. A recovery action starts a NEW
+/// verification with current policy/generation; it never resumes a stale
+/// credential operation or grants authentication.
+func closeArchiveProtectedPresentationAfterCommit(context: AccountContext, expectedRevision: String?, expectedGeneration: UInt64, cover: ArchiveProtectionCommitCover) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    func awaitRecovery(_ cover: ArchiveProtectionCommitCover) {
+        guard cover.isHeld else { return }
+        if cover.originalAccountRetired(accountId: accountId, accountPeerId: peerId) {
+            cover.release()
+            return
+        }
+        cover.waitForRecovery { [weak cover] in
+            guard let cover, cover.isHeld else { return }
+            // Read the current root instead of retaining the discarded account
+            // context or adopting an earlier account's authorization.
+            if let current = cover.currentRootContext(accountId: accountId, accountPeerId: peerId) {
+                attempt(nil, nil, true, cover: cover, context: current)
+            } else {
+                awaitRecovery(cover)
+            }
+        }
+    }
+    func attempt(_ requiredGeneration: UInt64?, _ requiredRevision: String?, _ recovery: Bool, cover: ArchiveProtectionCommitCover, context: AccountContext) {
+        guard cover.isHeld else { return }
+        func recover() { awaitRecovery(cover) }
+        guard var generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
+              requiredGeneration == nil || requiredGeneration == generation else {
+            recover()
+            return
+        }
+        func isCurrent() -> Bool {
+            return cover.isHeld && context.sharedContext.mainWindow === cover.privacyWindow
+                && ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation
+        }
+        func withPolicy(_ value: ArchiveConfirmedScreenPolicy?) {
+            guard isCurrent(), let previousPolicy = value else { recover(); return }
+            if ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId) || ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: peerId) {
+                ArchiveLockSession.shared.relock()
+                let ownNext = generation &+ 1
+                guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == ownNext else { recover(); return }
+                generation = ownNext
+            }
+            if !HiddenAccountsSession.shared.state.hiddenAccountIds.contains(accountId) {
+                HiddenAccountsSession.shared.relock()
+            }
+            // Never use an earlier render receipt from an unlocked session.
+            // Existing Legacy/V2 and shelf masks synchronously subscribe to
+            // this NEW required revision and stay hidden until replacement.
+            persistLockedArchivePresentationRevision(context: context, generation: generation, expectedRevision: previousPolicy.revision, allowRemoved: recovery) { revision in
+                guard isCurrent(), let revision else { recover(); return }
+                func currentLockedReceipt() -> Bool {
+                    return isCurrent() && ArchiveProtectionPresentationFence.isRenderableLockedReceipt(accountId: accountId, accountPeerId: peerId, generation: generation, revision: revision)
+                }
+                readConfirmedArchiveClosePolicy(context: context, expectedRevision: revision, allowRemoved: recovery) { confirmed in
+                    guard currentLockedReceipt(), let policy = confirmed else { recover(); return }
+                    func closeAndVerify(_ remaining: Int) {
+                        guard currentLockedReceipt(),
+                              let navigation = cover.privacyWindow?.viewController as? NavigationController,
+                              !rootChatLists(navigationController: navigation, context: context).isEmpty else { recover(); return }
+                        closeProtectedRootChatListContent(navigationController: navigation, context: context, policy: policy)
+                        dismissOpenArchiveControllers(from: navigation, context: context, confirmedPolicy: policy)
+                        Queue.mainQueue().async {
+                            guard currentLockedReceipt() else { recover(); return }
+                            if cover.privacyWindow?.viewController === navigation,
+                               !archiveConfirmedPresentationRemains(navigationController: navigation, context: context, policy: policy) {
+                                readConfirmedArchiveClosePolicy(context: context, expectedRevision: revision, allowRemoved: recovery) { latest in
+                                    guard currentLockedReceipt(), latest == policy,
+                                          cover.privacyWindow?.viewController === navigation,
+                                          !rootChatLists(navigationController: navigation, context: context).isEmpty,
+                                          !archiveConfirmedPresentationRemains(navigationController: navigation, context: context, policy: policy) else { recover(); return }
+                                    // Root list renderers retain their own
+                                    // exact revision mask until replacement.
+                                    cover.release()
+                                }
+                            } else if remaining > 0 {
+                                Queue.mainQueue().after(0.05) { closeAndVerify(remaining - 1) }
+                            } else {
+                                recover()
+                            }
+                        }
+                    }
+                    closeAndVerify(4)
+                }
+            }
+        }
+        readConfirmedArchiveClosePolicy(context: context, expectedRevision: requiredRevision, allowRemoved: recovery, completion: withPolicy)
+    }
+
+    attempt(expectedGeneration, expectedRevision, false, cover: cover, context: context)
+}
+
+/// Keep a real cover before revoking the current authorization and verify the
+/// new (exactly one increment) epoch, including an already-locked session.
+public func lockArchiveAndCloseProtectedScreens(context: AccountContext) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
+          let cover = beginArchiveProtectionCommitCover(context: context) else { return }
+    ArchiveLockSession.shared.relock()
+    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: nil, expectedGeneration: generation &+ 1, cover: cover)
 }
 
 /// Read the current authoritative account preference *after* final user
@@ -1230,26 +1780,144 @@ func beginArchiveProtectionCommitCover(context: AccountContext) -> () -> Void {
 /// not evidence that an old lock is absent.
 private func readArchiveProtectionSettingsForConfirmation(context: AccountContext, completion: @escaping (ChatArchiveSettings?) -> Void) {
     var answered = false
-    let _ = (context.engine.data.get(
-        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
-    )
-    |> deliverOnMainQueue).startStandalone(next: { preference in
+    func answer(_ value: ChatArchiveSettings?) {
         guard !answered else { return }
         answered = true
-        if let preference {
-            completion(preference.get(ChatArchiveSettings.self))
+        completion(value)
+    }
+    let _ = (context.account.postbox.transaction { transaction -> ChatArchiveSettings? in
+        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == context.account.peerId else { return nil }
+        if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
+            return entry.get(ChatArchiveSettings.self)
+        }
+        return .default // exact absence only, not timeout or failed decode
+    }
+    |> deliverOnMainQueue
+    |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))).startStandalone(next: answer, completed: { answer(nil) })
+}
+
+/// Compare the protection policy/credential identity, preserving unrelated
+/// freshly changed settings. Never substitute a malformed mirror with defaults.
+private func archiveProtectionIdentityMatches(_ lhs: ChatArchiveSettings, _ rhs: ChatArchiveSettings) -> Bool {
+    return lhs.isPasswordConfigured == rhs.isPasswordConfigured
+        && lhs.passwordVerifier == rhs.passwordVerifier
+        && lhs.legacyLockPasswordHash == rhs.legacyLockPasswordHash
+        && lhs.locksArchive == rhs.locksArchive
+        && lhs.locksSavedMessages == rhs.locksSavedMessages
+        && lhs.individuallyLockedPeers == rhs.individuallyLockedPeers
+        && lhs.protectionPresentationRevision == rhs.protectionPresentationRevision
+        && lhs.pendingCredential == rhs.pendingCredential
+}
+
+private func writeArchiveCredentialMirror(context: AccountContext, confirmed: ChatArchiveSettings, update: @escaping (ChatArchiveSettings) -> ChatArchiveSettings) -> Signal<Bool, NoError> {
+    return context.account.postbox.transaction { transaction -> Bool in
+        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == context.account.peerId else { return false }
+        let current: ChatArchiveSettings
+        if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
+            guard let decoded = entry.get(ChatArchiveSettings.self) else { return false }
+            current = decoded
         } else {
-            completion(.default)
+            current = .default
+        }
+        guard archiveProtectionIdentityMatches(current, confirmed) else { return false }
+        // Invalidate an already-open Share presentation on the Postbox
+        // queue before changing its authoritative scope. The corresponding
+        // post-commit edge also runs here, not behind a blocked main queue.
+        SharePresentationBoundary.invalidate()
+        transaction.updatePreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, { _ in EnginePreferencesEntry(update(current)) })
+        return true
+    }
+    |> map { written in
+        // Postbox publishes transaction results only after the SQLite commit.
+        if written { SharePresentationBoundary.invalidate() }
+        return written
+    }
+}
+
+/// The credentials remain process-local; this set merely prevents startup
+/// reconciliation racing a live reservation for the same account record.
+private var archiveCredentialReservationsInFlight: [Int64: String] = [:]
+
+private func completedArchiveCredentialSettings(_ current: ChatArchiveSettings, plan: ArchivePendingCredential, verifier: String) -> ChatArchiveSettings {
+    var updated = current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true)
+        .withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? plan.biometricsDomainState : nil)
+    if let id = plan.firstLockedPeerId {
+        updated = updated.withUpdatedIndividualLock(EnginePeer.Id(id), locked: true)
+        if plan.initialEnrollment { updated = updated.withUpdatedLockTargets(archive: false, savedMessages: false) }
+    } else if plan.initialEnrollment {
+        updated = updated.withUpdatedLockTargets(archive: updated.locksArchive, savedMessages: updated.locksSavedMessages)
+    }
+    updated.protectionPresentationRevision = plan.revision
+    updated.pendingCredential = nil
+    return updated
+}
+
+private func invalidateCommittedArchiveCredentialPolicy() {
+    // Wake existing Share sheets; no sensitive data goes through notification.
+    SharePresentationBoundary.invalidate()
+}
+
+private func reconcileDurableArchiveCredential(context: AccountContext, settings: ChatArchiveSettings, generation: UInt64, isCurrentRoot: @escaping () -> Bool) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard isCurrentRoot(), archiveCredentialReservationsInFlight[accountId] == nil,
+          let pending = settings.pendingCredential,
+          ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+          !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId),
+          !ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: peerId) else { return }
+    let actual = ArchivePasswordKeychain.loadHash(peerId: peerId)
+    let actualFingerprint = actual.map(archivePasswordHash)
+    let update: (ChatArchiveSettings) -> ChatArchiveSettings
+    if let actual, actualFingerprint == pending.verifierFingerprint {
+        // Exact prepared verifier was installed before interruption.
+        update = { completedArchiveCredentialSettings($0, plan: pending, verifier: actual) }
+    } else if (pending.previousKeychainAbsent && ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId)) ||
+              (pending.previousVerifierFingerprint != nil && actualFingerprint == pending.previousVerifierFingerprint) {
+        // Definitive old state; no credential write was committed.
+        update = { current in
+            var current = current
+            current.pendingCredential = nil
+            return current
+        }
+    } else {
+        return // Keychain unavailable or conflicting: keep durable deny marker.
+    }
+    archiveCredentialReservationsInFlight[accountId] = pending.revision
+    let _ = (writeArchiveCredentialMirror(context: context, confirmed: settings, update: update)
+    |> deliverOnMainQueue).startStandalone(next: { written in
+        if archiveCredentialReservationsInFlight[accountId] == pending.revision {
+            archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+        }
+        if written {
+            invalidateCommittedArchiveCredentialPolicy()
+            if actualFingerprint == pending.verifierFingerprint {
+                // If the original process still owns this exact list ticket,
+                // the recovered CAS supplies its actual locked durable receipt.
+                if isCurrentRoot(),
+                   ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+                   ArchivePasswordKeychain.loadHash(peerId: peerId).map(archivePasswordHash) == pending.verifierFingerprint {
+                    ArchivePasswordKeychain.noteBackupVerifier(actual, peerId: peerId)
+                    ArchiveProtectionPresentationFence.recordRecoveredDurableLockedReceipt(accountId: accountId, accountPeerId: peerId, generation: generation, storedRevision: pending.revision)
+                }
+                clearStaleArchiveNotifications(context: context)
+            }
         }
     }, completed: {
-        if !answered { answered = true; completion(nil) }
+        if archiveCredentialReservationsInFlight[accountId] == pending.revision {
+            archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+        }
     })
 }
 
-public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, expectedGeneration: UInt64? = nil, unlockSession: Bool = true, requiresUnconfigured: Bool = true, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, expectedGeneration: UInt64? = nil, unlockSession: Bool = false, requiresUnconfigured: Bool = true, closeProtectedScreensOnSuccess: Bool = false, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
     let accountId = context.account.id.int64
     let peerId = context.account.peerId
-    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
+    let initialEnrollment = requiresUnconfigured || firstLockedPeer != nil
+    let closeProtectedScreensOnSuccess = closeProtectedScreensOnSuccess || initialEnrollment
+    // Only separately authenticated recovery may explicitly authorize opening.
+    // A newly created password can never be treated as an unlock request.
+    guard !closeProtectedScreensOnSuccess || !unlockSession,
+          let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId),
           expectedGeneration == nil || expectedGeneration == generation else {
         completion(false)
         return
@@ -1279,63 +1947,197 @@ public func setArchivePassword(context: AccountContext, firstLockedPeer: EngineP
             // Hold each account list behind a synchronous visual + AX fence
             // before UIKit's Done action dismisses the confirmation. A database
             // completion alone cannot protect the currently rendered row.
-            let initialEnrollment = requiresUnconfigured || firstLockedPeer != nil
-            guard let ticket = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peerId, generation: generation, requiresLocked: initialEnrollment && !unlockSession) else {
+            guard let ticket = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peerId, generation: generation, requiresLocked: closeProtectedScreensOnSuccess && !unlockSession) else {
                 finish(false)
                 return
             }
-            let releaseCommitCover = beginArchiveProtectionCommitCover(context: context)
-            let fail: () -> Void = {
+            guard let cover = beginArchiveProtectionCommitCover(context: context) else {
                 ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
-                releaseCommitCover()
                 finish(false)
+                return
+            }
+            var abortedBeforeWrite = false
+            var reserved: ChatArchiveSettings?
+            var keychainWritten = false
+            var uncertainInstall = false
+            var mirrorSettled = false
+            var promptFinished = false
+            func finishOnce(_ success: Bool) {
+                guard !promptFinished else { return }
+                promptFinished = true
+                finish(success)
+            }
+            func fail() {
+                guard !keychainWritten, !abortedBeforeWrite else { return }
+                abortedBeforeWrite = true
+                if let reserved {
+                    // Exact reservation cleanup only; no other writer's UUID
+                    // may be cleared. The closure never writes Keychain.
+                    let _ = (writeArchiveCredentialMirror(context: context, confirmed: reserved) { current in
+                        var current = current
+                        current.pendingCredential = nil
+                        return current
+                    } |> deliverOnMainQueue).startStandalone(next: { cleared in
+                        if cleared { invalidateCommittedArchiveCredentialPolicy() }
+                        if archiveCredentialReservationsInFlight[accountId] == ticket.revision {
+                            archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+                        }
+                    })
+                } else if archiveCredentialReservationsInFlight[accountId] == ticket.revision {
+                    archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+                }
+                ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
+                cover.release()
+                finishOnce(false)
+            }
+            func settleDurableMirror() {
+                guard keychainWritten, !mirrorSettled else { return }
+                mirrorSettled = true
+                if archiveCredentialReservationsInFlight[accountId] == ticket.revision {
+                    archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+                }
+                invalidateCommittedArchiveCredentialPolicy()
+                cover.watchPendingRetirement(nil)
+                cover.clearRecoveryAction()
+                clearStaleArchiveNotifications(context: context)
+                if closeProtectedScreensOnSuccess {
+                    finishOnce(true)
+                    ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)
+                    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: ticket.revision, expectedGeneration: generation, cover: cover)
+                } else if ArchiveProtectionPresentationFence.markDurablyCommitted(ticket) {
+                    cover.release()
+                    finishOnce(true)
+                } else {
+                    finishOnce(true)
+                    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: ticket.revision, expectedGeneration: generation, cover: cover)
+                }
+            }
+            func offerPendingMirrorRecovery() {
+                guard keychainWritten, !mirrorSettled, cover.isHeld else { return }
+                cover.waitForRecovery { [weak cover] in
+                    guard let cover, cover.isHeld, !mirrorSettled else { return }
+                    // Never repeat the Keychain write or submit a second
+                    // mirror. An exact committed UUID from Postbox is the
+                    // only alternative proof of the original transaction.
+                    readConfirmedArchiveClosePolicy(context: context, expectedRevision: ticket.revision, allowRemoved: false) { policy in
+                        guard !mirrorSettled else { return }
+                        if policy != nil {
+                            settleDurableMirror()
+                        } else {
+                            offerPendingMirrorRecovery()
+                        }
+                    }
+                }
+            }
+            cover.watchPendingRetirement { [weak cover] in
+                guard let cover, cover.originalAccountRetired(accountId: accountId, accountPeerId: peerId) else { return }
+                if !keychainWritten && !uncertainInstall {
+                    // No credential changed; this exact failed pending write
+                    // can roll back and no late read may start a mutation.
+                    fail()
+                } else if !mirrorSettled {
+                    // A successful OR indeterminate Keychain outcome must
+                    // preserve the durable reservation of the detached account.
+                    // Retire only the detached account's visual cover. The
+                    // durable write continues exactly once and its row fence
+                    // remains pending for the returning authorized account.
+                    // It may reconcile the exact committed marker itself;
+                    // the original mirror CAS cannot clear/replace a winner.
+                    if archiveCredentialReservationsInFlight[accountId] == ticket.revision {
+                        archiveCredentialReservationsInFlight.removeValue(forKey: accountId)
+                    }
+                    finishOnce(false)
+                    cover.release()
+                }
             }
             readArchiveProtectionSettingsForConfirmation(context: context) { confirmedSettings in
-                guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation, let confirmedSettings else { fail(); return }
-                let verifier: String?
+                guard !abortedBeforeWrite, cover.isHeld,
+                      ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+                      let confirmedSettings, confirmedSettings.pendingCredentialRevision == nil,
+                      archiveCredentialReservationsInFlight[accountId] == nil,
+                      let preparedVerifier = ArchivePasswordKeychain.prepareCredentialVerifier(password: password) else { fail(); return }
+                let previousVerifier = ArchivePasswordKeychain.loadHash(peerId: peerId)
+                let previousAbsent = ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId)
                 if initialEnrollment {
-                    guard !confirmedSettings.isPasswordConfigured, confirmedSettings.passwordVerifier == nil, confirmedSettings.legacyLockPasswordHash == nil,
-                          let added = ArchivePasswordKeychain.storeNewPassword(password: password, peerId: peerId) else { fail(); return }
-                    verifier = added
-                } else {
-                    // Separately authorized owner recovery/replacement.
-                    guard ArchivePasswordKeychain.store(password: password, peerId: peerId) else { fail(); return }
-                    verifier = ArchivePasswordKeychain.loadHash(peerId: peerId)
+                    guard !confirmedSettings.isPasswordConfigured, confirmedSettings.passwordVerifier == nil,
+                          confirmedSettings.legacyLockPasswordHash == nil, previousAbsent else { fail(); return }
                 }
-                ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
-                ArchivePasswordKeychain.noteBackupVerifier(verifier, peerId: context.account.peerId)
-                // Whoever sets the password is the owner it trusts, so the enrolment is recorded now. Clearing it made the
-                // first Face ID unlock after a new password ask for the password again.
-                let domainState = LocalAuth.currentBiometricsDomainState()
-                let _ = (updateChatArchiveSettings(engine: context.engine) { current in
-                    var updated = current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true).withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? domainState : nil)
-                    if let firstLockedPeer {
-                        updated = updated.withUpdatedIndividualLock(firstLockedPeer, locked: true)
-                        if initialEnrollment {
-                            updated = updated.withUpdatedLockTargets(archive: false, savedMessages: false)
-                        }
-                    } else if initialEnrollment {
-                        // Removing an individual-only password can leave both
-                        // standard targets off and no individual peers. A new
-                        // generic password must still protect at least one
-                        // target. Normalize through the existing policy, which
-                        // falls back to Archive only and preserves valid choices.
-                        updated = updated.withUpdatedLockTargets(archive: updated.locksArchive, savedMessages: updated.locksSavedMessages)
+                let plan = ArchivePendingCredential(revision: ticket.revision, verifierFingerprint: archivePasswordHash(preparedVerifier),
+                    previousVerifierFingerprint: previousVerifier.map(archivePasswordHash), previousKeychainAbsent: previousAbsent,
+                    initialEnrollment: initialEnrollment, firstLockedPeerId: firstLockedPeer?.toInt64(),
+                    biometricsDomainState: LocalAuth.currentBiometricsDomainState())
+                var expectedPending = confirmedSettings
+                expectedPending.pendingCredential = plan
+                archiveCredentialReservationsInFlight[accountId] = ticket.revision
+                // Strict CAS before any credential mutation. A freshly
+                // started independent extension will now deny this account.
+                let _ = (writeArchiveCredentialMirror(context: context, confirmed: confirmedSettings) { current in
+                    var current = current
+                    current.pendingCredential = plan
+                    return current
+                } |> deliverOnMainQueue).startStandalone(next: { written in
+                    guard written else { fail(); return }
+                    invalidateCommittedArchiveCredentialPolicy()
+                    reserved = expectedPending
+                    // Account retirement / timeout before marker callback is
+                    // terminal for this prompt, never a late Keychain write.
+                    if abortedBeforeWrite {
+                        let _ = (writeArchiveCredentialMirror(context: context, confirmed: expectedPending) { current in
+                            var current = current
+                            current.pendingCredential = nil
+                            return current
+                        } |> deliverOnMainQueue).startStandalone(next: { cleared in
+                            if cleared { invalidateCommittedArchiveCredentialPolicy() }
+                        })
+                        return
                     }
-                    // Receipt and policy are inseparable. Later mirror/biometric/
-                    // notification updates preserve the receipt.
-                    updated.protectionPresentationRevision = ticket.revision
-                    return updated
-                }
-                |> deliverOnMainQueue).startStandalone(completed: {
-                    // The stored credential must always receive its own Postbox
-                    // mirror even if the account changed while storage completed;
-                    // the generic flow's generation guard rejects stale UI success.
-                    clearStaleArchiveNotifications(context: context)
-                    ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)
-                    releaseCommitCover()
-                    finish(true)
+                    guard cover.isHeld, ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation else { fail(); return }
+                    func commitPreparedMirror() {
+                        guard !keychainWritten, !abortedBeforeWrite else { return }
+                        uncertainInstall = false
+                        keychainWritten = true
+                        Queue.mainQueue().after(5.0) { offerPendingMirrorRecovery() }
+                        ArchivePasswordKeychain.clearFailureState(peerId: peerId)
+                        ArchivePasswordKeychain.noteBackupVerifier(preparedVerifier, peerId: peerId)
+                        let _ = (writeArchiveCredentialMirror(context: context, confirmed: expectedPending) { current in
+                            completedArchiveCredentialSettings(current, plan: plan, verifier: preparedVerifier)
+                        } |> deliverOnMainQueue).startStandalone(next: { written in
+                            if written { settleDurableMirror() } else { offerPendingMirrorRecovery() }
+                        }, completed: {
+                            if !mirrorSettled { offerPendingMirrorRecovery() }
+                        })
+                    }
+                    func resolveFailedInstallation() {
+                        guard !keychainWritten, !abortedBeforeWrite, cover.isHeld else { return }
+                        let actual = ArchivePasswordKeychain.loadHash(peerId: peerId).map(archivePasswordHash)
+                        if actual == plan.verifierFingerprint {
+                            // Even if the API returned an ambiguous failure,
+                            // the actual installed prepared verifier proves
+                            // the exact intended result.
+                            commitPreparedMirror()
+                        } else if (plan.previousKeychainAbsent && ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId))
+                                  || (plan.previousVerifierFingerprint != nil && actual == plan.previousVerifierFingerprint) {
+                            uncertainInstall = false
+                            fail() // Definitive unchanged Keychain only.
+                        } else {
+                            // Unreadable/conflicting Keychain: never clear the
+                            // durable marker because an API reported failure.
+                            uncertainInstall = true
+                            cover.waitForRecovery { [weak cover] in
+                                guard let cover, cover.isHeld else { return }
+                                resolveFailedInstallation()
+                            }
+                        }
+                    }
+                    if ArchivePasswordKeychain.installPreparedCredentialVerifier(preparedVerifier, peerId: peerId, initialEnrollment: initialEnrollment) {
+                        commitPreparedMirror()
+                    } else {
+                        resolveFailedInstallation()
+                    }
                 })
+                Queue.mainQueue().after(5.0) {
+                    if !keychainWritten && reserved == nil { fail() }
+                }
             }
         },
         expectedGeneration: generation
@@ -1412,6 +2214,12 @@ private func presentLostArchivePasswordRecovery(context: AccountContext, expecte
 /// Rotate the Archive password: verify the current one, then capture and store a new one.
 /// Reuses the same verify → confirm-new-password flow as initial setup.
 public func changeArchivePassword(context: AccountContext, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) else {
+        completion(false)
+        return
+    }
     presentArchivePasswordAlert(
         context: context,
         title: ArchiveLockLocalizedString.enterTitle,
@@ -1419,37 +2227,21 @@ public func changeArchivePassword(context: AccountContext, present: @escaping (V
         confirmTitle: ArchiveLockLocalizedString.continueAction,
         verifyPassword: true,
         onSuccess: {
-            presentArchivePasswordAlert(
-                context: context,
-                title: ArchiveLockLocalizedString.setTitle,
-                message: ArchiveLockLocalizedString.setText,
-                confirmTitle: ArchiveLockLocalizedString.continueAction,
-                verifyPassword: false,
-                onSuccess: {
-                    completion(true)
-                },
-                onCancel: {
+            // UIKit must finish dismissing the verified-current-password
+            // alert before presenting the replacement prompt. Revalidate the
+            // exact account/generation; do not carry proof across a relock.
+            Queue.mainQueue().after(0.3) {
+                guard ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation else {
                     completion(false)
-                },
-                capturePassword: { password in
-                    guard ArchivePasswordKeychain.store(password: password, peerId: context.account.peerId) else {
-                        return false
-                    }
-                    ArchivePasswordKeychain.clearFailureState(peerId: context.account.peerId)
-                    let verifier = ArchivePasswordKeychain.loadHash(peerId: context.account.peerId)
-                    // The cached backup copy follows the new password at once (as `setArchivePassword` does): while it
-                    // held the old verifier, the old password still matched and was written back into the Keychain.
-                    ArchivePasswordKeychain.noteBackupVerifier(verifier, peerId: context.account.peerId)
-                    let _ = updateChatArchiveSettings(engine: context.engine) { current in
-                        current.withUpdatedPasswordVerifier(verifier)
-                    }.startStandalone()
-                    return true
+                    return
                 }
-            )
+                setArchivePassword(context: context, expectedGeneration: generation, unlockSession: false, requiresUnconfigured: false, closeProtectedScreensOnSuccess: true, present: present, completion: completion)
+            }
         },
         onCancel: {
             completion(false)
-        }
+        },
+        expectedGeneration: generation
     )
 }
 
@@ -1543,43 +2335,174 @@ public func setAccountHidden(context: AccountContext, hiddenAccount: AccountCont
     )
 }
 
-/// Change what the password locks (Archive settings). Locking more asks nothing; locking less asks for the password unless
-/// the Archive is open, like removing it. At least one of the two stays locked.
-public func setArchiveLockTargets(context: AccountContext, archive: Bool, savedMessages: Bool, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
-    let _ = (context.engine.data.get(
-        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+private struct ArchiveTargetScopePlan {
+    let archive: Bool
+    let savedMessages: Bool
+    let expands: Bool
+    let weakens: Bool
+}
+
+private func archiveTargetScopePlan(current: ChatArchiveSettings, archive: Bool, savedMessages: Bool) -> ArchiveTargetScopePlan? {
+    guard current.isPasswordConfigured, current.pendingCredentialRevision == nil else { return nil }
+    let normalized = current.withUpdatedLockTargets(archive: archive, savedMessages: savedMessages)
+    // Reject disabling the final standard target when no individual target
+    // remains; never write a different policy than the caller requested.
+    guard normalized.locksArchive == archive, normalized.locksSavedMessages == savedMessages else { return nil }
+    return ArchiveTargetScopePlan(
+        archive: archive,
+        savedMessages: savedMessages,
+        expands: (!current.locksArchive && archive) || (!current.locksSavedMessages && savedMessages),
+        weakens: (current.locksArchive && !archive) || (current.locksSavedMessages && !savedMessages)
     )
-    |> deliverOnMainQueue).startStandalone(next: { preference in
-        let current = preference?.get(ChatArchiveSettings.self) ?? .default
-        let updated = current.withUpdatedLockTargets(archive: archive, savedMessages: savedMessages)
-        let apply: () -> Void = {
-            let _ = updateChatArchiveSettings(engine: context.engine) { settings in
-                settings.withUpdatedLockTargets(archive: archive, savedMessages: savedMessages)
-            }.startStandalone()
-            if updated.isArchiveLocked || updated.isSavedMessagesLocked {
-                clearStaleArchiveNotifications(context: context)
-            }
-            completion(updated.locksArchive == archive && updated.locksSavedMessages == savedMessages)
+}
+
+/// Only a single Postbox transaction may begin; a timed-out queued reduction
+/// can be cancelled before it mutates any lock. It cannot be cancelled as if
+/// it never happened once its exact authorized write has begun.
+private final class ArchiveTargetScopeWriteGate {
+    private enum State { case pending, begun, cancelled }
+    private let state = Atomic<State>(value: .pending)
+    func claim() -> Bool {
+        var claimed = false
+        let _ = self.state.modify { value in
+            if case .pending = value { claimed = true; return .begun }
+            return value
         }
-        let weakens = (current.locksArchive && !updated.locksArchive) || (current.locksSavedMessages && !updated.locksSavedMessages)
-        if !weakens || ArchiveLockSession.shared.isUnlocked || !migrateAndResolvePasswordProtected(context: context, settings: current) {
-            apply()
-            return
+        return claimed
+    }
+    func cancelBeforeBegin() -> Bool {
+        var cancelled = false
+        let _ = self.state.modify { value in
+            if case .pending = value { cancelled = true; return .cancelled }
+            return value
         }
-        presentArchivePasswordAlert(
-            context: context,
-            title: ArchiveLockLocalizedString.enterTitle,
-            message: ArchiveLockLocalizedString.lockLessText,
-            confirmTitle: ArchiveLockLocalizedString.unlock,
-            verifyPassword: true,
-            onSuccess: {
-                apply()
-            },
-            onCancel: {
-                completion(false)
+        return cancelled
+    }
+}
+
+private func writeArchiveTargetScope(context: AccountContext, confirmed: ChatArchiveSettings, plan: ArchiveTargetScopePlan, generation: UInt64, receipt: String?, gate: ArchiveTargetScopeWriteGate) -> Signal<Bool, NoError> {
+    return context.account.postbox.transaction { transaction -> Bool in
+        let accountId = context.account.id.int64
+        let peerId = context.account.peerId
+        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == peerId,
+              let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings),
+              let current = entry.get(ChatArchiveSettings.self),
+              archiveProtectionIdentityMatches(current, confirmed),
+              ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+              gate.claim(),
+              ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation else { return false }
+        var updated = current.withUpdatedLockTargets(archive: plan.archive, savedMessages: plan.savedMessages)
+        if let receipt { updated.protectionPresentationRevision = receipt }
+        SharePresentationBoundary.invalidate()
+        transaction.updatePreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, { _ in EnginePreferencesEntry(updated) })
+        return true
+    }
+    |> map { written in
+        if written { SharePresentationBoundary.invalidate() }
+        return written
+    }
+}
+
+/// Change a specific password's exact target set. Expanding protection
+/// immediately locks the new scope behind a real presentation cover and a
+/// fresh receipt; narrowing requires current-account credential proof.
+public func setArchiveLockTargets(context: AccountContext, archive: Bool, savedMessages: Bool, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+    let accountId = context.account.id.int64
+    let peerId = context.account.peerId
+    guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) else { completion(false); return }
+    var finished = false
+    func finish(_ success: Bool) {
+        guard !finished else { return }
+        finished = true
+        completion(success)
+    }
+    func isCurrent(_ expected: UInt64) -> Bool {
+        return ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == expected
+    }
+    readArchiveProtectionSettingsForConfirmation(context: context) { confirmed in
+        guard isCurrent(generation), let confirmed, let plan = archiveTargetScopePlan(current: confirmed, archive: archive, savedMessages: savedMessages) else { finish(false); return }
+        if !plan.expands && !plan.weakens { finish(true); return }
+
+        func applyAuthorizedScope() {
+            guard isCurrent(generation), !finished else { finish(false); return }
+            let gate = ArchiveTargetScopeWriteGate()
+            if !plan.expands {
+                // No newly protected surface is introduced by reduction. An
+                // obsolete/unstarted operation must never weaken protection.
+                Queue.mainQueue().after(5.0) {
+                    if gate.cancelBeforeBegin() { finish(false) }
+                }
+                let _ = (writeArchiveTargetScope(context: context, confirmed: confirmed, plan: plan, generation: generation, receipt: nil, gate: gate)
+                |> deliverOnMainQueue).startStandalone(next: { written in
+                    if written { clearStaleArchiveNotifications(context: context) }
+                    finish(written && isCurrent(generation))
+                }, completed: { finish(false) })
+                return
             }
-        )
-    })
+
+            guard let cover = beginArchiveProtectionCommitCover(context: context) else { finish(false); return }
+            ArchiveLockSession.shared.relock()
+            let lockedGeneration = generation &+ 1
+            guard isCurrent(lockedGeneration),
+                  let ticket = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peerId, generation: lockedGeneration, requiresLocked: true) else {
+                finish(false)
+                closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: nil, expectedGeneration: lockedGeneration, cover: cover)
+                return
+            }
+            var settled = false
+            func settle(_ written: Bool) {
+                guard !settled else { return }
+                settled = true
+                cover.watchPendingRetirement(nil)
+                cover.clearRecoveryAction()
+                if written {
+                    ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)
+                    clearStaleArchiveNotifications(context: context)
+                    finish(isCurrent(lockedGeneration))
+                } else {
+                    // Definitively no scope write. Old authorized previews
+                    // still need a locked close after the earlier relock.
+                    ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
+                    finish(false)
+                }
+                if cover.isHeld {
+                    closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: written ? ticket.revision : nil, expectedGeneration: lockedGeneration, cover: cover)
+                }
+            }
+            func offerRecovery() {
+                guard !settled, cover.isHeld else { return }
+                cover.waitForRecovery { [weak cover] in
+                    guard let cover, cover.isHeld, !settled else { return }
+                    readConfirmedArchiveClosePolicy(context: context, expectedRevision: ticket.revision, allowRemoved: false) { policy in
+                        if policy != nil { settle(true) } else { offerRecovery() }
+                    }
+                }
+            }
+            cover.watchPendingRetirement { [weak cover] in
+                guard let cover, cover.originalAccountRetired(accountId: accountId, accountPeerId: peerId) else { return }
+                // If the queued transaction never began, cancel explicitly
+                // before rolling back its exact fence; otherwise it must
+                // settle durably exactly once even after the old root retires.
+                if gate.cancelBeforeBegin() {
+                    settled = true
+                    ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)
+                }
+                finish(false)
+                cover.release()
+            }
+            Queue.mainQueue().after(5.0) { offerRecovery() }
+            let _ = (writeArchiveTargetScope(context: context, confirmed: confirmed, plan: plan, generation: lockedGeneration, receipt: ticket.revision, gate: gate)
+            |> deliverOnMainQueue).startStandalone(next: settle, completed: {
+                if !settled { offerRecovery() }
+            })
+        }
+
+        if plan.weakens && !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId) {
+            presentArchivePasswordAlert(context: context, title: ArchiveLockLocalizedString.enterTitle, message: ArchiveLockLocalizedString.lockLessText, confirmTitle: ArchiveLockLocalizedString.unlock, verifyPassword: true, onSuccess: applyAuthorizedScope, onCancel: { finish(false) }, expectedGeneration: generation)
+        } else {
+            applyAuthorizedScope()
+        }
+    }
 }
 
 public func removeArchivePassword(context: AccountContext, expectedGeneration: UInt64? = nil, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
@@ -1598,7 +2521,14 @@ public func removeArchivePassword(context: AccountContext, expectedGeneration: U
             completion(false)
             return
         }
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        let settings: ChatArchiveSettings
+        if let preference {
+            guard let decoded = preference.get(ChatArchiveSettings.self) else { completion(false); return }
+            settings = decoded
+        } else {
+            settings = .default
+        }
+        guard settings.pendingCredentialRevision == nil else { completion(false); return }
         guard migrateAndResolvePasswordProtected(context: context, settings: settings) else {
             completion(true)
             return
@@ -1745,9 +2675,35 @@ public func markArchiveLockProtected(_ controller: UIViewController, isProtected
     objc_setAssociatedObject(controller, &archiveLockProtectedControllerKey, isProtected as NSNumber, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
-private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPeerIds: Set<EnginePeer.Id>) -> Bool {
-    if let chatList = controller as? ChatListControllerImpl, case .chatList(groupId: .archive) = chatList.location {
-        return ArchiveLockSession.shared.isPasswordConfigured
+private var archiveExternalPeerScopeKey: UInt8 = 0
+
+/// A standalone notification mini-app has no ChatController peer on its
+/// navigation wrapper; preserve the target for ordinary relock/cover logic.
+public func markArchiveExternalPeerScoped(_ controller: UIViewController, peerId: EnginePeer.Id) {
+    objc_setAssociatedObject(controller, &archiveExternalPeerScopeKey, NSNumber(value: peerId.toInt64()), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
+private func archivePrivacyTracksController(_ controller: UIViewController) -> Bool {
+    return controller is ChatListController || controller is ChatController || controller is PeerInfoScreen
+        || controller is GalleryController || controller is StoryContainerScreen || controller is OverlayAudioPlayerController
+        || controller is ContextControllerProtocol
+        || objc_getAssociatedObject(controller, &archiveExternalPeerScopeKey) != nil
+        || (objc_getAssociatedObject(controller, &archiveLockProtectedControllerKey) as? NSNumber)?.boolValue == true
+}
+
+private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPeerIds: Set<EnginePeer.Id>, archiveFolderProtected: Bool? = nil) -> Bool {
+    // A covered privacy-management transition also retires context-menu
+    // containers whose extracted snapshots may outlive the source list.
+    if archiveFolderProtected != nil, controller is ContextControllerProtocol { return true }
+    if let chatList = controller as? ChatListController {
+        switch chatList.location {
+        case .chatList(groupId: .archive):
+            return archiveFolderProtected ?? ArchiveLockSession.shared.isPasswordConfigured
+        case let .forum(peerId), let .savedMessagesChats(peerId):
+            if archivedPeerIds.contains(peerId) { return true }
+        default:
+            break
+        }
     }
     if (objc_getAssociatedObject(controller, &archiveLockProtectedControllerKey) as? NSNumber)?.boolValue == true {
         return true
@@ -1755,6 +2711,8 @@ private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPe
     if archivedPeerIds.isEmpty {
         return false
     }
+    if let scope = objc_getAssociatedObject(controller, &archiveExternalPeerScopeKey) as? NSNumber,
+       archivedPeerIds.contains(where: { $0.toInt64() == scope.int64Value }) { return true }
     if let chat = controller as? ChatController, let peerId = chat.chatLocation.peerId, archivedPeerIds.contains(peerId) {
         return true
     }
@@ -1773,7 +2731,58 @@ private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPe
     return false
 }
 
-private func dismissPresentedArchiveControllers(from navigationController: UINavigationController, archivedPeerIds: Set<EnginePeer.Id>) {
+/// Work only with this account's root. A protected inline forum and a
+/// retained search are not independent navigation-stack controllers.
+private func rootChatLists(navigationController: NavigationController, context: AccountContext) -> [ChatListController] {
+    var controllers: [UIViewController] = navigationController.viewControllers
+    if let tabController = navigationController.viewControllers.first as? TabBarController {
+        controllers.append(contentsOf: tabController.controllers)
+    }
+    return controllers.compactMap { controller -> ChatListController? in
+        guard let list = controller as? ChatListController, case .chatList(groupId: .root) = list.location,
+              list.context.account.id == context.account.id, list.context.account.peerId == context.account.peerId else { return nil }
+        return list
+    }
+}
+
+private func rootHasProtectedInline(_ list: ChatListController, policy: ArchiveConfirmedScreenPolicy) -> Bool {
+    switch list.effectiveLocation {
+    case let .forum(peerId), let .savedMessagesChats(peerId):
+        return policy.lockedPeerIds.contains(peerId)
+    default:
+        return false
+    }
+}
+
+private func closeProtectedRootChatListContent(navigationController: NavigationController, context: AccountContext, policy: ArchiveConfirmedScreenPolicy) {
+    for list in rootChatLists(navigationController: navigationController, context: context) {
+        // A search/inline transition can retain private previews even after a
+        // logical isSearchActive or effectiveLocation flag has cleared.
+        list.retireArchivePrivacyTransientContent()
+    }
+}
+
+private func archiveConfirmedPresentationRemains(navigationController: NavigationController, context: AccountContext, policy: ArchiveConfirmedScreenPolicy) -> Bool {
+    if navigationContainsArchiveUI(navigationController, archivedPeerIds: policy.lockedPeerIds, archiveFolderProtected: policy.archiveFolderProtected) {
+        return true
+    }
+    if rootChatLists(navigationController: navigationController, context: context).contains(where: { rootHasProtectedInline($0, policy: policy) || $0.hasArchivePrivacyTransientContent }) {
+        return true
+    }
+    // Include controllers hosted/presented outside the navigation stack.
+    // A detached old controller is not a visible presentation.
+    var remains = false
+    navigationController.currentWindow?.forEachController { contained in
+        guard let controller = contained as? UIViewController, let view = controller.viewIfLoaded, view.window != nil else { return }
+        if archiveLockShouldDismiss(controller, archivedPeerIds: policy.lockedPeerIds, archiveFolderProtected: policy.archiveFolderProtected),
+           !view.isHidden || !view.accessibilityElementsHidden {
+            remains = true
+        }
+    }
+    return remains
+}
+
+private func dismissPresentedArchiveControllers(from navigationController: UINavigationController, archivedPeerIds: Set<EnginePeer.Id>, confirmedPolicy: ArchiveConfirmedScreenPolicy? = nil) {
     var toDismiss: [ViewController] = []
     let stackIdentities = Set(navigationController.viewControllers.map { ObjectIdentifier($0) })
     
@@ -1781,7 +2790,7 @@ private func dismissPresentedArchiveControllers(from navigationController: UINav
         guard let controller = controller as? ViewController else {
             return
         }
-        guard archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds) else {
+        guard archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds, archiveFolderProtected: confirmedPolicy?.archiveFolderProtected) else {
             return
         }
         if stackIdentities.contains(ObjectIdentifier(controller)) {
@@ -1822,6 +2831,10 @@ private func dismissPresentedArchiveControllers(from navigationController: UINav
     }
     
     for controller in toDismiss {
+        if confirmedPolicy != nil {
+            controller.viewIfLoaded?.isHidden = true
+            controller.viewIfLoaded?.accessibilityElementsHidden = true
+        }
         controller.dismiss(animated: false)
     }
 }
@@ -1830,6 +2843,10 @@ private func dismissPresentedArchiveControllers(from navigationController: UINav
 /// audio surfaces whose peer currently lives in Archive. Also stops overlay media playback for
 /// those peers. Safe to call multiple times; never animates (avoids races with swipe/context completions).
 public func dismissOpenArchiveControllers(from navigationController: UINavigationController?, context: AccountContext? = nil) {
+    dismissOpenArchiveControllers(from: navigationController, context: context, confirmedPolicy: nil)
+}
+
+private func dismissOpenArchiveControllers(from navigationController: UINavigationController?, context: AccountContext?, confirmedPolicy: ArchiveConfirmedScreenPolicy?) {
     let expectedGeneration: UInt64?
     if let context {
         guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: context.account.id.int64, accountPeerId: context.account.peerId) else {
@@ -1867,11 +2884,11 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
             guard let navigationController else {
                 return
             }
-            dismissPresentedArchiveControllers(from: navigationController, archivedPeerIds: archivedPeerIds)
+            dismissPresentedArchiveControllers(from: navigationController, archivedPeerIds: archivedPeerIds, confirmedPolicy: confirmedPolicy)
             
             let controllers = navigationController.viewControllers
             let filtered = controllers.filter { controller in
-                return !archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds)
+                return !archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds, archiveFolderProtected: confirmedPolicy?.archiveFolderProtected)
             }
             guard filtered.count != controllers.count else {
                 return
@@ -1881,9 +2898,17 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
             guard !filtered.isEmpty else {
                 return
             }
+            if confirmedPolicy != nil {
+                // These controllers are being removed non-animated. Conceal
+                // their actual view and AX tree before the next rendered frame.
+                for controller in controllers where archiveLockShouldDismiss(controller, archivedPeerIds: archivedPeerIds, archiveFolderProtected: confirmedPolicy?.archiveFolderProtected) {
+                    controller.viewIfLoaded?.isHidden = true
+                    controller.viewIfLoaded?.accessibilityElementsHidden = true
+                }
+            }
             if controllers.count == filtered.count + 1,
                let topController = controllers.last,
-               archiveLockShouldDismiss(topController, archivedPeerIds: archivedPeerIds) {
+               archiveLockShouldDismiss(topController, archivedPeerIds: archivedPeerIds, archiveFolderProtected: confirmedPolicy?.archiveFolderProtected) {
                 navigationController.popViewController(animated: false)
             } else {
                 navigationController.setViewControllers(filtered, animated: false)
@@ -1894,6 +2919,10 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
         } else {
             Queue.mainQueue().async(work)
         }
+    }
+    if let confirmedPolicy {
+        apply(confirmedPolicy.lockedPeerIds)
+        return
     }
     if let context, let lockedPeerIds = ArchiveLockSession.shared.currentLockedPeerIds(accountId: context.account.id.int64, accountPeerId: context.account.peerId) {
         apply(lockedPeerIds)

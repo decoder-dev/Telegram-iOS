@@ -119,6 +119,9 @@ final class AuthorizedApplicationContext {
     let notificationController: NotificationContainerController
     
     private let scheduledCallPeerDisposable = MetaDisposable()
+    private let notificationPresentationRequestId = Atomic<UInt64>(value: 0)
+    private let archivePresentationReceiptRecoveryDisposable = MetaDisposable()
+    private var archivePresentationReceiptRecoveryActive = false
     private var scheduledOpenExternalUrl: URL?
         
     private let passcodeStatusDisposable = MetaDisposable()
@@ -982,6 +985,21 @@ final class AuthorizedApplicationContext {
         self.watchNavigateToMessageDisposable.dispose()
         self.permissionsDisposable.dispose()
         self.scheduledCallPeerDisposable.dispose()
+        self.archivePresentationReceiptRecoveryDisposable.dispose()
+    }
+
+    func activateArchivePresentationReceiptRecovery() {
+        guard !self.archivePresentationReceiptRecoveryActive else { return }
+        self.archivePresentationReceiptRecoveryActive = true
+        self.archivePresentationReceiptRecoveryDisposable.set(observePendingArchivePresentationReceipts(context: self.context, isCurrentRoot: { [weak self] in
+            guard let self else { return false }
+            return self.context.sharedContext.mainWindow?.viewController === self.rootController
+        }))
+    }
+
+    func deactivateArchivePresentationReceiptRecovery() {
+        self.archivePresentationReceiptRecoveryActive = false
+        self.archivePresentationReceiptRecoveryDisposable.set(nil)
     }
     
     func openNotificationSettings() {
@@ -1007,19 +1025,48 @@ final class AuthorizedApplicationContext {
         }))
     }
     
-    private func openBotNotificationThread(peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?, completion: @escaping (ViewController?) -> Void) {
+    // Direct notification surfaces wait for the actual authorized root and
+    // never turn an older queued tap into a fresh account authorization.
+    private func authorizeNotificationPresentation(peerId: EnginePeer.Id, generation: UInt64, requestId: UInt64, completion: @escaping (ArchiveExternalPresentationPermit?) -> Void) {
+        let _ = (combineLatest(
+            self.isReady.get(),
+            self.context.sharedContext.appLockContext.isPasscodeLocked,
+            self.context.sharedContext.applicationBindings.applicationIsActive
+        )
+        |> filter { ready, passcodeLocked, active in ready && !passcodeLocked && active }
+        |> take(1)
+        |> timeout(30.0, queue: Queue.mainQueue(), alternate: .complete())
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+            Queue.mainQueue().async {
+                guard let self, self.notificationPresentationRequestId.with({ $0 }) == requestId else { completion(nil); return }
+                authorizeArchiveExternalNotification(context: self.context, root: self.rootController, peerId: peerId, expectedGeneration: generation, requestIsCurrent: { [weak self] in
+                    return self?.notificationPresentationRequestId.with({ $0 }) == requestId
+                }, present: { [weak self] controller in
+                    (self?.rootController.viewControllers.last as? ViewController)?.present(controller, in: .window(.root))
+                }, completion: completion)
+            }
+        })
+    }
+
+    private func openBotNotificationThread(peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?, generation: UInt64, requestId: UInt64, completion: @escaping (ViewController?) -> Void) {
+        guard self.notificationPresentationRequestId.with({ $0 }) == requestId,
+              ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else { return }
         if let controller = self.rootController.topViewController as? ChatControllerImpl,
            controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId,
            controller.subject != .scheduledMessages {
-            controller.hideTopicsPanel = true
-            if let messageId {
-                controller.navigateToMessage(
-                    messageLocation: .id(messageId, .init(timestamp: nil, quote: nil)),
-                    animated: true,
-                    forceInCurrentChat: true
-                )
+            self.authorizeNotificationPresentation(peerId: peerId, generation: generation, requestId: requestId) { [weak self, weak controller] permit in
+                guard let self, let controller, let permit, permit.isCurrent(context: self.context),
+                      self.rootController.topViewController === controller else { return }
+                controller.hideTopicsPanel = true
+                if let messageId {
+                    controller.navigateToMessage(
+                        messageLocation: .id(messageId, .init(timestamp: nil, quote: nil)),
+                        animated: true,
+                        forceInCurrentChat: true
+                    )
+                }
+                completion(controller)
             }
-            completion(controller)
             return
         }
 
@@ -1043,10 +1090,21 @@ final class AuthorizedApplicationContext {
     }
 
     func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, notificationMessageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, completion: @escaping (ViewController?) -> Void = { _ in }) -> Signal<Never, NoError> {
+        let requestId = self.notificationPresentationRequestId.modify { $0 &+ 1 }
+        guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) else { return .complete() }
         if let storyId {
-            let controllers = self.rootController.viewControllers.filter { !($0 is StoryContainerScreen) }
-            self.rootController.setViewControllers(controllers, animated: false)
-            self.rootController.chatListController?.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id)
+            self.authorizeNotificationPresentation(peerId: storyId.peerId, generation: generation, requestId: requestId) { [weak self] permit in
+                guard let self, let permit, permit.isCurrent(context: self.context) else { return }
+                let controllers = self.rootController.viewControllers.filter { !($0 is StoryContainerScreen) }
+                self.rootController.setViewControllers(controllers, animated: false)
+                // Popping a protected story can itself relock. The delayed
+                // viewer still uses the same original epoch and target.
+                guard permit.isCurrent(context: self.context) else { return }
+                self.rootController.chatListController?.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id, authorizePresentation: { [weak self] in
+                    guard let self else { return .single(false) }
+                    return permit.validationSignal(context: self.context)
+                })
+            }
             return .complete()
         }
 
@@ -1075,7 +1133,8 @@ final class AuthorizedApplicationContext {
             isOutgoingMessage
         )
         |> mapToSignal { [weak self] peer, isOutgoingMessage -> Signal<Never, NoError> in
-            guard let self, let peer else {
+            guard let self, let peer, self.notificationPresentationRequestId.with({ $0 }) == requestId,
+                  ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else {
                 return .complete()
             }
 
@@ -1086,30 +1145,34 @@ final class AuthorizedApplicationContext {
                 isThreadedBot = false
             }
             if isThreadedBot, let threadId {
-                self.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, completion: completion)
+                self.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, generation: generation, requestId: requestId, completion: completion)
                 return .complete()
             }
 
             let openChat = { [weak self] in
-                guard let self else {
-                    return
-                }
-                if openAppIfAny, case let .user(user) = peer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp), let parentController = self.rootController.viewControllers.last as? ViewController {
-                    self.context.sharedContext.openWebApp(
-                        context: self.context,
-                        parentController: parentController,
-                        updatedPresentationData: nil,
-                        botPeer: peer,
-                        chatPeer: nil,
-                        threadId: nil,
-                        buttonText: "",
-                        url: "",
-                        simple: true,
-                        source: .generic,
-                        skipTermsOfService: true,
-                        payload: nil,
-                        verifyAgeCompletion: nil
-                    )
+                guard let self, self.notificationPresentationRequestId.with({ $0 }) == requestId,
+                      ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else { return }
+                if openAppIfAny, case let .user(user) = peer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp) {
+                    self.authorizeNotificationPresentation(peerId: peerId, generation: generation, requestId: requestId) { [weak self] permit in
+                        guard let self, let permit, permit.isCurrent(context: self.context),
+                              let parentController = self.rootController.viewControllers.last as? ViewController else { return }
+                        openWebAppImpl(
+                            context: self.context,
+                            parentController: parentController,
+                            updatedPresentationData: nil,
+                            botPeer: peer,
+                            chatPeer: nil,
+                            threadId: nil,
+                            buttonText: "",
+                            url: "",
+                            simple: true,
+                            source: .generic,
+                            skipTermsOfService: true,
+                            payload: nil,
+                            verifyAgeCompletion: nil,
+                            notificationPermit: permit
+                        )
+                    }
                     return
                 }
                 let chatLocation: NavigateToChatControllerParams.Location
@@ -1128,7 +1191,7 @@ final class AuthorizedApplicationContext {
                 |> deliverOnMainQueue
                 |> mapToSignal { [weak self] message -> Signal<Never, NoError> in
                     if let message, message.id == notificationMessageId, let threadId = message.threadId, threadId > 0 {
-                        self?.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, completion: completion)
+                        self?.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, generation: generation, requestId: requestId, completion: completion)
                     } else {
                         openChat()
                     }

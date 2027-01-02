@@ -681,6 +681,9 @@ public class Window1 {
             guard let strongSelf = self else {
                 return nil
             }
+            if let first = strongSelf.independentPrivacyCoveringViews.first?.view {
+                return first
+            }
             if let first = strongSelf.topPresentationContext.controllers.first {
                 return first.0.displayNode.view
             }
@@ -701,7 +704,7 @@ public class Window1 {
             guard let strongSelf = self else {
                 return
             }
-            strongSelf._rootController?.displayNode.accessibilityElementsHidden = strongSelf.presentationContext.hasOpaqueOverlay || strongSelf.topPresentationContext.hasOpaqueOverlay
+            strongSelf._rootController?.displayNode.accessibilityElementsHidden = strongSelf.presentationContext.hasOpaqueOverlay || strongSelf.topPresentationContext.hasOpaqueOverlay || !strongSelf.independentPrivacyCoveringViews.isEmpty
         }
         self.presentationContext.updateHasOpaqueOverlay = { value in
             updateOpaqueOverlays()
@@ -1239,7 +1242,7 @@ public class Window1 {
             return result
         }
         
-        if let coveringView = self.coveringView, !coveringView.isHidden, coveringView.superview != nil, coveringView.frame.contains(point) {
+        if let coveringView = self.displayedCoveringViews.last, !coveringView.isHidden, coveringView.superview != nil, coveringView.frame.contains(point) {
             return coveringView.hitTest(point, with: event)
         }
         
@@ -1415,7 +1418,19 @@ public class Window1 {
                 }
             }
             
+            if !self.independentPrivacyCoveringViews.isEmpty {
+                self.updatePrivacyRootAccessibility()
+            }
             self.hostView.eventView.setNeedsLayout()
+            // AppDelegate detaches the outgoing navigation and replaces its
+            // overlays just after setting the new root. Revalidate on the
+            // resulting state, never release a lease merely on assignment.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                for item in self.independentPrivacyCoveringViews {
+                    item.view.windowRootDidChange()
+                }
+            }
         }
     }
     
@@ -1438,7 +1453,7 @@ public class Window1 {
                 controller.displayNode.frame = CGRect(origin: CGPoint(), size: self.windowLayout.size)
                 controller.containerLayoutUpdated(layout, transition: .immediate)
                 
-                if let coveringView = self.coveringView {
+                if let coveringView = self.displayedCoveringViews.first {
                     self.hostView.containerView.insertSubview(controller.view, belowSubview: coveringView)
                 } else {
                     self.hostView.containerView.insertSubview(controller.view, belowSubview: self.badgeView)
@@ -1465,31 +1480,79 @@ public class Window1 {
         }
     }
     
+    // The legacy slot belongs to its existing callers (App Lock / import /
+    // switcher). Independent privacy leases are a separate bottom-to-top
+    // stack beneath it. Neither owner can clear the other's cover.
     public var coveringView: WindowCoveringView? {
         didSet {
             if self.coveringView !== oldValue {
-                if let oldValue = oldValue {
-                    // Instant removal: a 0.2s fade would reveal the UI under an
-                    // App Lock / Instant Passcode / Archive privacy cover.
-                    oldValue.layer.removeAnimation(forKey: "opacity")
-                    oldValue.alpha = 0.0
-                    oldValue.removeFromSuperview()
-                }
-                if let coveringView = self.coveringView {
-                    coveringView.layer.removeAnimation(forKey: "opacity")
-                    coveringView.layer.allowsGroupOpacity = false
-                    coveringView.alpha = 1.0
-                    if let controller = self.topPresentationContext.controllers.first {
-                        self.hostView.containerView.insertSubview(coveringView, belowSubview: controller.0.displayNode.view)
-                    } else {
-                        self.hostView.containerView.insertSubview(coveringView, belowSubview: self.badgeView)
-                    }
-                    if !self.windowLayout.size.width.isZero {
-                        coveringView.frame = CGRect(origin: CGPoint(), size: self.windowLayout.size)
-                        coveringView.updateLayout(self.windowLayout.size)
-                    }
-                }
+                self.refreshCoveringViews()
             }
+        }
+    }
+    private var independentPrivacyCoveringViews: [(id: UUID, view: WindowCoveringView)] = []
+    private var displayedCoveringViews: [WindowCoveringView] = []
+
+    /// Main-queue ownership: only the exact lease id can remove this view.
+    public func acquirePrivacyCover(_ view: WindowCoveringView) -> UUID {
+        precondition(Thread.isMainThread)
+        precondition(!self.independentPrivacyCoveringViews.contains(where: { $0.view === view }) && self.coveringView !== view)
+        let id = UUID()
+        self.independentPrivacyCoveringViews.append((id, view))
+        self.refreshCoveringViews()
+        self.updatePrivacyRootAccessibility()
+        return id
+    }
+
+    public func releasePrivacyCover(_ id: UUID) {
+        precondition(Thread.isMainThread)
+        guard let index = self.independentPrivacyCoveringViews.firstIndex(where: { $0.id == id }) else { return }
+        self.independentPrivacyCoveringViews.remove(at: index)
+        self.refreshCoveringViews()
+        self.updatePrivacyRootAccessibility()
+    }
+
+    /// Called only by the owner after the outgoing authorized root and its
+    /// overlays are detached. A nil root setter alone is not a retirement.
+    public func notifyPrivacyRootRetired(_ root: UIViewController, signedOut: Bool) {
+        precondition(Thread.isMainThread)
+        guard self._rootController !== root, root.viewIfLoaded?.window == nil else { return }
+        for item in self.independentPrivacyCoveringViews {
+            item.view.windowRootDidRetire(root, signedOut: signedOut)
+        }
+    }
+
+    private func updatePrivacyRootAccessibility() {
+        self._rootController?.displayNode.accessibilityElementsHidden = self.presentationContext.hasOpaqueOverlay || self.topPresentationContext.hasOpaqueOverlay || !self.independentPrivacyCoveringViews.isEmpty
+    }
+
+    private func refreshCoveringViews() {
+        var desired = self.independentPrivacyCoveringViews.map { $0.view }
+        if let coveringView = self.coveringView {
+            desired.append(coveringView)
+        }
+        let previous = self.displayedCoveringViews
+        self.displayedCoveringViews = desired
+        // Attach/reorder the remaining covers before dropping any old one.
+        // All updates are synchronous, not a fade or an uncovered runloop.
+        for view in desired {
+            view.layer.removeAnimation(forKey: "opacity")
+            view.layer.allowsGroupOpacity = false
+            view.alpha = 1.0
+            if let controller = self.topPresentationContext.controllers.first {
+                self.hostView.containerView.insertSubview(view, belowSubview: controller.0.displayNode.view)
+            } else {
+                self.hostView.containerView.insertSubview(view, belowSubview: self.badgeView)
+            }
+            if !self.windowLayout.size.width.isZero {
+                view.frame = CGRect(origin: CGPoint(), size: self.windowLayout.size)
+                view.updateLayout(self.windowLayout.size)
+            }
+        }
+        for view in previous where !desired.contains(where: { $0 === view }) {
+            view.layer.removeAnimation(forKey: "opacity")
+            view.alpha = 0.0
+            view.removeFromSuperview()
         }
     }
     
@@ -1778,7 +1841,7 @@ public class Window1 {
                     })
                 }
                 
-                if let coveringView = self.coveringView {
+                for coveringView in self.displayedCoveringViews {
                     coveringView.frame = CGRect(origin: CGPoint(), size: self.windowLayout.size)
                     coveringView.updateLayout(self.windowLayout.size)
                 }

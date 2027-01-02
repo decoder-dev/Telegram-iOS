@@ -1651,6 +1651,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             let firstTime = self.contextValue == nil
             let outgoingContext = self.contextValue
             if let contextValue = outgoingContext {
+                if contextValue !== context {
+                    contextValue.deactivateArchivePresentationReceiptRecovery()
+                }
                 contextValue.passcodeController?.dismiss()
                 contextValue.context.account.shouldExplicitelyKeepWorkerConnections.set(.single(false))
                 contextValue.context.account.shouldKeepBackgroundDownloadConnections.set(.single(false))
@@ -1694,6 +1697,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                         })
                     }
                     self.mainWindow.topLevelOverlayControllers = [context.sharedApplicationContext.overlayMediaController, context.notificationController]
+                    if let outgoingContext, outgoingContext !== context {
+                        self.mainWindow.notifyPrivacyRootRetired(outgoingContext.rootController, signedOut: false)
+                    }
+                    context.activateArchivePresentationReceiptRecovery()
                     (context.context.sharedContext as? SharedAccountContextImpl)?.notificationController = context.notificationController
                     ForkLaunchBreadcrumbs.mark(.overlayControllersAttached)
                     var authorizeNotifications = true
@@ -1713,7 +1720,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 self.mainWindow.viewController = nil
                 self.mainWindow.topLevelOverlayControllers = []
                 contextReadyDisposable.set(nil)
-                outgoingContext?.rootController.tearDownForAccountSwitch()
+                if let outgoingContext {
+                    outgoingContext.rootController.tearDownForAccountSwitch()
+                    self.mainWindow.notifyPrivacyRootRetired(outgoingContext.rootController, signedOut: true)
+                }
             }
         }))
         

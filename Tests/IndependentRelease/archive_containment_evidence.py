@@ -205,6 +205,11 @@ def verify_warm_transition(trace, log, scenario, action, forbidden, required, om
                 and n.get("type") in ("SecureTextField","TextField") and re.fullmatch(r"[•●*]{4}|4 characters?",str(n.get("AXValue") or ""))]
         if len(fields)!=1:
             raise ValueError("Warm input lacks genuine masked confirmation")
+    marker={"Done":"Confirm Password","Lock Chat":"Lock Chat","Lock Now":"Protected Archive"}.get(action)
+    if marker is None:
+        raise ValueError("Unknown native protection action")
+    if action=="Lock Now":
+        label(trace["before"],marker)
     physical_transcript(log,udid,point)
     samples=trace["samples"]
     if not isinstance(samples,list) or not samples:
@@ -216,7 +221,7 @@ def verify_warm_transition(trace, log, scenario, action, forbidden, required, om
             raise ValueError("Invalid or empty actual warm native AX observation")
         previous=sample["elapsed_ms"]
         tree=sample["tree"]
-        still_present=any(n.get("AXLabel")==("Confirm Password" if action=="Done" else "Lock Chat") for n in visible(tree))
+        still_present=any(n.get("AXLabel")==marker for n in visible(tree))
         if still_present:
             if dismissed:
                 raise ValueError("Warm native confirmation unexpectedly reappeared")
@@ -316,12 +321,12 @@ def verify_individual(trees):
             raise ValueError("Fresh generic setup did not preserve ordinary Saved and individual peer scope")
 
 
-def verify_route(route, tablet=False):
-    if (route.get("screen")!="chats" or route.get("accountId")!=777001 or route.get("controller")!="ChatListV2Screen"
+def verify_route(route, tablet=False, *, legacy_archive=False):
+    if (route.get("screen")!="chats" or route.get("accountId")!=777001 or route.get("controller")!=("ChatListControllerImpl" if legacy_archive else "ChatListV2Screen")
             or route.get("viewAttached") is not True or route.get("rootTabSelected") is not True
             or not all(type(route.get(k)) in (float,int) and math.isfinite(route[k]) and route[k]>0 for k in ("width","height"))
 ):
-        raise ValueError("Native root V2 renderer not proven")
+        raise ValueError("Expected native root renderer not proven")
 
 
 def verify_tablet(first, second):
@@ -381,6 +386,28 @@ def verify(artifact,digest,commit,build_id):
             raise ValueError("Native build provenance mismatch")
         if not read("environment.txt").decode().splitlines()[0]==commit or not prefix("simulator-build.log",64) or not prefix("preflight.log",64):
             raise ValueError("Missing exact native environment evidence")
+        def verify_reveal_trial(trace):
+            fresh_frame,fresh_idle=verify_reveal_input(read(trace+".log").decode(),obj(trace+".ax.json"))
+            stalled=trace+"-timing-invalid"
+            preserved={name for name in z.namelist() if name.startswith(stalled)}
+            if preserved:
+                required={stalled+".log",stalled+".ax.json",stalled+".after.ax.json",stalled+".wait.json"}
+                if preserved!=required:
+                    raise ValueError("Incomplete or repeated timing-invalid native trial evidence")
+                failed_wait=obj(stalled+".wait.json")
+                if (not isinstance(failed_wait,dict)
+                        or set(failed_wait)!={"reason","elapsed_ms","hidden_reads","other_reads"}
+                        or failed_wait["reason"]!="revealed actual Saved Messages Settings row did not appear"
+                        or type(failed_wait["elapsed_ms"]) is not int or failed_wait["elapsed_ms"]<15000
+                        or type(failed_wait["hidden_reads"]) is not int or failed_wait["hidden_reads"]<1
+                        or type(failed_wait["other_reads"]) is not int or failed_wait["other_reads"]!=0):
+                    raise ValueError("Missing complete clean hidden-row wait evidence")
+                failed_log=read(stalled+".log").decode()
+                failed_frame,idle=verify_reveal_input(failed_log,obj(stalled+".ax.json"))
+                after_frame,_=verify_reveal_input(failed_log,obj(stalled+".after.ax.json"))
+                if (idle<=402 or fresh_idle>402 or failed_frame!=after_frame or failed_frame!=fresh_frame
+                        or obj(stalled+".after.ax.json")!=obj(trace+".ax.json")):
+                    raise ValueError("Invalid recovery: no proven driver stall on the same hidden Settings target")
         expected={f"{appearance}-{case}" for appearance in ("light","dark") for case in CASES}
         results=obj("interactions/results.json")
         if not isinstance(results,list) or len(results)!=len(expected) or {r.get("scenario") for r in results}!=expected:
@@ -406,27 +433,7 @@ def verify(artifact,digest,commit,build_id):
             archive_trees={k:ax(f"interactions/{appearance}-archive-containment-{k}") for k in ARCHIVE_CHECKPOINTS}
             for checkpoint in ("archive","saved","management"):
                 trace=f"interactions/{appearance}-archive-containment-{checkpoint}-reveal-input"
-                fresh_frame,fresh_idle=verify_reveal_input(read(trace+".log").decode(),obj(trace+".ax.json"))
-                stalled=trace+"-timing-invalid"
-                preserved={name for name in z.namelist() if name.startswith(stalled)}
-                if preserved:
-                    required={stalled+".log",stalled+".ax.json",stalled+".after.ax.json",stalled+".wait.json"}
-                    if preserved!=required:
-                        raise ValueError("Incomplete or repeated timing-invalid native trial evidence")
-                    failed_wait=obj(stalled+".wait.json")
-                    if (not isinstance(failed_wait,dict)
-                            or set(failed_wait)!={"reason","elapsed_ms","hidden_reads","other_reads"}
-                            or failed_wait["reason"]!="revealed actual Saved Messages Settings row did not appear"
-                            or type(failed_wait["elapsed_ms"]) is not int or failed_wait["elapsed_ms"]<15000
-                            or type(failed_wait["hidden_reads"]) is not int or failed_wait["hidden_reads"]<1
-                            or type(failed_wait["other_reads"]) is not int or failed_wait["other_reads"]!=0):
-                        raise ValueError("Missing complete clean hidden-row wait evidence")
-                    failed_log=read(stalled+".log").decode()
-                    failed_frame,idle=verify_reveal_input(failed_log,obj(stalled+".ax.json"))
-                    after_frame,_=verify_reveal_input(failed_log,obj(stalled+".after.ax.json"))
-                    if (idle<=402 or fresh_idle>402 or failed_frame!=after_frame or failed_frame!=fresh_frame
-                            or obj(stalled+".after.ax.json")!=obj(trace+".ax.json")):
-                        raise ValueError("Invalid recovery: no proven driver stall on the same hidden Settings target")
+                verify_reveal_trial(trace)
             verify_archive(archive_trees)
             verify_individual({k:ax(f"interactions/{appearance}-individual-containment-{k}") for k in INDIVIDUAL_CHECKPOINTS})
             for stem,scenario,action,forbidden,required,omit in (
@@ -455,7 +462,69 @@ def verify(artifact,digest,commit,build_id):
             raise ValueError("Invalid native tablet video")
         verify_route(obj(layout+"interactions/light-archive-containment-tablet-route.json"),tablet=True)
         verify_tablet(ax(layout+"interactions/tablet-master-first"),ax(layout+"interactions/tablet-master-second"))
-    return {"status":"VERIFIED_ARCHIVE_CONTAINMENT","commit":commit,"build_id":build_id,"native_interactions":len(expected)+1}
+        # Independent real Settings path on its own disposable phone, using
+        # the same built simulator app and externally verified shard receipt.
+        seen_devices={phones[0].casefold(),tablets[0].casefold()}
+        tested_settings=0
+        for scope,layout,legacy in (("archive-settings-lock","layouts/archive-settings/",False),
+                                    ("archive-settings-legacy-lock","layouts/archive-settings-legacy/",True)):
+            extra=[m[1] for line in environment if (m:=re.fullmatch(scope+r" mobile com\.apple\.CoreSimulator\.SimDeviceType\.iPhone[^ ]* ([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})",line))]
+            if len(extra)!=1 or extra[0].casefold() in seen_devices:
+                raise ValueError("Missing distinct owned settings-route device")
+            seen_devices.add(extra[0].casefold())
+            if read(layout+"interaction-scope.txt").decode().strip()!="--"+scope:
+                raise ValueError("Wrong archive settings protection scope")
+            cases=obj(layout+"interactions/results.json")
+            expected_settings={a+"-"+scope+"-regression" for a in ("light","dark")}
+            if not isinstance(cases,list) or len(cases)!=2 or {r.get("scenario") for r in cases}!=expected_settings:
+                raise ValueError("Incomplete settings-route protection scenarios")
+            for r in cases:
+                seconds=r.get("seconds")
+                if r.get("passed") is not True or r.get("failure") is not None or type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:
+                    raise ValueError("Failed archive settings interaction")
+                a=r["scenario"].split("-",1)[0]
+                files=layout+"interactions/"
+                stem=files+a+"-archive-settings-lock-"
+                movie=files+r["scenario"]
+                ax(movie)
+                if prefix(movie+".mp4",12)[4:8]!=b"ftyp":
+                    raise ValueError("Missing settings-route native recording")
+                for stage in ("initial","cold"):
+                    verify_route(obj(stem+stage+"-route.json"),legacy_archive=legacy)
+                for state in ("immediate","lock-now","cold","remove"):
+                    verify_reveal_trial(files+a+"-archive-containment-settings-route-"+state+"-reveal-input")
+                label(ax(stem+"unconfigured-settings"),"Protected Archive")
+                row(ax(stem+"unconfigured-settings"),"Set Archive Password")
+                settled=ax(stem+"persisted-settings")
+                label(settled,"Archive and Saved Messages are protected")
+                for action in ("Change Password","Lock Now"):
+                    row(settled,action)
+                for checkpoint,action in (("enrollment","Done"),("lock-now","Lock Now"),("change","Done")):
+                    warm=stem+checkpoint+"-warm-input"
+                    verify_warm_transition(obj(warm+".json"),read(warm+".log").decode(),r["scenario"],action,
+                        ARCHIVE_SECRETS+SAVED_SECRETS,(PEER,),(ARCHIVE,SAVED),udid=extra[0])
+                    root=ax(stem+checkpoint+"-warm")
+                    row(root,PEER)
+                    no_row(root,ARCHIVE); no_row(root,SAVED)
+                    forbid(root,ARCHIVE_SECRETS+SAVED_SECRETS)
+                for checkpoint in ("immediate","explicit-unlock","lock-now-reentry","cold"):
+                    challenge=ax(stem+checkpoint+"-challenge")
+                    password_screen(challenge,"Archive Is Locked")
+                    forbid(challenge,ARCHIVE_SECRETS+SAVED_SECRETS)
+                rejected=ax(stem+"old-password-rejected")
+                password_screen(rejected,"Archive Is Locked")
+                forbid(rejected,ARCHIVE_SECRETS+SAVED_SECRETS)
+                if not any((n.get("AXLabel") or "").startswith("Incorrect password") for n in visible(rejected)):
+                    raise ValueError("Replacement password rejection not witnessed")
+                row(ax(stem+"replacement-unlocked"),ARCHIVED)
+                root=ax(stem+"back-relocked")
+                row(root,PEER); no_row(root,ARCHIVE); no_row(root,SAVED)
+                forbid(root,ARCHIVE_SECRETS+SAVED_SECRETS)
+                removed=ax(stem+"removed")
+                if ARCHIVED not in text(row(removed,ARCHIVE)) or SAVED_SECRETS[0] not in text(row(removed,SAVED)):
+                    raise ValueError("Missing authorized removal restoration")
+            tested_settings+=len(cases)
+    return {"status":"VERIFIED_ARCHIVE_CONTAINMENT","commit":commit,"build_id":build_id,"native_interactions":len(expected)+1+tested_settings}
 
 
 if __name__=="__main__":

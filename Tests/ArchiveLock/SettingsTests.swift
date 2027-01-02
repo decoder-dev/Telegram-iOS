@@ -86,4 +86,32 @@ final class ArchiveSettingsTests: XCTestCase {
         }
     }
 
+    func testPendingCredentialSurvivesEverySettingsTransformationAndStrictDecode() throws {
+        var settings = ChatArchiveSettings.default
+        let pending = ArchivePendingCredential(revision: UUID().uuidString, verifierFingerprint: String(repeating: "a", count: 64),
+            previousVerifierFingerprint: nil, previousKeychainAbsent: true, initialEnrollment: true,
+            firstLockedPeerId: 123, biometricsDomainState: nil)
+        settings.pendingCredential = pending
+        for updated in [settings, settings.clearingLegacyPasswordHash(), settings.withUpdatedUseBiometrics(true),
+                        settings.withUpdatedIsPasswordConfigured(true), settings.withUpdatedPasswordVerifier("synthetic-verifier"),
+                        settings.withUpdatedBiometricsDomainState(Data([1])), settings.withUpdatedIndividualLock(EnginePeer.Id(124), locked:true),
+                        settings.withUpdatedLockTargets(archive:false,savedMessages:true)] {
+            let restored = try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONEncoder().encode(updated))
+            XCTAssertEqual(restored.pendingCredential, pending)
+            XCTAssertEqual(restored.pendingCredentialRevision, pending.revision)
+            XCTAssertTrue(restored.effectivePresentationLockedPeers.contains(EnginePeer.Id(123)))
+            XCTAssertTrue(restored.isArchiveLocked && restored.isSavedMessagesLocked)
+        }
+        let malformed = Data(#"{"isHiddenByDefault":0,"pendingCredential":"not-a-marker"}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(ChatArchiveSettings.self, from: malformed))
+        for (key, invalid) in [("verifierFingerprint", "not-hex" as Any), ("firstLockedPeerId", Int64(bitPattern: UInt64(7) << 32 | 1) as Any)] {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+            var marker = try XCTUnwrap(object["pendingCredential"] as? [String: Any])
+            marker[key] = invalid
+            object["pendingCredential"] = marker
+            XCTAssertThrowsError(try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONSerialization.data(withJSONObject: object)))
+        }
+
+    }
+
 }

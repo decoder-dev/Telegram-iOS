@@ -898,6 +898,31 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        // Root folder pages are descendants of pagesContainer. Inline
+        // pages, including earlier interrupted exit animations, are direct
+        // children of this host; do not trust the latest weak departing pointer.
+        var hasArchivePrivacyInlinePresentation: Bool {
+            return self.inlinePage != nil || self.departingInlinePage != nil
+                || self.subviews.contains(where: { $0 is ChatListV2PageView })
+        }
+
+        func retireArchivePrivacyInlinePresentation() {
+            for case let page as ChatListV2PageView in self.subviews {
+                page.setIsShown(false)
+                page.selectionRecognizer.cancel()
+                page.isHidden = true
+                page.accessibilityElementsHidden = true
+                page.isUserInteractionEnabled = false
+                page.layer.removeAllAnimations()
+                page.removeFromSuperview()
+            }
+            self.inlinePage = nil
+            self.departingInlinePage = nil
+            self.inlineFraction = 0.0
+            self.inlineAwaitsPinnedFraction = false
+            self.requestUpdate(transition: .immediate)
+        }
+
         private func updateInlinePage(environment: ViewControllerComponentContainer.Environment, size: CGSize, headerHeight: CGFloat, transition: ComponentTransition) {
             var highlighted: ChatListHighlightedLocation?
             if let inlinePage = self.inlinePage {

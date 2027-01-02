@@ -185,6 +185,8 @@ extension ChatListV2Screen {
         // The tags show no selection out of the search.
         self.sideListSelectedTopicIconFileId = nil
 
+        self.archivePrivacySearchRetirements.removeAll(where: { !$0.isAttached })
+        self.archivePrivacySearchRetirements.append(v2SearchDisplayController.privacyPresentation())
         self.v2SearchDisplayController = nil
         self.disappearingSearchController = v2SearchDisplayController
         self.componentView?.setPagesAccessibilityHidden(false)
@@ -208,6 +210,38 @@ extension ChatListV2Screen {
         (self.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: transition)
         self.isSearchActive = false
         self.updateVoiceChatOverlayVisibility()
+    }
+
+    public var hasArchivePrivacyTransientContent: Bool {
+        return self.isSearchActive || self.isActivatingSearch || self.v2SearchDisplayController != nil
+            || self.disappearingSearchController != nil || self.archivePrivacySearchRetirements.contains(where: { $0.isAttached })
+            || self.pendingInlineData != nil || self.inlineData != nil || self.componentView?.hasArchivePrivacyInlinePresentation == true
+    }
+
+    public func retireArchivePrivacyTransientContent() {
+        self.openMessageFromSearchDisposable.set(nil)
+        // Cancel the queued activation even when no controller exists yet.
+        let previous = [self.v2SearchDisplayController, self.disappearingSearchController].compactMap { $0 }
+        self.deactivateSearch(animated: false)
+        for controller in previous {
+            self.archivePrivacySearchRetirements.append(controller.privacyPresentation())
+            controller.retireForArchivePrivacy()
+        }
+        for retirement in self.archivePrivacySearchRetirements { retirement.retire() }
+        self.archivePrivacySearchRetirements.removeAll(where: { !$0.isAttached })
+        self.v2SearchDisplayController = nil
+        self.disappearingSearchController = nil
+        self.isSearchActive = false
+        // Invalidate a forum's membership request and pending data before
+        // removing any old page that was still moving offscreen.
+        if self.pendingInlineData != nil || self.inlineData != nil || self.componentView?.hasArchivePrivacyInlinePresentation == true {
+            self.setInlineChatList(location: nil, animated: false)
+        } else {
+            self.inlineLockRequestId &+= 1
+            self.inlineLockDisposable.set(nil)
+        }
+        self.componentView?.retireArchivePrivacyInlinePresentation()
+        self.componentView?.setPagesAccessibilityHidden(false)
     }
 
     /// The voice chat's overlay hides over the search (CLC:4688-4695, 4803-4810); it reads `isSearchActive`.

@@ -289,13 +289,14 @@ public extension StoryContainerScreen {
         singlePeer: Bool,
         skipGhostConfirm: Bool = false,
         parentController: ViewController,
+        authorizePresentation: (() -> Signal<Bool, NoError>)? = nil,
         transitionIn: @escaping () -> StoryContainerScreen.TransitionIn?,
         transitionOut: @escaping (EnginePeer.Id) -> StoryContainerScreen.TransitionOut?,
         setFocusedItem: @escaping (Signal<EngineStoryId?, NoError>) -> Void,
         setProgress: @escaping (Signal<Never, NoError>) -> Void,
         completion: @escaping (StoryContainerScreen) -> Void = { _ in }
     ) {
-        let proceed = {
+        let start = {
             openPeerStoriesCustomImmediate(
                 context: context,
                 peerId: peerId,
@@ -304,12 +305,22 @@ public extension StoryContainerScreen {
                 initialOrder: initialOrder,
                 singlePeer: singlePeer,
                 parentController: parentController,
+                authorizePresentation: authorizePresentation,
                 transitionIn: transitionIn,
                 transitionOut: transitionOut,
                 setFocusedItem: setFocusedItem,
                 setProgress: setProgress,
                 completion: completion
             )
+        }
+        let proceed = {
+            if let authorizePresentation {
+                let _ = (authorizePresentation() |> take(1) |> deliverOnMainQueue).startStandalone(next: { allowed in
+                    if allowed { start() }
+                })
+            } else {
+                start()
+            }
         }
         if skipGhostConfirm {
             proceed()
@@ -326,6 +337,7 @@ public extension StoryContainerScreen {
         initialOrder: [EnginePeer.Id],
         singlePeer: Bool,
         parentController: ViewController,
+        authorizePresentation: (() -> Signal<Bool, NoError>)?,
         transitionIn: @escaping () -> StoryContainerScreen.TransitionIn?,
         transitionOut: @escaping (EnginePeer.Id) -> StoryContainerScreen.TransitionOut?,
         setFocusedItem: @escaping (Signal<EngineStoryId?, NoError>) -> Void,
@@ -337,6 +349,9 @@ public extension StoryContainerScreen {
         |> take(1)
         |> mapToSignal { state -> Signal<StoryContentContextState, NoError> in
             if let slice = state.slice {
+                // A guarded notification is single-peer, never authorize a
+                // mismatched delivered story from a different peer.
+                if authorizePresentation != nil && slice.effectivePeer.id != peerId { return .complete() }
                 #if DEBUG && false
                 if "".isEmpty {
                     return .single(state)
@@ -354,6 +369,13 @@ public extension StoryContainerScreen {
             }
         }
         |> deliverOnMainQueue
+        |> mapToSignal { state -> Signal<StoryContentContextState, NoError> in
+            guard let authorizePresentation else { return .single(state) }
+            return authorizePresentation()
+            |> filter { $0 }
+            |> take(1)
+            |> map { _ in state }
+        }
         |> map { [weak parentController] state -> Void in
             if state.slice == nil {
                 return

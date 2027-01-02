@@ -147,6 +147,7 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     // Search (`ChatListV2ScreenSearch.swift`).
     var v2SearchDisplayController: SearchDisplayController?
     var disappearingSearchController: SearchDisplayController?
+    var archivePrivacySearchRetirements: [SearchPrivacyPresentation] = []
     var isActivatingSearch = false
     var searchActivationId: UInt64 = 0
     public internal(set) var isSearchActive: Bool = false

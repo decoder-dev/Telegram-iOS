@@ -1367,6 +1367,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var skipSearchDisplayControllerLayout: Bool = false
     private(set) var searchDisplayController: SearchDisplayController?
     private var disappearingSearchDisplayController: SearchDisplayController?
+    private var archivePrivacySearchRetirements: [SearchPrivacyPresentation] = []
+    private var archivePrivacySearchEpoch: UInt64 = 0
     
     var isReorderingFilters: Bool = false
     var didBeginSelectingChatsWhileEditing: Bool = false
@@ -2433,6 +2435,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard let (containerLayout, _, _, cleanNavigationBarHeight, _) = self.containerLayout, self.searchDisplayController == nil else {
             return nil
         }
+        let privacyEpoch = self.archivePrivacySearchEpoch
         
         let effectiveLocation = self.inlineStackContainerNode?.location ?? self.location
         
@@ -2497,6 +2500,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         
         let searchTips = await ApplicationSpecificNotice.getGlobalPostsSearch(accountManager: self.context.sharedContext.accountManager).get()
+        guard self.archivePrivacySearchEpoch == privacyEpoch, self.searchDisplayController == nil else { return nil }
         contentNode.displayGlobalPostsNewBadge = searchTips < 3
         
         self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .list, contentNode: contentNode, cancel: { [weak self] in
@@ -2539,6 +2543,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode?, animated: Bool) -> (() -> Void)? {
         if let searchDisplayController = self.searchDisplayController {
+            self.archivePrivacySearchRetirements.removeAll(where: { !$0.isAttached })
+            self.archivePrivacySearchRetirements.append(searchDisplayController.privacyPresentation())
             self.isSearchDisplayControllerActive = nil
             self.searchDisplayController = nil
             self.disappearingSearchDisplayController = searchDisplayController
@@ -2568,6 +2574,48 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
     
+    var hasArchivePrivacyTransientContent: Bool {
+        return self.searchDisplayController != nil || self.disappearingSearchDisplayController != nil
+            || self.archivePrivacySearchRetirements.contains(where: { $0.isAttached })
+            || self.inlineStackContainerNode != nil
+            || (self.subnodes ?? []).contains(where: { node in
+                guard let list = node as? ChatListContainerNode else { return false }
+                return list !== self.mainContainerNode
+            })
+    }
+
+    func retireArchivePrivacyTransientContent() {
+        self.archivePrivacySearchEpoch &+= 1
+        // Even a previously-cleared disappearing controller may own a
+        // still-attached search bar or background. Remove all weak receipts.
+        for controller in [self.searchDisplayController, self.disappearingSearchDisplayController] {
+            if let controller {
+                self.archivePrivacySearchRetirements.append(controller.privacyPresentation())
+                controller.retireForArchivePrivacy()
+            }
+        }
+        self.searchDisplayController = nil
+        self.disappearingSearchDisplayController = nil
+        self.isSearchDisplayControllerActive = nil
+        for retirement in self.archivePrivacySearchRetirements { retirement.retire() }
+        self.archivePrivacySearchRetirements.removeAll(where: { !$0.isAttached })
+        self.mainContainerNode.accessibilityElementsHidden = false
+        // Inline lists are direct children (ordinary folders live inside main).
+        // The old close code clears its pointer before its exit animation.
+        for node in self.subnodes ?? [] {
+            guard let inline = node as? ChatListContainerNode, inline !== self.mainContainerNode else { continue }
+            inline.isHidden = true
+            inline.accessibilityElementsHidden = true
+            inline.isUserInteractionEnabled = false
+            inline.layer.removeAllAnimations()
+            inline.removeFromSupernode()
+        }
+        self.inlineStackContainerNode = nil
+        self.inlineStackContainerTransitionFraction = 0.0
+        self.inlineStackContainerAwaitsPinnedFraction = false
+        self.controller?.requestLayout(transition: .immediate)
+    }
+
     func clearHighlightAnimated(_ animated: Bool) {
         self.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
         self.inlineStackContainerNode?.currentItemNode.clearHighlightAnimated(true)

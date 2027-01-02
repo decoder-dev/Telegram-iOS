@@ -100,8 +100,8 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
     // Scene 43: what the password protects.
     case scopeIntro
     case scopeHeader
-    case lockTargetArchive(isOn: Bool, savedMessagesOn: Bool)
-    case lockTargetSavedMessages(isOn: Bool, archiveOn: Bool)
+    case lockTargetArchive(isOn: Bool, savedMessagesOn: Bool, busy: Bool)
+    case lockTargetSavedMessages(isOn: Bool, archiveOn: Bool, busy: Bool)
     case scopeConfirm
 
     // Scene 26: the accounts it hides.
@@ -240,13 +240,13 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
             return ItemListTextItem(presentationData: presentationData, text: .plain(ArchiveLockLocalizedString.scopeIntro), sectionId: self.section)
         case .scopeHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ArchiveLockLocalizedString.scopeHeader, sectionId: self.section)
-        case let .lockTargetArchive(isOn, savedMessagesOn):
+        case let .lockTargetArchive(isOn, savedMessagesOn, busy):
             // The last thing still locked cannot be switched off: turn the other one on first.
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.scopeArchive, value: isOn, enabled: !isOn || savedMessagesOn, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.scopeArchive, value: isOn, enabled: !busy && (!isOn || savedMessagesOn), sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateLockTargets(value, savedMessagesOn)
             })
-        case let .lockTargetSavedMessages(isOn, archiveOn):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.lockTargetSavedMessages, value: isOn, enabled: !isOn || archiveOn, sectionId: self.section, style: .blocks, updated: { value in
+        case let .lockTargetSavedMessages(isOn, archiveOn, busy):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.lockTargetSavedMessages, value: isOn, enabled: !busy && (!isOn || archiveOn), sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateLockTargets(archiveOn, value)
             })
         case .scopeConfirm:
@@ -322,6 +322,7 @@ private func archiveSettingsControllerEntries(
     biometricAuthentication: LocalAuthBiometricAuthentication?,
     useBiometrics: Bool,
     lockTargets: ArchiveLockTargets,
+    scopeMutationInFlight: Bool,
     hiddenAccountRows: [ArchiveHiddenAccountRow]
 ) -> [ArchiveSettingsControllerEntry] {
     var entries: [ArchiveSettingsControllerEntry] = []
@@ -391,8 +392,8 @@ private func archiveSettingsControllerEntries(
     case .scope:
         entries.append(.scopeIntro)
         entries.append(.scopeHeader)
-        entries.append(.lockTargetArchive(isOn: lockTargets.archive, savedMessagesOn: lockTargets.savedMessages))
-        entries.append(.lockTargetSavedMessages(isOn: lockTargets.savedMessages, archiveOn: lockTargets.archive))
+        entries.append(.lockTargetArchive(isOn: lockTargets.archive, savedMessagesOn: lockTargets.savedMessages, busy: scopeMutationInFlight))
+        entries.append(.lockTargetSavedMessages(isOn: lockTargets.savedMessages, archiveOn: lockTargets.archive, busy: scopeMutationInFlight))
         entries.append(.scopeConfirm)
     case .hiddenAccounts:
         entries.append(.hiddenIntro)
@@ -423,13 +424,13 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
     var presentUndoImpl: ((UndoOverlayContent) -> Void)?
     var presentPremiumImpl: (() -> Void)?
     var presentControllerImpl: ((ViewController) -> Void)?
-    var navigationControllerImpl: (() -> NavigationController?)?
     var pushControllerImpl: ((ViewController) -> Void)?
     
-    // Overrides the switch while a set/remove password sheet is in flight,
-    // so cancel snaps the UI back instead of leaving an optimistic ON state.
+    // A new password is ON only after the durable account settings report it.
+    // Do not expose lock-management actions from an optimistic pre-auth state.
     let passwordLockOverride = ValuePromise<Bool?>(nil, ignoreRepeated: true)
-    let sessionUnlockedPromise = ValuePromise<Bool>(ArchiveLockSession.shared.isUnlocked, ignoreRepeated: true)
+    var passwordMutationInFlight = false
+    let sessionUnlockedPromise = ValuePromise<Bool>(ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId), ignoreRepeated: true)
     // Same role as `passwordLockOverride` for a hidden-account switch while its password sheet is open.
     let hiddenAccountOverrides = ValuePromise<[Int64: Bool]>([:], ignoreRepeated: true)
     var hiddenAccountOverridesValue: [Int64: Bool] = [:]
@@ -437,8 +438,10 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
         hiddenAccountOverridesValue[accountId] = value
         hiddenAccountOverrides.set(hiddenAccountOverridesValue)
     }
-    // Same role for the lock target switches.
-    let lockTargetsOverride = ValuePromise<ArchiveLockTargets?>(nil, ignoreRepeated: true)
+    // Show the committed target switches only; disable them during the
+    // authorized scope transaction rather than displaying an optimistic lock.
+    let scopeMutationPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    var scopeMutationInFlight = false
     // The other accounts, kept for the rows' avatars and for hiding them.
     var otherAccountContexts: [Int64: AccountContext] = [:]
     
@@ -461,37 +464,23 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
             }
         },
         togglePassword: { enabled in
-            // Optimistic override mirrors the switch the user just flipped.
-            passwordLockOverride.set(enabled)
+            guard !passwordMutationInFlight else { return }
+            passwordMutationInFlight = true
+            let completed: (Bool) -> Void = { _ in
+                passwordMutationInFlight = false
+                passwordLockOverride.set(nil)
+                sessionUnlockedPromise.set(ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId))
+            }
             if enabled {
-                setArchivePassword(context: context, requiresUnconfigured: true, present: { controller in
+                // Setting a password is not unlocking it. The shared commit
+                // keeps the real visible cover until protected screens close.
+                setArchivePassword(context: context, unlockSession: false, requiresUnconfigured: true, closeProtectedScreensOnSuccess: true, present: { controller in
                     presentControllerImpl?(controller)
-                }, completion: { success in
-                    if success {
-                        passwordLockOverride.set(nil)
-                        sessionUnlockedPromise.set(true)
-                    } else {
-                        // Snap switch back off.
-                        passwordLockOverride.set(false)
-                        Queue.mainQueue().after(0.05) {
-                            passwordLockOverride.set(nil)
-                        }
-                    }
-                })
+                }, completion: completed)
             } else {
                 removeArchivePassword(context: context, present: { controller in
                     presentControllerImpl?(controller)
-                }, completion: { success in
-                    if success {
-                        passwordLockOverride.set(nil)
-                        sessionUnlockedPromise.set(false)
-                    } else {
-                        passwordLockOverride.set(true)
-                        Queue.mainQueue().after(0.05) {
-                            passwordLockOverride.set(nil)
-                        }
-                    }
-                })
+                }, completion: completed)
             }
         },
         toggleBiometrics: { enabled in
@@ -507,12 +496,9 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
             })
         },
         lockNow: {
-            ArchiveLockSession.shared.relock()
-            HiddenAccountsSession.shared.relock()
+            guard !passwordMutationInFlight else { return }
+            lockArchiveAndCloseProtectedScreens(context: context)
             sessionUnlockedPromise.set(false)
-            Queue.mainQueue().after(0.3, {
-                dismissOpenArchiveControllers(from: navigationControllerImpl?(), context: context)
-            })
         },
         toggleHiddenAccount: { accountId, hidden in
             guard let hiddenAccount = otherAccountContexts[accountId] else {
@@ -533,14 +519,14 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
             })
         },
         updateLockTargets: { archive, savedMessages in
-            lockTargetsOverride.set(ArchiveLockTargets(archive: archive, savedMessages: savedMessages))
+            guard !scopeMutationInFlight else { return }
+            scopeMutationInFlight = true
+            scopeMutationPromise.set(true)
             setArchiveLockTargets(context: context, archive: archive, savedMessages: savedMessages, present: { controller in
                 presentControllerImpl?(controller)
             }, completion: { _ in
-                // Back to the stored value either way: a cancelled password leaves it unchanged.
-                Queue.mainQueue().after(0.05) {
-                    lockTargetsOverride.set(nil)
-                }
+                scopeMutationInFlight = false
+                scopeMutationPromise.set(false)
             })
         },
         hiddenAccountContext: { accountId in
@@ -638,10 +624,10 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
         passwordLockOverride.get(),
         sessionUnlockedPromise.get(),
         hiddenAccountRows,
-        lockTargetsOverride.get()
+        scopeMutationPromise.get()
     )
     |> deliverOnMainQueue
-    |> map { presentationData, settings, appConfiguration, accountPeer, archiveSettingsPreference, passwordOverride, _, hiddenAccountRows, lockTargetsOverride -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, appConfiguration, accountPeer, archiveSettingsPreference, passwordOverride, _, hiddenAccountRows, scopeMutationInFlight -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
 
         if case .main = page {
@@ -681,7 +667,8 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
             isPremiumEnabled: !isPremiumDisabled,
             biometricAuthentication: LocalAuth.biometricAuthentication,
             useBiometrics: archiveSettings.useBiometrics,
-            lockTargets: lockTargetsOverride ?? ArchiveLockTargets(archive: archiveSettings.locksArchive, savedMessages: archiveSettings.locksSavedMessages),
+            lockTargets: ArchiveLockTargets(archive: archiveSettings.locksArchive, savedMessages: archiveSettings.locksSavedMessages),
+            scopeMutationInFlight: scopeMutationInFlight,
             hiddenAccountRows: hiddenAccountRows
         ), style: .blocks, animateChanges: true)
         
@@ -714,9 +701,6 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
     }
     presentControllerImpl = { [weak controller] presented in
         controller?.present(presented, in: .window(.root))
-    }
-    navigationControllerImpl = { [weak controller] in
-        return controller?.navigationController as? NavigationController
     }
     pushControllerImpl = { [weak controller] pushed in
         (controller?.navigationController as? NavigationController)?.pushViewController(pushed)

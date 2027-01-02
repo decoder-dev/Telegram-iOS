@@ -84,13 +84,14 @@ def individual_trees():
     return trees
 
 
-def warm_trace(scenario,action,final_tree):
+def warm_trace(scenario,action,final_tree,udid=PHONE_UDID):
     control=node(action)
     before=[control]
     if action=="Done":
         before.extend([node("Confirm Password",kind="StaticText"),node("Password","••••",kind="SecureTextField",ident="archive.password.confirm")])
+    if action=="Lock Now": before.append(node("Protected Archive",kind="StaticText"))
     step="tap -x 125 -y 105 --tap-style physical"
-    return dict(scenario=scenario,action=action,udid=PHONE_UDID,argv=["batch","--udid",PHONE_UDID,"--verbose","--step",step],target=[0,80,250,50],step=step,
+    return dict(scenario=scenario,action=action,udid=udid,argv=["batch","--udid",udid,"--verbose","--step",step],target=[0,80,250,50],step=step,
                 before=before,submit_ms=500,receipt_ms=600,samples=[dict(elapsed_ms=700,tree=final_tree)])
 
 
@@ -154,6 +155,38 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
         first,second=tablet_trees()
         shot(layout+"interactions/tablet-master-first",first)
         shot(layout+"interactions/tablet-master-second",second)
+        for scope,layout,phone,legacy in (("archive-settings-lock","layouts/archive-settings/","00000000-0000-0000-0000-000000000003",False),
+                                         ("archive-settings-legacy-lock","layouts/archive-settings-legacy/","00000000-0000-0000-0000-000000000004",True)):
+            members["environment.txt"]+=scope+" mobile com.apple.CoreSimulator.SimDeviceType.iPhone-17 "+phone+"\n"
+            members[layout+"interaction-scope.txt"]="--"+scope
+            cases=[]
+            for a in ("light","dark"):
+                scenario=a+"-"+scope+"-regression"
+                cases.append(dict(scenario=scenario,seconds=1.2,failure=None,passed=True))
+                files=layout+"interactions/"
+                stem=files+a+"-archive-settings-lock-"
+                shot(files+scenario,[node(PEER)])
+                members[files+scenario+".mp4"]=MOV
+                for stage in ("initial","cold"):
+                    members[stem+stage+"-route.json"]=json.dumps(route() | {"controller": "ChatListControllerImpl" if legacy else "ChatListV2Screen"})
+                for stage in ("immediate","lock-now","cold","remove"):
+                    trace=files+a+"-archive-containment-settings-route-"+stage+"-reveal-input"
+                    members[trace+".log"]=reveal_log()
+                    members[trace+".ax.json"]=json.dumps(settings_tree(node("Devices")))
+                shot(stem+"unconfigured-settings",[node("Protected Archive"),node("Set Archive Password")])
+                shot(stem+"persisted-settings",[node("Archive and Saved Messages are protected"),node("Change Password"),node("Lock Now")])
+                for stage,action in (("enrollment","Done"),("lock-now","Lock Now"),("change","Done")):
+                    trace=stem+stage+"-warm-input"
+                    members[trace+".log"]=WARM_LOG.replace(PHONE_UDID,phone)
+                    members[trace+".json"]=json.dumps(warm_trace(scenario,action,[node(PEER)],udid=phone))
+                    shot(stem+stage+"-warm",[node(PEER)])
+                for stage in ("immediate","explicit-unlock","lock-now-reentry","cold"):
+                    shot(stem+stage+"-challenge",locked("Archive Is Locked"))
+                shot(stem+"old-password-rejected",locked("Archive Is Locked")+[node("Incorrect password")])
+                shot(stem+"replacement-unlocked",[node(ARCHIVED)])
+                shot(stem+"back-relocked",[node(PEER)])
+                shot(stem+"removed",[node(ARCHIVE,ARCHIVED),node(SAVED,SAVED_SECRETS[0])])
+            members[layout+"interactions/results.json"]=json.dumps(cases)
         return members
 
     def inspect(self,members):
@@ -206,12 +239,53 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
             self.inspect(missing)
 
     def test_exact_complete_and_missing_checkpoint(self):
-        self.assertEqual(self.inspect(self.fixture())["native_interactions"],5)
+        self.assertEqual(self.inspect(self.fixture())["native_interactions"],9)
         for missing in ("interactions/light-archive-containment-tap-locked.png","interactions/dark-individual-containment-reference-menu.json","layouts/tablet/interactions/tablet-master-second.json"):
             bad=self.fixture()
             del bad[missing]
             with self.assertRaises((KeyError,ValueError)):
                 self.inspect(bad)
+
+    def test_settings_route_is_additive_exact_and_not_substitutable(self):
+        layout="layouts/archive-settings/"
+        stem=layout+"interactions/dark-archive-settings-lock-"
+        for missing in (layout+"interaction-scope.txt",layout+"interactions/results.json",
+                        stem+"cold-route.json",stem+"old-password-rejected.png",
+                        stem+"regression.mp4",stem+"lock-now-warm-input.log",stem+"change-warm-input.json"):
+            bad=self.fixture(); bad.pop(missing)
+            with self.subTest(missing=missing),self.assertRaises((KeyError,ValueError)):
+                self.inspect(bad)
+        baseline=self.fixture()
+        same_phone=baseline["environment.txt"].replace("00000000-0000-0000-0000-000000000003",PHONE_UDID)
+        bad_receipt=baseline[stem+"lock-now-warm-input.log"].replace("00000000-0000-0000-0000-000000000003",PHONE_UDID)
+        leaked=locked("Archive Is Locked")+[node(ARCHIVED)]
+        for path,value in (("environment.txt",same_phone),(stem+"lock-now-warm-input.log",bad_receipt),
+                          (stem+"immediate-challenge.json", json.dumps(leaked)),
+                          (stem+"old-password-rejected.json",json.dumps(locked("Archive Is Locked"))),
+                          (stem+"replacement-unlocked.json",json.dumps(locked("Archive Is Locked"))),
+                          (stem+"back-relocked.json",json.dumps([node(PEER),node(ARCHIVE,ARCHIVED)]))):
+            with self.subTest(path=path),self.assertRaises(ValueError):
+                self.inspect({**baseline,path:value})
+        # A still-present Settings screen must not count as reaching the
+        # redacted main list just because an underlying root exists in AX.
+        path=stem+"lock-now-warm-input.json"; trace=json.loads(baseline[path])
+        trace["samples"][0]["tree"].append(node("Protected Archive"))
+        with self.assertRaises(ValueError):
+            self.inspect({**baseline,path:json.dumps(trace)})
+
+    def test_real_legacy_cannot_be_substituted_with_v2_or_reused_phone(self):
+        baseline=self.fixture()
+        a="layouts/archive-settings-legacy/interactions/light-archive-settings-lock-initial-route.json"
+        b=a.replace("archive-settings-legacy/","archive-settings/")
+        self.assertNotEqual(baseline[a],baseline[b])
+        for path,value in ((a,baseline[b]),(b,baseline[a]),
+                ("environment.txt",baseline["environment.txt"].replace("00000000-0000-0000-0000-000000000004","00000000-0000-0000-0000-000000000003"))):
+            with self.subTest(path=path),self.assertRaises(ValueError):
+                self.inspect({**baseline,path:value})
+        missing=self.fixture()
+        del missing["layouts/archive-settings-legacy/interactions/light-archive-settings-lock-old-password-rejected.png"]
+        with self.assertRaises((KeyError,ValueError)):
+            self.inspect(missing)
 
     def test_reveal_exact_target_dispatch_and_cadence_binding(self):
         path="interactions/dark-archive-containment-saved-reveal-input.log"
@@ -267,7 +341,7 @@ class ArchiveContainmentEvidenceTests(unittest.TestCase):
                     elapsed_ms=15100,hidden_reads=7,other_reads=0)
         additions={trace+".log":stalled,trace+".ax.json":fixtures[path+".ax.json"],
                    trace+".after.ax.json":fixtures[path+".ax.json"],trace+".wait.json":json.dumps(waited)}
-        self.assertEqual(self.inspect({**fixtures,**additions})["native_interactions"],5)
+        self.assertEqual(self.inspect({**fixtures,**additions})["native_interactions"],9)
         for invalid in (
                 {trace+".log":base}, # valid timing can't justify new input
                 {trace+".log":base.replace("0.140,0.140","0.740,0.140",1)}, # forged footer

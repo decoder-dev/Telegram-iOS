@@ -13,6 +13,8 @@ public enum ArchiveLockLocalizedString {
         "en": [
             "ArchiveLock.PasswordSection": "PASSWORD",
             "ArchiveLock.StorageError": "Could not save the password change securely. Nothing was changed. Try again.",
+            "ArchiveLock.CloseRecovery": "Protected content is still hidden. Try again to return safely to chats.",
+            "ArchiveLock.RetryClose": "Try Again",
             "ArchiveLock.LockArchive": "Lock Archive and Saved Messages",
             "ArchiveLock.KeepArchivedPolicy": "Archived chats always stay in the archive and remain muted. This is automatic and cannot be switched off here.",
             "ArchiveLock.LockNow": "Lock Now",
@@ -98,6 +100,8 @@ public enum ArchiveLockLocalizedString {
         "ru": [
             "ArchiveLock.PasswordSection": "ПАРОЛЬ",
             "ArchiveLock.StorageError": "Не удалось безопасно сохранить изменение пароля. Ничего не изменено. Попробуйте ещё раз.",
+            "ArchiveLock.CloseRecovery": "Защищённые данные остаются скрыты. Повторите попытку, чтобы безопасно вернуться к чатам.",
+            "ArchiveLock.RetryClose": "Повторить",
             "ArchiveLock.LockArchive": "Блокировать архив и «Избранное»",
             "ArchiveLock.KeepArchivedPolicy": "Архивированные чаты всегда остаются в архиве и без звука. Это происходит автоматически и не отключается здесь.",
             "ArchiveLock.LockNow": "Заблокировать сейчас",
@@ -213,6 +217,8 @@ public enum ArchiveLockLocalizedString {
     public static var keepInArchive: String { string(forKey: "ArchiveLock.KeepInArchive") }
     public static var passwordSection: String { string(forKey: "ArchiveLock.PasswordSection") }
     public static var storageError: String { string(forKey: "ArchiveLock.StorageError") }
+    public static var closeRecovery: String { string(forKey: "ArchiveLock.CloseRecovery") }
+    public static var retryClose: String { string(forKey: "ArchiveLock.RetryClose") }
     public static var lockArchive: String { string(forKey: "ArchiveLock.LockArchive") }
     public static var lockNow: String { string(forKey: "ArchiveLock.LockNow") }
     public static var screenTitle: String { string(forKey: "ArchiveLock.ScreenTitle") }

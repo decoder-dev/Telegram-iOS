@@ -281,18 +281,19 @@ final class ChatListV2PageData {
         |> map { settings, passwordProtected, unlocked, _, _, fullyHideArchive, presentationFence -> ChatListV2ArchiveRows in
             let accountId = context.account.id.int64
             // Never borrow another login's unlock or ten-tap reveal.
-            let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
-            let revealed = ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: accountPeerId)
-            let protected = settings.isPasswordConfigured || passwordProtected
-            let folderProtected = protected && settings.locksArchive
+            let pending = settings.pendingCredentialRevision != nil
+            let authorized = !pending && unlocked && ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
+            let revealed = !pending && ArchiveLockSession.shared.isExplicitlyRevealed(accountId: accountId, accountPeerId: accountPeerId)
+            let protected = pending || settings.isPasswordConfigured || passwordProtected
+            let folderProtected = protected && (pending || settings.locksArchive)
             let folderPresentation: ArchiveFolderPresentation = folderProtected ? (revealed ? .expanded : .omitted) : (fullyHideArchive ? .omitted : .expanded)
             return ChatListV2ArchiveRows(
                 protectionPresentationRevision: presentationFence.presentedRevision(stored: settings.protectionPresentationRevision),
                 hidden: settings.isHiddenByDefault,
                 folder: folderPresentation,
                 archiveLocked: folderProtected && !authorized,
-                savedMessagesLocked: protected && settings.locksSavedMessages && !authorized,
-                lockedPeers: protected && !authorized ? settings.individuallyLockedPeers : []
+                savedMessagesLocked: protected && (pending || settings.locksSavedMessages) && !authorized,
+                lockedPeers: protected && !authorized ? settings.effectivePresentationLockedPeers : []
             )
         }
         |> distinctUntilChanged

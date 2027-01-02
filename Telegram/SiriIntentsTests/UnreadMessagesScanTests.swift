@@ -278,6 +278,27 @@ final class UnreadMessagesScanTests: XCTestCase {
             XCTAssertEqual(reader.transaction { widgetArchiveShouldRedact(transaction: $0, peerId: self.alice.id) }, !visible, file: file, line: line)
         }
         assertVisible(true) // caches the absent policy
+        // The owner commits its opaque pending reservation BEFORE any Keychain
+        // operation. Neither this cached extension nor a newly opened
+        // extension may treat the old unconfigured record as permission.
+        var reserved = ChatArchiveSettings.default
+        reserved.pendingCredential = ArchivePendingCredential(revision: UUID().uuidString,
+            verifierFingerprint: String(repeating: "b", count: 64), previousVerifierFingerprint: nil,
+            previousKeychainAbsent: true, initialEnrollment: true, firstLockedPeerId: self.alice.id.toInt64(), biometricsDomainState: nil)
+        self.putProtection(reserved)
+        assertVisible(false)
+        do {
+            let cold = try TestPostbox(name: "unread-pending-cold", sharedBasePath: self.store.basePath, isMainProcess: false)
+            defer { cold.close() }
+            XCTAssertEqual(cold.first(siriUnreadAllowedPeerIds(postbox: cold.postbox, accountPeerId: self.me.id, candidates: [self.alice.id])), [])
+            XCTAssertEqual(cold.first(siriMessagesForPublication(postbox: cold.postbox, accountPeerId: self.me.id, ids: [id], requireUnread: true))?.count, 0)
+            XCTAssertTrue(cold.transaction { widgetArchiveShouldRedact(transaction: $0, peerId: self.alice.id) } == true)
+            XCTAssertTrue(cold.transaction { archiveNotificationShouldRedact(transaction: $0, peerId: self.alice.id) } == true)
+        }
+        self.putProtection(.default) // exact owner proved no credential write (fixture)
+        assertVisible(true)
+        self.putProtection(reserved) // reservation before the successful mirror
+        assertVisible(false)
         var settings = ChatArchiveSettings.default
         settings.isPasswordConfigured = true
         settings.locksArchive = false

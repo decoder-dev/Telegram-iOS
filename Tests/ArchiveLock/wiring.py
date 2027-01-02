@@ -137,16 +137,19 @@ assert "bindSavedMessagesLock(accountId:" in helpers
 assert "guard isIndividualLock || (forSavedMessages ? settings.locksSavedMessages : settings.locksArchive) else {" in helpers, "An unlocked target opens without the password"
 assert "settings.individuallyLockedPeers.contains(peerId) || (isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive))" in helpers
 assert "if settings.locksPeer(peerId)" in session_source, "Individually locked chats redact notifications"
-assert "var peerIds = settings.individuallyLockedPeers" in session_source, "An individual lock participates in relocking and search"
+assert "var peerIds = settings.effectivePresentationLockedPeers" in session_source, "An individual lock participates in relocking and search"
 lock_targets = helpers[helpers.index("public func setArchiveLockTargets("):helpers.index("public func removeArchivePassword(")]
-assert "verifyPassword: true" in lock_targets and "let weakens" in lock_targets, "Locking less needs the password"
+assert "verifyPassword: true" in lock_targets and "if plan.weakens && !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: peerId)" in lock_targets and "expectedGeneration: generation" in lock_targets, "Locking less needs scoped current authentication"
+assert "beginArchiveProtectionCommitCover(context: context)" in lock_targets and "ArchiveProtectionPresentationFence.begin" in lock_targets and "closeArchiveProtectedPresentationAfterCommit(context: context" in lock_targets, "Expanded scope needs real covered locked receipt"
+scope_writer = helpers[helpers.index("private func writeArchiveTargetScope("):helpers.index("public func setArchiveLockTargets(")]
+assert "AuthorizedAccountState" in scope_writer and "archiveProtectionIdentityMatches(current, confirmed)" in scope_writer and "gate.claim()" in scope_writer and "authorizationGeneration" in scope_writer
 chat_list_node = read("submodules/ChatListUI/Sources/Node/ChatListNode.swift")
 assert chat_list_node.count("archiveFolderLockSignal(context: context)") == 1, "Legacy folder presentation keeps its Archive-specific signal"
 legacy_projection = chat_list_node[chat_list_node.index("let archiveFolderContentsHidden = combineLatest("):chat_list_node.index("let displayArchiveIntro:", chat_list_node.index("let archiveFolderContentsHidden = combineLatest("))]
 assert "ArchiveProtectionPresentationFence.state(accountId: context.account.id.int64, accountPeerId: context.account.peerId)" in legacy_projection
-assert "let authorized = unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId)" in legacy_projection
-assert "let protected = settings.isPasswordConfigured || passwordProtected" in legacy_projection
-assert "archive: protected && settings.locksArchive && !authorized, savedMessages: protected && settings.locksSavedMessages && !authorized, individual: protected && !authorized ? settings.individuallyLockedPeers : []" in legacy_projection
+assert "let authorized = !pending && unlocked && ArchiveLockSession.shared.isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId)" in legacy_projection
+assert "let protected = pending || settings.isPasswordConfigured || passwordProtected" in legacy_projection
+assert "archive: protected && (pending || settings.locksArchive) && !authorized, savedMessages: protected && (pending || settings.locksSavedMessages) && !authorized, individual: protected && !authorized ? settings.effectivePresentationLockedPeers : []" in legacy_projection
 assert "presentationFence.presentedRevision(stored: settings.protectionPresentationRevision)" in legacy_projection
 assert "omitArchiveFolder: omitArchiveFolder" in chat_list_node and "redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, individuallyLockedPeers: archiveFolderContentsHidden.individual" in chat_list_node
 settings_items = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift")
@@ -188,7 +191,8 @@ remove = remove[:remove.index("\npublic func ")]
 assert "startStandalone(completed:" in remove, "Removing the password must report back only after the settings write"
 change = helpers[helpers.index("public func changeArchivePassword("):]
 change = change[:change.index("\npublic func ")]
-assert "noteBackupVerifier(verifier" in change, "A changed password must replace the cached backup verifier"
+assert "setArchivePassword(context: context, expectedGeneration: generation, unlockSession: false, requiresUnconfigured: false, closeProtectedScreensOnSuccess: true" in change, "Change must use the authenticated durable verifier replacement path without opening the session"
+assert "noteBackupVerifier(preparedVerifier" in helpers[helpers.index("public func setArchivePassword("):helpers.index("private func resetArchivePasswordAfterDeviceOwnerAuth(")], "The shared replacement path must replace the cached backup verifier"
 assert "didPresent" in helpers, "A password alert that UIKit did not show must release its prompt"
 assert "isUnlocked(accountPeerId: context.account.peerId) ? LocalAuth.currentBiometricsDomainState()" in helpers, "Face ID trusts an enrolment only after the password"
 session = read("submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift")
@@ -260,18 +264,35 @@ print("V2 protected rows, strict authorization, reference-only menus and scoped 
 # Initial protection cannot wait for a database observer while old pixels/AX
 # remain on screen. Both renderers need the exact durable presentation receipt.
 setup = helpers[helpers.index("public func setArchivePassword("):helpers.index("private func resetArchivePasswordAfterDeviceOwnerAuth(")]
-assert setup.index("ArchiveProtectionPresentationFence.begin(") < setup.index("readArchiveProtectionSettingsForConfirmation(") < setup.index("ArchivePasswordKeychain.storeNewPassword(")
+assert setup.index("ArchiveProtectionPresentationFence.begin(") < setup.index("readArchiveProtectionSettingsForConfirmation(")
+assert setup.index("writeArchiveCredentialMirror(context: context, confirmed: confirmedSettings)") < setup.index("ArchivePasswordKeychain.installPreparedCredentialVerifier(")
+assert setup.index("guard written else { fail(); return }") < setup.index("ArchivePasswordKeychain.installPreparedCredentialVerifier(")
+assert "current.pendingCredential = plan" in setup
+assert "expectedPending.pendingCredential = plan" in setup
+credential_writer = helpers[helpers.index("private func writeArchiveCredentialMirror("):helpers.index("/// The credentials remain process-local")]
+assert credential_writer.index("SharePresentationBoundary.invalidate()") < credential_writer.index("transaction.updatePreferencesEntry(")
+assert credential_writer.index("transaction.updatePreferencesEntry(") < credential_writer.index("|> map { written in") < credential_writer.rindex("SharePresentationBoundary.invalidate()")
+assert scope_writer.index("SharePresentationBoundary.invalidate()") < scope_writer.index("transaction.updatePreferencesEntry(") < scope_writer.index("|> map { written in") < scope_writer.rindex("SharePresentationBoundary.invalidate()")
 assert "confirmedSettings.passwordVerifier == nil" in setup and "confirmedSettings.legacyLockPasswordHash == nil" in setup
 assert "requiresUnconfigured: Bool = true" in setup
 assert "ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)" in setup
 keychain_setup = read("submodules/TelegramUIPreferences/Sources/ArchivePasswordKeychain.swift")
-new_password = keychain_setup[keychain_setup.index("public static func storeNewPassword("):keychain_setup.index("public static func store(password:")]
+new_password = keychain_setup[keychain_setup.index("public static func installPreparedCredentialVerifier("):keychain_setup.index("public static func store(password:")]
 assert "errSecItemNotFound" in new_password and "SecItemAdd" in new_password and "SecItemUpdate" not in new_password
 assert "ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)" in setup
-assert "updated.protectionPresentationRevision = ticket.revision" in setup
-assert setup.index("startStandalone(completed:") < setup.index("finish(true)")
-assert "setArchivePassword(context: context, expectedGeneration: setupGeneration, unlockSession: false, requiresUnconfigured: true, present:" in archive_menu
-assert "} else if initialEnrollment {" in setup and "updated.withUpdatedLockTargets(archive: updated.locksArchive, savedMessages: updated.locksSavedMessages)" in setup
+finalize = helpers[helpers.index("private func completedArchiveCredentialSettings("):helpers.index("private func invalidateCommittedArchiveCredentialPolicy(")]
+assert "updated.protectionPresentationRevision = plan.revision" in finalize
+assert "updated.pendingCredential = nil" in finalize
+assert setup.index("keychainWritten = true") < setup.index("writeArchiveCredentialMirror(context: context, confirmed: expectedPending)", setup.index("keychainWritten = true")) < setup.index("if written { settleDurableMirror() }")
+assert "readConfirmedArchiveClosePolicy(context: context, expectedRevision: ticket.revision, allowRemoved: false)" in setup
+assert "guard keychainWritten, !mirrorSettled" in setup and "mirrorSettled = true" in setup
+assert "cover.watchPendingRetirement" in setup and "finishOnce(true)" in setup
+assert "setArchivePassword(context: context, expectedGeneration: setupGeneration, unlockSession: false, requiresUnconfigured: true, closeProtectedScreensOnSuccess: true, present:" in archive_menu
+assert "setArchivePassword(context: context, unlockSession: false, requiresUnconfigured: true, closeProtectedScreensOnSuccess: true, present:" in archive_settings, "Settings enrollment must not automatically unlock"
+assert "sessionUnlockedPromise.set(true)" not in archive_settings
+assert "lockArchiveAndCloseProtectedScreens(context: context)" in archive_settings and "lockArchiveAndCloseProtectedScreens(context: context)" in archive_menu
+assert "closeArchiveProtectedPresentationAfterCommit(context: context, expectedRevision: ticket.revision" in setup
+assert "} else if plan.initialEnrollment {" in finalize and "updated.withUpdatedLockTargets(archive: updated.locksArchive, savedMessages: updated.locksSavedMessages)" in finalize
 assert "presentationFence.presentedRevision(stored: settings.protectionPresentationRevision)" in v2_rows
 page_view = read("submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageView.swift")
 assert "ArchiveProtectionPresentationFence.requiredRevision" in page_view

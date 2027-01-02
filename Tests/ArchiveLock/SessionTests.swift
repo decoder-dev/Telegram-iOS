@@ -224,4 +224,46 @@ final class ArchiveSessionTests: XCTestCase {
         late.dispose()
     }
 
+    func testDurableLockedReceiptCannotRelockOrUnmaskANewerEpoch() {
+        let session = ArchiveLockSession.shared
+        let peer = EnginePeer.Id(91001)
+        let other = EnginePeer.Id(91002)
+        let accountId: Int64 = 91010
+        session.bindPasswordProtection(accountId: accountId, accountPeerId: peer, isPasswordConfigured: .single(true))
+        let original = session.authorizationGeneration
+        var state: ArchiveProtectionPresentationFence.State?
+        let observation = ArchiveProtectionPresentationFence.state(accountId: accountId, accountPeerId: peer).startStrict(next: { state = $0 })
+        defer { observation.dispose() }
+        XCTAssertTrue(session.unlock(accountId: accountId, accountPeerId: peer, generation: original))
+        guard let unlocked = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peer, generation: original, requiresLocked: true) else { return XCTFail("Missing fence") }
+        XCTAssertFalse(ArchiveProtectionPresentationFence.markDurablyCommitted(unlocked))
+        XCTAssertTrue(state?.durable == true)
+        XCTAssertFalse(state?.committed == true)
+        XCTAssertNil(state?.presentedRevision(stored: unlocked.revision))
+        XCTAssertTrue(session.isUnlocked(accountId: accountId, accountPeerId: peer), "The durable callback must NOT relock the prompt epoch")
+        XCTAssertEqual(session.authorizationGeneration, original)
+        session.relock()
+        let locked = session.authorizationGeneration
+        XCTAssertFalse(ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: original, storedRevision: unlocked.revision))
+        XCTAssertFalse(ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: locked, storedRevision: "wrong"))
+        XCTAssertTrue(ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: locked, storedRevision: unlocked.revision))
+        XCTAssertTrue(ArchiveProtectionPresentationFence.isRenderableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: locked, revision: unlocked.revision))
+        guard let stale = ArchiveProtectionPresentationFence.begin(accountId: accountId, accountPeerId: peer, generation: locked, requiresLocked: true) else { return XCTFail("Missing stale fence") }
+        session.bindPasswordProtection(accountId: 91020, accountPeerId: other, isPasswordConfigured: .single(true))
+        session.bindPasswordProtection(accountId: accountId, accountPeerId: peer, isPasswordConfigured: .single(true))
+        let renewed = session.authorizationGeneration
+        XCTAssertNotEqual(renewed, locked)
+        XCTAssertTrue(session.unlock(accountId: accountId, accountPeerId: peer, generation: renewed))
+        XCTAssertFalse(ArchiveProtectionPresentationFence.markDurablyCommitted(stale))
+        XCTAssertTrue(state?.durable == true)
+        XCTAssertNil(state?.presentedRevision(stored: stale.revision))
+        XCTAssertTrue(session.isUnlocked(accountId: accountId, accountPeerId: peer))
+        XCTAssertEqual(session.authorizationGeneration, renewed, "A→B→A stale write may not relock the new epoch")
+        XCTAssertFalse(ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: renewed, storedRevision: stale.revision))
+        session.relock()
+        let fresh = session.authorizationGeneration
+        XCTAssertTrue(ArchiveProtectionPresentationFence.revalidateDurableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: fresh, storedRevision: stale.revision))
+        XCTAssertTrue(ArchiveProtectionPresentationFence.isRenderableLockedReceipt(accountId: accountId, accountPeerId: peer, generation: fresh, revision: stale.revision))
+    }
+
 }

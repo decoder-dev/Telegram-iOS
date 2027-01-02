@@ -407,6 +407,31 @@ if [ "$QA_PHASE" = archive-containment ]; then
   bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$layout_out"
   jq -e 'type == "array" and length == 1 and all(.[]; .passed == true and .failure == null)' "$layout_out/interactions/results.json" >/dev/null
   xcrun simctl shutdown "$UDID"
+  # Additive: never replace the four phone and one tablet containment cases.
+  for scope in archive-settings-lock archive-settings-legacy-lock; do
+    layout_name=archive-settings
+    if [ "$scope" = archive-settings-legacy-lock ]; then layout_name=archive-settings-legacy; fi
+    check_qa_budget
+    qa_stage="$scope"
+    (
+      set -euo pipefail
+      local_udid="$(xcrun simctl create "BananaGram-$scope" "$DEVICE_TYPE" "$RUNTIME")"
+      [[ "$local_udid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+      # Only the isolated device created by this subshell may be destroyed.
+      trap 'xcrun simctl shutdown "$local_udid" >/dev/null 2>&1 || true; xcrun simctl delete "$local_udid"' EXIT
+      UDID="$local_udid"
+      echo "$scope mobile $DEVICE_TYPE $UDID" >> "$QA_OUT/environment.txt"
+      xcrun simctl bootstatus "$UDID" -b
+      apply_status_bar
+      xcrun simctl install "$UDID" "$APP"
+      layout_out="$QA_OUT/layouts/$layout_name"
+      mkdir -p "$layout_out"
+      cp "$QA_OUT/welcome-light.png" "$layout_out/welcome-light.png"
+      BANANA_QA_SCOPE="$scope" BANANA_QA_APPEARANCE=both \
+        bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$layout_out"
+      jq -e --arg dark "dark-${scope}-regression" --arg light "light-${scope}-regression" 'type == "array" and length == 2 and (map(.scenario) | sort) == [$dark,$light] and all(.[]; .passed == true and .failure == null)' "$layout_out/interactions/results.json" >/dev/null
+    )
+  done
   qa_stage=complete
   exit 0
 fi
