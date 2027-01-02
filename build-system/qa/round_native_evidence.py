@@ -63,7 +63,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 METHOD = re.compile(r"[A-Za-z_]\w*/test\w+\Z")
 MAX_FILE = 96 * 1024 * 1024
-GITHUB_REF = "refs/heads/banana-136-native-qa"
+GITHUB_REF = "refs/heads/main"
 GITHUB_NATIVE_FILE = ".github/workflows/banana136-native-arm64.yml"
 GITHUB_EXISTING_FILE = ".github/workflows/banana136-signature-arm64.yml"
 GITHUB_NATIVE_WORKFLOW = "banana136-native-arm64"
@@ -271,8 +271,7 @@ def checkout_exact(root, commit):
             "native verifier must run from the exact candidate checkout")
 
 def github_provider_receipt(repository, ref, commit, run_id, attempt, phase, workflow_ref, *, native):
-    require(isinstance(repository,str) and GITHUB_REPO.fullmatch(repository) and ".." not in repository.split("/")
-            and repository.split("/")[0] != "." and repository.split("/")[1] != ".", "invalid GitHub repository")
+    require(repository == "decoder-dev/Telegram-iOS", "invalid GitHub repository")
     require(ref == GITHUB_REF and HEX40.fullmatch(commit) and GITHUB_NUMBER.fullmatch(run_id)
             and GITHUB_NUMBER.fullmatch(attempt), "invalid GitHub branch/run/attempt/commit")
     require(phase in (LANES if native else EXISTING), "invalid GitHub native lane or QA phase")

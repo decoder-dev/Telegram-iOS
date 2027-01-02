@@ -1,14 +1,16 @@
 name: BananaGram 13.6 exact Round Video XCTest (free ARM64)
 on:
   push:
-    branches: [banana-136-native-qa]
+    branches: [main]
+    paths:
+      - .github/workflows/banana136-native-arm64.yml
   workflow_dispatch:
 permissions:
   contents: read
-# A separate explicitly authorized QA branch only. Never coalesce, cancel or trigger user/old jobs.
+# User requested the exact source on main. Trigger only this QA workflow change or manual dispatch; no publishing.
 jobs:
   native:
-    if: github.ref == 'refs/heads/banana-136-native-qa' && github.event.repository.private == false && github.event.repository.visibility == 'public'
+    if: github.repository == 'decoder-dev/Telegram-iOS' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.event.repository.visibility == 'public'
     name: Native ${{ matrix.lane }}
     runs-on: macos-26
     timeout-minutes: 320
@@ -77,4 +79,4 @@ jobs:
           if-no-files-found: error
           overwrite: false
           compression-level: 0
-          retention-days: 7
+          retention-days: 1

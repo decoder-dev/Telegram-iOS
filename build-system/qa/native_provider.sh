@@ -5,13 +5,13 @@ banana_native_identity() {
     local phase="$1" commit="$2"
     if [ "${GITHUB_ACTIONS:-}" = true ]; then
         test "${GITHUB_REPOSITORY:-}" = decoder-dev/Telegram-iOS
-        test "${GITHUB_REF:-}" = refs/heads/banana-136-native-qa
+        test "${GITHUB_REF:-}" = refs/heads/main
         test "${RUNNER_ENVIRONMENT:-}" = github-hosted
         test "${RUNNER_ARCH:-}" = ARM64
         test "$(uname -s)" = Darwin
         test "$(uname -m)" = arm64
         test "${GITHUB_SHA:-}" = "$commit"
-        test "${GITHUB_WORKFLOW_REF:-}" = "decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/banana-136-native-qa"
+        test "${GITHUB_WORKFLOW_REF:-}" = "decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/main"
         [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]]
         [[ "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]]
         [[ "$phase" =~ ^[a-z0-9-]+$ ]]

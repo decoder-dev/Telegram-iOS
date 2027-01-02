@@ -35,10 +35,10 @@ class NativeQAProvider(unittest.TestCase):
             event=root/"event.json"
             event.write_text(json.dumps({"repository":{"full_name":"decoder-dev/Telegram-iOS","private":False}}))
             env={**os.environ,"PATH":str(root)+":"+os.environ["PATH"],"GITHUB_ACTIONS":"true",
-                 "GITHUB_REPOSITORY":"decoder-dev/Telegram-iOS","GITHUB_REF":"refs/heads/banana-136-native-qa",
+                 "GITHUB_REPOSITORY":"decoder-dev/Telegram-iOS","GITHUB_REF":"refs/heads/main",
                  "RUNNER_ENVIRONMENT":"github-hosted","RUNNER_ARCH":"ARM64","GITHUB_SHA":COMMIT,
                  "GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2","GITHUB_EVENT_PATH":str(event),
-                 "GITHUB_WORKFLOW_REF":"decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/banana-136-native-qa"}
+                 "GITHUB_WORKFLOW_REF":"decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/main"}
             command=["bash","-c",'set -e; source "$1"; banana_native_identity signature "$2"; banana_native_provider_receipt "$3" signature "$2"', "test",str(HELPER),COMMIT,str(root)]
             r=subprocess.run(command,env=env,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,r.stderr)
@@ -53,11 +53,11 @@ class NativeQAProvider(unittest.TestCase):
 
     def test_github_wrong_ref_or_environment_refuses_even_if_cm_present(self):
         base = {"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"decoder-dev/Telegram-iOS",
-                "GITHUB_REF":"refs/heads/banana-136-native-qa","RUNNER_ENVIRONMENT":"github-hosted",
+                "GITHUB_REF":"refs/heads/main","RUNNER_ENVIRONMENT":"github-hosted",
                 "RUNNER_ARCH":"ARM64","GITHUB_SHA":COMMIT,"GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1",
-                "GITHUB_WORKFLOW_REF":"decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/banana-136-native-qa",
+                "GITHUB_WORKFLOW_REF":"decoder-dev/Telegram-iOS/.github/workflows/banana136-signature-arm64.yml@refs/heads/main",
                 "CM_COMMIT":COMMIT,"CM_BUILD_ID":"must-not-fallback"}
-        for field,value in (("GITHUB_REF","refs/heads/main"),("RUNNER_ENVIRONMENT","self-hosted"),("RUNNER_ARCH","X64"),
+        for field,value in (("GITHUB_REF","refs/heads/banana-136-native-qa"),("RUNNER_ENVIRONMENT","self-hosted"),("RUNNER_ARCH","X64"),
                             ("GITHUB_REPOSITORY","other/repo"),("GITHUB_SHA","b"*40)):
             result=self.run_identity({**base,field:value})
             self.assertNotEqual(result.returncode,0)

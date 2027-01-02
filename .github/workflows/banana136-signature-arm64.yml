@@ -1,7 +1,7 @@
 name: BananaGram 13.6 exact Signature native QA (free ARM64)
 on:
   push:
-    branches: [banana-136-native-qa]
+    branches: [main]
     paths:
       - .github/workflows/banana136-signature-arm64.yml
   workflow_dispatch:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   signature-qa:
-    if: ${{ github.repository == 'decoder-dev/Telegram-iOS' && github.event.repository.private == false && github.ref == 'refs/heads/banana-136-native-qa' }}
+    if: ${{ github.repository == 'decoder-dev/Telegram-iOS' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       max-parallel: 3

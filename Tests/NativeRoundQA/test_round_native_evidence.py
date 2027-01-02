@@ -256,7 +256,7 @@ class RuntimeTests(unittest.TestCase):
 
 class GitHubProviderTests(unittest.TestCase):
     def row(self, phase="media", native=True):
-        repo="fixture-owner/fixture-repo"
+        repo="decoder-dev/Telegram-iOS"
         ref=e.GITHUB_REF
         name=e.GITHUB_NATIVE_WORKFLOW if native else e.GITHUB_EXISTING_WORKFLOW
         file=e.GITHUB_NATIVE_FILE if native else e.GITHUB_EXISTING_FILE
@@ -272,10 +272,10 @@ class GitHubProviderTests(unittest.TestCase):
         r=e.expected_github_record(row,"media",native=True)
         self.assertEqual(r["buildId"],"github-123-2-media")
         self.assertFalse(r["repositoryPrivate"])
-        for key,bad in (("repositoryPrivate",True),("runnerEnvironment","self-hosted"),
+        for key,bad in (("repository","other-owner/other-repo"),("repositoryPrivate",True),("runnerEnvironment","self-hosted"),
                         ("runnerArchitecture","X64"),("status","running"),("attempt","3"),
-                        ("workflowRef",row["workflowRef"].replace("banana-136-native-qa","main")),
-                        ("ref","refs/heads/main"),("jobName","Native core"),("artifactDigest","wrong"),
+                        ("workflowRef",row["workflowRef"].replace("main","banana-136-native-qa")),
+                        ("ref","refs/heads/banana-136-native-qa"),("jobName","Native core"),("artifactDigest","wrong"),
                         ("buildId","fake-codemagic-id")):
             with self.subTest(key=key),self.assertRaises(ValueError):
                 e.expected_github_record(row|{key:bad},"media",native=True)
@@ -298,13 +298,13 @@ class GitHubProviderTests(unittest.TestCase):
                 self.assertEqual(receipt["provider"],"github")
                 self.assertEqual(receipt["workflow"],e.GITHUB_NATIVE_WORKFLOW)
             for payload in (valid|{"after":"b"*40},valid|{"repository":valid["repository"]|{"private":True}},
-                            valid|{"ref":"refs/heads/main"}):
+                            valid|{"ref":"refs/heads/banana-136-native-qa"}):
                 event.write_text(json.dumps(payload))
                 with patch.dict(runner.os.environ,env,clear=True),patch.object(runner,"capture",return_value=COMMIT):
                     with self.assertRaises(ValueError):runner.provider_context("media","github")
             event.write_text(json.dumps(valid))
             for delta in ({"RUNNER_ENVIRONMENT":"self-hosted"},{"RUNNER_ARCH":"X64"},{"BANANA_NATIVE_RUNNER_LABEL":"macos-26-xlarge"},
-                          {"GITHUB_WORKFLOW_REF":row["workflowRef"].replace("banana-136-native-qa","main")}):
+                          {"GITHUB_WORKFLOW_REF":row["workflowRef"].replace("main","banana-136-native-qa")}):
                 with patch.dict(runner.os.environ,env|delta,clear=True),patch.object(runner,"capture",return_value=COMMIT):
                     with self.assertRaises(ValueError):runner.provider_context("media","github")
 
@@ -338,7 +338,7 @@ class GitHubProviderTests(unittest.TestCase):
                 e.verify_existing_github_receipt(path,expected|{"attempt":"3"})
     def test_workflow_only_public_branch_standard_runner_pin_and_bounded(self):
         raw=(ROOT/".github/workflows/banana136-native-arm64.yml").read_text()
-        self.assertIn("branches: [banana-136-native-qa]",raw)
+        self.assertIn("branches: [main]",raw)
         self.assertIn("github.event.repository.private == false",raw)
         self.assertIn("github.event.repository.visibility == 'public'",raw)
         self.assertIn("runs-on: macos-26",raw)
