@@ -580,7 +580,7 @@ private final class GiftSetupScreenComponent: Component {
 
         private func isCurrentVisibleCheckout(component: GiftSetupScreenComponent) -> Bool {
             guard self.component === component, self.checkoutContextActive, self.checkoutScreenVisible,
-                  let controller = self.environment?.controller(), controller.isViewLoaded,
+                  let controller = self.environment?.controller(), DeviceContactPresentationLease.owning(controller)?.isCurrent != false, controller.isViewLoaded,
                   let window = controller.view.window, window.windowScene?.activationState == .foregroundActive,
                   let navigationController = controller.navigationController, navigationController.viewControllers.last === controller else { return false }
             return controller.traceVisibility()
@@ -674,13 +674,19 @@ private final class GiftSetupScreenComponent: Component {
                         self?.requestBalanceRefresh()
                     }
                 )
-                self.topUpScreenPresented = true
-                controller.push(purchaseController)
+                if let lease = DeviceContactPresentationLease.owning(controller) {
+                    guard let navigation = controller.navigationController as? NavigationController, lease.ownPushed(purchaseController, navigation: navigation) else { return }
+                    self.topUpScreenPresented = true
+                    navigation.pushViewController(purchaseController, animated: false, completion: {})
+                } else {
+                    self.topUpScreenPresented = true
+                    controller.push(purchaseController)
+                }
             }))
         }
 
         @objc private func proceed() {
-            guard !self.inProgress, !self.storePurchaseFinished, !self.storePurchaseUnknown, self.checkoutPolicy.stage == .idle, self.checkoutContextActive, self.checkoutScreenVisible, let component = self.component, let environment = self.environment else { return }
+            guard !self.inProgress, !self.storePurchaseFinished, !self.storePurchaseUnknown, self.checkoutPolicy.stage == .idle, self.checkoutContextActive, self.checkoutScreenVisible, let component = self.component, let environment = self.environment, environment.controller().flatMap({ DeviceContactPresentationLease.owning($0) })?.isCurrent != false else { return }
             if let pending = self.pendingEntry() {
                 self.reviewPreviousPayment(pending)
                 return
@@ -749,6 +755,7 @@ private final class GiftSetupScreenComponent: Component {
                 dismissOnOutsideTap: false
             )
             self.state?.updated()
+            guard DeviceContactPresentationLease.owning(controller)?.ownPresented(confirmation) != false else { return }
             controller.present(confirmation, in: .window(.root))
         }
         
@@ -799,7 +806,8 @@ private final class GiftSetupScreenComponent: Component {
                         return
                     }
                     self.storePurchaseSubmitted = true
-                    let _ = (inAppPurchaseManager.buyProduct(storeProduct, quantity: quantity, purpose: purpose)
+                    let selectionLease = self.environment?.controller().flatMap { DeviceContactPresentationLease.owning($0) }
+                    let _ = (inAppPurchaseManager.buyProduct(storeProduct, quantity: quantity, purpose: purpose, terminalAdmission: selectionLease.map { lease in { lease.isCurrent } })
                     |> deliverOnMainQueue).startStandalone(next: { [weak self] status in
                         guard case .purchased = status else { return }
                         // StoreKit purchase notification is before server receipt assignment.
@@ -912,7 +920,7 @@ private final class GiftSetupScreenComponent: Component {
         }
 
         private func proceedWithStarGift(snapshot: CheckoutSnapshot? = nil, attemptId: UUID? = nil) {
-            guard !self.inProgress, let component = self.component, let environment = self.environment, component.fixtureBalance == nil else { return }
+            guard !self.inProgress, let component = self.component, let environment = self.environment, component.fixtureBalance == nil, environment.controller().flatMap({ DeviceContactPresentationLease.owning($0) })?.isCurrent != false else { return }
             let context = component.context
             let peerId = component.peerId
 
@@ -924,8 +932,10 @@ private final class GiftSetupScreenComponent: Component {
                     entities: generateChatInputTextEntities(textInputText), hideName: self.hideName,
                     auctionContext: auctionContext, acquiredGifts: component.auctionAcquiredGifts
                 )
+                let lease = environment.controller().flatMap(DeviceContactPresentationLease.owning)
+                guard lease?.ownPushed(controller, navigation: navigationController) != false else { return }
                 environment.controller()?.dismiss()
-                navigationController.pushViewController(controller)
+                navigationController.pushViewController(controller, animated: lease == nil, completion: {})
                 return
             }
 
@@ -985,7 +995,15 @@ private final class GiftSetupScreenComponent: Component {
                 // or asynchronous boundary. The same gift cannot be charged twice
                 // by reopening this sheet. A bounded wait never cancels the request.
                 let completion = component.completion
-                self.submittedPaymentDisposable = (context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source)
+                let selectionLease = self.environment?.controller().flatMap { DeviceContactPresentationLease.owning($0) }
+                // Only the actual pre-RPC denial is a definite no-charge. Revocation
+                // after dispatch must still settle the authorized payment receipt.
+                var admissionDenied = false
+                let admission: (() -> Bool)? = selectionLease.map { lease in {
+                    guard lease.isCurrent else { admissionDenied = true; return false }
+                    return true
+                } }
+                self.submittedPaymentDisposable = (context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source, admission: admission)
                 |> take(1)
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                     // The registry and balance belong to the authorized account,
@@ -1113,6 +1131,9 @@ private final class GiftSetupScreenComponent: Component {
                 }, error: { [weak self] error in
                     let definiteFailure: Bool
                     switch error {
+                    case _ where admissionDenied:
+                        definiteFailure = true
+                        GiftSetupPendingRegistry.resolve(key: pendingKey, id: attemptId)
                     case .precheckoutFailed, .starGiftUserLimit, .starGiftOutOfStock, .disallowedStarGift:
                         definiteFailure = true
                         GiftSetupPendingRegistry.resolve(key: pendingKey, id: attemptId)
@@ -1130,7 +1151,7 @@ private final class GiftSetupScreenComponent: Component {
                     if definiteFailure {
                         self.checkoutPolicy.finish(id: attemptId, .definiteFailure)
                         self.state?.updated()
-                        if !wasWaitingForResult { self.presentGiftCheckoutError(error, component: component, presentationData: presentationData) }
+                        if !wasWaitingForResult && !admissionDenied && selectionLease?.isCurrent != false { self.presentGiftCheckoutError(error, component: component, presentationData: presentationData) }
                     } else {
                         // Unknown charge/delivery stays blocked across reopened sheets.
                         self.checkoutPolicy.finish(id: attemptId, .ambiguous)
@@ -2802,7 +2823,8 @@ private final class GiftSetupScreenComponent: Component {
     }
 }
 
-public class GiftSetupScreen: ViewControllerComponentContainer, GiftSetupScreenProtocol {
+public class GiftSetupScreen: ViewControllerComponentContainer, GiftSetupScreenProtocol, DeviceContactPresentationLeaseOwner {
+    public var deviceContactPresentationLease: DeviceContactPresentationLease?
     public enum Subject: Equatable {
         case premium(PremiumGiftProduct)
         case starGift(StarGift.Gift, Bool?)

@@ -1540,6 +1540,9 @@ private final class GiftAuctionBidScreenComponent: Component {
                 return
             }
             
+            let selectionLease = DeviceContactPresentationLease.owning(controller)
+            guard selectionLease?.isCurrent != false else { return }
+            let admission: (() -> Bool)? = selectionLease.map { lease in { lease.isCurrent } }
             var isUpdate = false
             var myBidPeerId: EnginePeer.Id?
             if let peerId = self.giftAuctionState?.myState.bidPeerId {
@@ -1559,7 +1562,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 let _ = (component.context.engine.payments.starsTopUpOptions()
                 |> take(1)
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] options in
-                    guard let self, let component = self.component else {
+                    guard selectionLease?.isCurrent != false, let self, let component = self.component else {
                         return
                     }
                     guard let starsContext = component.context.starsContext else {
@@ -1571,6 +1574,10 @@ private final class GiftAuctionBidScreenComponent: Component {
                         let _ = result
                         //TODO:release
                     })
+                    if let selectionLease {
+                        guard let navigation = self.environment?.controller()?.navigationController as? NavigationController,
+                              selectionLease.ownPushed(purchaseScreen, navigation: navigation) else { return }
+                    }
                     self.environment?.controller()?.push(purchaseScreen)
                     self.environment?.controller()?.dismiss()
                 })
@@ -1628,11 +1635,16 @@ private final class GiftAuctionBidScreenComponent: Component {
                 return .fail(.generic)
             }
             |> mapToSignal { inputData -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
-                return component.context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source)
+                return component.context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source, admission: admission)
             }
             |> deliverOnMainQueue
             
             let _ = signal.start(next: { [weak self, weak controller] result in
+                if selectionLease?.isCurrent == false {
+                    component.auctionContext.load()
+                    component.context.starsContext?.load(force: true)
+                    return
+                }
                 guard let self, let component = self.component else {
                     return
                 }
@@ -1678,7 +1690,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                     component.context.starsContext?.load(force: true)
                 }
             }, error: { [weak self] _ in
-                guard let self else {
+                guard selectionLease?.isCurrent != false, let self else {
                     return
                 }
                 
@@ -1878,6 +1890,9 @@ private final class GiftAuctionBidScreenComponent: Component {
                 return
             }
             
+            guard let owner = self.environment?.controller() else { return }
+            let selectionLease = DeviceContactPresentationLease.owning(owner)
+            guard selectionLease?.isCurrent != false else { return }
             guard let auctionState = self.giftAuctionState else {
                 return
             }
@@ -1915,7 +1930,8 @@ private final class GiftAuctionBidScreenComponent: Component {
                     self.state?.updated()
                 }
             )
-            self.environment?.controller()?.present(controller, in: .window(.root))
+            guard selectionLease?.ownPresented(controller) != false else { return }
+            owner.present(controller, in: .window(.root))
         }
         
         func resetSliderValue(component: GiftAuctionBidScreenComponent? = nil, forceMinimum: Bool = false) {
@@ -1980,14 +1996,17 @@ private final class GiftAuctionBidScreenComponent: Component {
                         theme: environment.theme,
                         currency: .stars,
                         action: { [weak self] in
-                            guard let self, let starsContext = context.starsContext, let navigationController = self.environment?.controller()?.navigationController as? NavigationController else {
+                            guard let self, let starsContext = context.starsContext, let owner = self.environment?.controller(), let navigationController = owner.navigationController as? NavigationController else {
                                 return
                             }
-                            self.environment?.controller()?.dismiss()
+                            let selectionLease = DeviceContactPresentationLease.owning(owner)
+                            guard selectionLease?.isCurrent != false else { return }
+                            owner.dismiss()
                             
                             let _ = (context.engine.payments.starsTopUpOptions()
                             |> take(1)
                             |> deliverOnMainQueue).startStandalone(next: { options in
+                                guard selectionLease?.isCurrent != false else { return }
                                 let controller = context.sharedContext.makeStarsPurchaseScreen(
                                     context: context,
                                     starsContext: starsContext,
@@ -1997,6 +2016,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                                     customTheme: environment.theme,
                                     completion: { _ in }
                                 )
+                                guard selectionLease?.ownPushed(controller, navigation: navigationController) != false else { return }
                                 navigationController.pushViewController(controller)
                             })
                         }

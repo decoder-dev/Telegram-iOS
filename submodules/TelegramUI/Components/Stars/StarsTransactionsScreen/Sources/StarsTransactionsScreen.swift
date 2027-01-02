@@ -1464,8 +1464,8 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                 guard let self else {
                     return
                 }
-                let controller = self.context.sharedContext.makeStarsGiftController(context: self.context, birthdays: birthdays, completion: { [weak self] peerIds in
-                    guard let self, let peerId = peerIds.first else {
+                let controller = self.context.sharedContext.makeStarsGiftController(context: self.context, birthdays: birthdays, completion: { [weak self] peerIds, lease in
+                    guard lease.isCurrent, let self, let navigation = self.navigationController as? NavigationController, let peerId = peerIds.first else {
                         return
                     }
                     let purchaseController = self.context.sharedContext.makeStarsPurchaseScreen(
@@ -1476,7 +1476,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                         targetPeerId: nil,
                         customTheme: nil,
                         completion: { [weak self] stars in
-                            guard let self else {
+                            guard lease.isCurrent, let self else {
                                 return
                             }
                             
@@ -1487,6 +1487,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                             }
                             
                             Queue.mainQueue().after(2.0) { [weak self] in
+                                guard lease.isCurrent else { return }
                                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                                 let resultController = UndoOverlayController(
                                     presentationData: presentationData,
@@ -1501,7 +1502,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                                     ),
                                     elevatedLayout: false,
                                     action: { [weak self] action in
-                                        guard let self else {
+                                        guard lease.isCurrent, let self else {
                                             return false
                                         }
 
@@ -1510,19 +1511,21 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                                                 TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                                             )
                                             |> deliverOnMainQueue).start(next: { peer in
-                                                guard let peer else {
+                                                guard lease.isCurrent, let peer else {
                                                     return
                                                 }
-                                                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
+                                                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true, deviceContactPresentationLease: lease))
                                             })
                                         }
                                         return true
                                     })
+                                guard lease.ownPresented(resultController) else { return }
                                 self?.present(resultController, in: .window(.root))
                             }
                         }
                     )
-                    self.push(purchaseController)
+                    guard lease.ownPushed(purchaseController, navigation: navigation) else { return }
+                    navigation.pushViewController(purchaseController, animated: false, completion: {})
                 })
                 self.push(controller)
             })

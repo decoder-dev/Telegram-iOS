@@ -203,16 +203,45 @@ public final class InAppPurchaseManager: NSObject {
         case failed
     }
     
+    /// Exact, single-use authorization for the interval between preparing a
+    /// payment and the main-queue StoreKit submission. No UIKit runs off-main.
+    private final class ScopedPurchaseSubmission {
+        let id = UUID()
+        private enum State { case prepared, submitted, revoked }
+        private let state = Atomic(value: State.prepared)
+
+        // The UI receipt and StoreKit inventory are checked by the main caller.
+        // Claim and revoke are serialized; no UI or StoreKit work under a lock.
+        func submitIfCurrent(admission: () -> Bool, perform: () -> Void) -> Bool {
+            guard admission() else { _ = self.revokeBeforeSubmission(); return false }
+            var claimed = false
+            let _ = self.state.modify { state in
+                guard state == .prepared else { return state }
+                claimed = true
+                return .submitted
+            }
+            guard claimed else { return false }
+            perform()
+            return true
+        }
+
+        func revokeBeforeSubmission() -> Bool {
+            return self.state.modify { $0 == .prepared ? .revoked : $0 } == .revoked
+        }
+    }
+
     private final class PaymentTransactionContext {
         var state: TransactionState?
         let purpose: PendingInAppPurchaseState.Purpose
         let isSubscription: Bool
         let subscribers = Bag<(TransactionState) -> Void>()
         let preparationDisposable = MetaDisposable()
+        let scopedSubmission: ScopedPurchaseSubmission?
         
-        init(purpose: PendingInAppPurchaseState.Purpose, isSubscription: Bool) {
+        init(purpose: PendingInAppPurchaseState.Purpose, isSubscription: Bool, scopedSubmission: ScopedPurchaseSubmission? = nil) {
             self.purpose = purpose
             self.isSubscription = isSubscription
+            self.scopedSubmission = scopedSubmission
         }
 
         deinit {
@@ -248,7 +277,20 @@ public final class InAppPurchaseManager: NSObject {
     private let engine: SomeTelegramEngine
     
     private let stateQueue = Queue()
-    private var paymentContexts: [String: PaymentTransactionContext] = [:]
+    private var paymentContexts: [String: PaymentTransactionContext] = [:] {
+        didSet {
+            // All mutation occurs on stateQueue. Retire an exact unfinished
+            // scoped context even if its main callback has already been queued.
+            for (productId, previous) in oldValue where self.paymentContexts[productId] !== previous {
+                if let scoped = previous.scopedSubmission, scoped.revokeBeforeSubmission() {
+                    if previous.state?.isTerminal != true {
+                        previous.updateState(.failed(error: SKError(SKError.Code.paymentCancelled, userInfo: [:])))
+                    }
+                    let _ = removeScopedPendingPurchase(engine: self.engine, productId: productId, id: scoped.id).start()
+                }
+            }
+        }
+    }
     
     private var finishedSuccessfulTransactions = Set<String>()
         
@@ -295,7 +337,7 @@ public final class InAppPurchaseManager: NSObject {
         }
     }
     
-    public func buyProduct(_ product: Product, quantity: Int32 = 1, purpose: AppStoreTransactionPurpose, reportPending: Bool = false) -> Signal<PurchaseState, PurchaseError> {
+    public func buyProduct(_ product: Product, quantity: Int32 = 1, purpose: AppStoreTransactionPurpose, reportPending: Bool = false, terminalAdmission: (() -> Bool)? = nil) -> Signal<PurchaseState, PurchaseError> {
         let accountPeerId: String
         switch self.engine {
         case let .authorized(engine):
@@ -410,6 +452,20 @@ public final class InAppPurchaseManager: NSObject {
                     guard !disposed.with({ $0 }) else {
                         return
                     }
+                    // Scoped gift/top-up work is an exact new consumption, not
+                    // permission to observe or replace an old purchase context.
+                    if terminalAdmission != nil && (self.paymentContexts[product.id] != nil || transaction != nil || purpose.isSubscription) {
+                        waitingTimer?.invalidate()
+                        subscriber.putError(.cancelled)
+                        return
+                    }
+                    // An ordinary same-product tap cannot replace an active
+                    // scoped payment's exact recipient/purpose while it settles.
+                    if self.paymentContexts[product.id]?.scopedSubmission != nil {
+                        waitingTimer?.invalidate()
+                        subscriber.putError(.tryLater)
+                        return
+                    }
                     if purpose.isSubscription, let context = self.paymentContexts.values.first(where: { $0.isSubscription }) {
                         Logger.shared.log("InAppPurchaseManager", "Account \(accountPeerId), observing existing subscription")
                         subscribe(context, true)
@@ -446,9 +502,69 @@ public final class InAppPurchaseManager: NSObject {
                             return
                         }
                         productIdentifier = product.id
-                        context = PaymentTransactionContext(purpose: purpose, isSubscription: purpose.isSubscription)
+                        context = PaymentTransactionContext(purpose: purpose, isSubscription: purpose.isSubscription, scopedSubmission: terminalAdmission == nil ? nil : ScopedPurchaseSubmission())
                         self.paymentContexts[productIdentifier] = context
                         subscribe(context, false)
+                    }
+
+                    if let scoped = context.scopedSubmission, let terminalAdmission {
+                        // A revoked attempt never overwrites an unfinished pending
+                        // purchase. The nonce persists only to retire its own record.
+                        context.preparationDisposable.set((insertScopedPendingPurchase(
+                            engine: self.engine,
+                            productId: productIdentifier,
+                            content: PendingInAppPurchaseState(productId: productIdentifier, purpose: context.purpose, preparationId: scoped.id)
+                        ) |> deliverOn(self.stateQueue)).start(next: { [weak self, weak context] inserted in
+                            guard let self, let context, self.paymentContexts[productIdentifier] === context else {
+                                return
+                            }
+                            guard inserted else {
+                                context.updateState(.failed(error: SKError(SKError.Code.paymentCancelled, userInfo: [:])))
+                                self.paymentContexts.removeValue(forKey: productIdentifier)
+                                return
+                            }
+                            let preparationEngine = self.engine
+                            Queue.mainQueue().async { [weak self, weak context] in
+                                guard let self, let context else {
+                                    // The manager/account or context was destroyed before dispatch.
+                                    // Remove only the exact undispatched local preparation.
+                                    if scoped.revokeBeforeSubmission() {
+                                        let _ = removeScopedPendingPurchase(engine: preparationEngine, productId: productIdentifier, id: scoped.id).start()
+                                    }
+                                    return
+                                }
+                                let payment = SKMutablePayment(product: product.skProduct)
+                                payment.applicationUsername = accountPeerId
+                                payment.quantity = Int(quantity)
+                                let submitted = withExtendedLifetime((self, context)) {
+                                    scoped.submitIfCurrent(admission: {
+                                        guard !disposed.with({ $0 }) else { return false }
+                                        // Never queue a second same-account/product StoreKit payment.
+                                        let hasTransaction = SKPaymentQueue.default().transactions.contains { transaction in
+                                            guard transaction.payment.productIdentifier == productIdentifier,
+                                                  transaction.payment.applicationUsername == nil || transaction.payment.applicationUsername == accountPeerId else { return false }
+                                            switch transaction.transactionState {
+                                            case .purchasing, .deferred, .purchased, .restored: return true
+                                            default: return false
+                                            }
+                                        }
+                                        // The exact UI/account/source admission is the final check
+                                        // before the once-claim and immediate system submission.
+                                        return !hasTransaction && !disposed.with({ $0 }) && terminalAdmission()
+                                    }, perform: {
+                                        SKPaymentQueue.default().add(payment)
+                                    })
+                                }
+                                if !submitted {
+                                    self.stateQueue.async { [weak self, weak context] in
+                                        guard let self, let context, self.paymentContexts[productIdentifier] === context else { return }
+                                        context.updateState(.failed(error: SKError(SKError.Code.paymentCancelled, userInfo: [:])))
+                                        self.paymentContexts.removeValue(forKey: productIdentifier)
+                                    }
+                                }
+                            }
+                        }))
+                        return
                     }
 
                     context.preparationDisposable.set((updatePendingInAppPurchaseState(
@@ -699,6 +815,16 @@ extension InAppPurchaseManager: SKPaymentTransactionObserver {
                 accountPeerId = "\(engine.account.id.int64)"
             }
             
+            // A StoreKit transaction observed before the scoped attempt's
+            // submission is not that attempt. Retire the preparation first,
+            // then use ordinary receipt settlement for the existing transaction.
+            for transaction in transactions {
+                guard transaction.payment.applicationUsername == nil || transaction.payment.applicationUsername == accountPeerId else { continue }
+                let productId = transaction.payment.productIdentifier
+                if let context = self.paymentContexts[productId], let scoped = context.scopedSubmission, scoped.revokeBeforeSubmission() {
+                    self.paymentContexts.removeValue(forKey: productId)
+                }
+            }
             let paymentContexts = self.paymentContexts
             
             var transactionsToAssign: [SKPaymentTransaction] = []
@@ -953,6 +1079,7 @@ private final class PendingInAppPurchaseState: Codable {
         case productId
         case purpose
         case storeProductId
+        case preparationId
     }
     
     enum Purpose: Codable {
@@ -1195,10 +1322,12 @@ private final class PendingInAppPurchaseState: Codable {
     
     public let productId: String
     public let purpose: Purpose
+    let preparationId: UUID?
         
-    public init(productId: String, purpose: Purpose) {
+    public init(productId: String, purpose: Purpose, preparationId: UUID? = nil) {
         self.productId = productId
         self.purpose = purpose
+        self.preparationId = preparationId
     }
     
     public init(from decoder: Decoder) throws {
@@ -1206,6 +1335,7 @@ private final class PendingInAppPurchaseState: Codable {
 
         self.productId = try container.decode(String.self, forKey: .productId)
         self.purpose = try container.decode(Purpose.self, forKey: .purpose)
+        self.preparationId = try container.decodeIfPresent(UUID.self, forKey: .preparationId)
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -1213,6 +1343,7 @@ private final class PendingInAppPurchaseState: Codable {
 
         try container.encode(self.productId, forKey: .productId)
         try container.encode(self.purpose, forKey: .purpose)
+        try container.encodeIfPresent(self.preparationId, forKey: .preparationId)
     }
 }
 
@@ -1231,6 +1362,22 @@ private func pendingInAppPurchaseState(engine: SomeTelegramEngine, productId: St
         |> map { entry -> PendingInAppPurchaseState? in
             return entry?.get(PendingInAppPurchaseState.self)
         }
+    }
+}
+
+private func insertScopedPendingPurchase(engine: SomeTelegramEngine, productId: String, content: PendingInAppPurchaseState) -> Signal<Bool, NoError> {
+    guard case let .authorized(engine) = engine else { return .single(false) }
+    let key = EngineDataBuffer(length: 8)
+    key.setInt64(0, value: Int64(bitPattern: productId.persistentHashValue))
+    return engine.itemCache.putIfAbsent(collectionId: ApplicationSpecificItemCacheCollectionId.pendingInAppPurchaseState, id: key, item: content)
+}
+
+private func removeScopedPendingPurchase(engine: SomeTelegramEngine, productId: String, id: UUID) -> Signal<Never, NoError> {
+    guard case let .authorized(engine) = engine else { return .complete() }
+    let key = EngineDataBuffer(length: 8)
+    key.setInt64(0, value: Int64(bitPattern: productId.persistentHashValue))
+    return engine.itemCache.removeIf(collectionId: ApplicationSpecificItemCacheCollectionId.pendingInAppPurchaseState, id: key, type: PendingInAppPurchaseState.self) { current in
+        current.productId == productId && current.preparationId == id
     }
 }
 

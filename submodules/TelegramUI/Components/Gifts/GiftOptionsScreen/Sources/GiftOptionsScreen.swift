@@ -356,6 +356,14 @@ final class GiftOptionsScreenComponent: Component {
             self.updateScrolling(interactive: true, transition: self.nextScrollTransition ?? .immediate)
         }
         
+        private func pushGiftChild(_ child: ViewController, from presenter: ViewController?, lease: DeviceContactPresentationLease?) {
+            guard lease?.isCurrent != false, let presenter else { return }
+            if let lease {
+                guard let navigation = presenter.navigationController as? NavigationController, lease.ownPushed(child, navigation: navigation) else { return }
+                navigation.pushViewController(child, animated: false, completion: {})
+            } else { presenter.push(child) }
+        }
+
         private func openGift(gift: StarGift, skipDateCheck: Bool = false) {
             guard let component = self.component, let environment = self.environment else {
                 return
@@ -366,6 +374,8 @@ final class GiftOptionsScreenComponent: Component {
             let starGift = gift
             
             if let controller = environment.controller() as? GiftOptionsScreen {
+                let lease = controller.deviceContactPresentationLease
+                guard lease?.isCurrent != false else { return }
                 let mainController: ViewController
                 if let parentController = controller.parentController() {
                     mainController = parentController
@@ -383,7 +393,7 @@ final class GiftOptionsScreenComponent: Component {
                         
                         let _ = (component.context.engine.payments.checkCanSendStarGift(giftId: gift.id)
                         |> deliverOnMainQueue).start(next: { [weak self, weak controller] result in
-                            guard let self, let controller else {
+                            guard let self, let controller, lease?.isCurrent != false else {
                                 return
                             }
                             self.loadingGiftId = nil
@@ -409,6 +419,7 @@ final class GiftOptionsScreenComponent: Component {
                                         .init(title: strings.Common_OK, type: .default)
                                     ]
                                 )
+                                guard lease?.ownPresented(alertController) != false else { return }
                                 controller.present(alertController, in: .window(.root))
                             case .failed:
                                 break
@@ -421,12 +432,13 @@ final class GiftOptionsScreenComponent: Component {
                         let text = environment.strings.Gift_Options_Gift_BuyLimitReached(perUserLimit.total)
                         let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
                         let controller = UndoOverlayController(presentationData: presentationData, content: .sticker(context: component.context, file: gift.file, loop: true, title: nil, text: text, undoText: nil, customAction: nil), action: { _ in return false })
+                        guard lease?.ownPresented(controller) != false else { return }
                         mainController.present(controller, in: .current)
                         return
                     }
                     if gift.flags.contains(.requiresPremium) && !component.context.isPremium && !((gift.availability?.resale ?? 0) > 0) {
                         let controller = component.context.sharedContext.makePremiumIntroController(context: component.context, source: .premiumGift(gift.file), forceDark: false, dismissed: nil)
-                        mainController.push(controller)
+                        self.pushGiftChild(controller, from: mainController, lease: lease)
                         return
                     }
                     
@@ -436,7 +448,7 @@ final class GiftOptionsScreenComponent: Component {
                         }
                         self.auctionDisposable.set((giftAuctionsManager.auctionContext(for: .giftId(gift.id))
                         |> deliverOnMainQueue).start(next: { [weak self, weak mainController] auctionContext in
-                            guard let self, let auctionContext, let component = self.component, let mainController else {
+                            guard let self, let auctionContext, let component = self.component, let mainController, lease?.isCurrent != false else {
                                 return
                             }
                             if let currentBidPeerId = auctionContext.currentBidPeerId {
@@ -450,20 +462,21 @@ final class GiftOptionsScreenComponent: Component {
                                         auctionContext: auctionContext,
                                         acquiredGifts: nil
                                     )
-                                    mainController.push(giftController)
+                                    self.pushGiftChild(giftController, from: mainController, lease: lease)
                                 } else {
                                     let _ = (context.engine.data.get(
                                         TelegramEngine.EngineData.Item.Peer.Peer(id: currentBidPeerId),
                                         TelegramEngine.EngineData.Item.Peer.Peer(id: component.peerId)
                                     )
                                     |> deliverOnMainQueue).start(next: { [weak self, weak mainController] fromPeer, toPeer in
-                                        guard let component = self?.component, let mainController, let fromPeer, let toPeer else {
+                                        guard let self, let component = self.component, let mainController, let fromPeer, let toPeer, lease?.isCurrent != false else {
                                             return
                                         }
                                         
                                         let alertController = giftAuctionTransferController(context: context, fromPeer: fromPeer, toPeer: toPeer, commit: {
+                                            guard lease?.isCurrent != false else { return }
                                             if component.peerId == context.account.peerId {
-                                                buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, controller: mainController)
+                                                buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, controller: mainController, selectionLease: lease)
                                                 return
                                             }
                                             let controller = GiftSetupScreen(
@@ -472,8 +485,9 @@ final class GiftOptionsScreenComponent: Component {
                                                 subject: .starGift(gift, nil),
                                                 completion: nil
                                             )
-                                            mainController.push(controller)
+                                            self.pushGiftChild(controller, from: mainController, lease: lease)
                                         })
+                                        guard lease?.ownPresented(alertController) != false else { return }
                                         mainController.present(alertController, in: .window(.root))
                                     })
                                 }
@@ -481,11 +495,13 @@ final class GiftOptionsScreenComponent: Component {
                                 let _ = (ApplicationSpecificNotice.getGiftAuctionTips(accountManager: context.sharedContext.accountManager)
                                 |> deliverOnMainQueue).start(next: { [weak mainController] count in
                                     let presentAuction = {
+                                        guard lease?.isCurrent != false else { return }
                                         let giftController = component.context.sharedContext.makeGiftAuctionViewScreen(
                                             context: component.context,
                                             auctionContext: auctionContext,
                                             peerId: component.peerId,
                                             completion: { [weak mainController] acquiredGifts, upgradeAttributes in
+                                                guard lease?.isCurrent != false else { return }
                                                 if component.peerId == context.account.peerId, let upgradeAttributes, let navigationController = mainController?.navigationController as? NavigationController {
                                                     let controller = context.sharedContext.makeGiftAuctionWearPreviewScreen(context: context, auctionContext: auctionContext, acquiredGifts: acquiredGifts, attributes: upgradeAttributes, completion: {
                                                         let controller = context.sharedContext.makeGiftAuctionBidScreen(
@@ -497,12 +513,13 @@ final class GiftOptionsScreenComponent: Component {
                                                             auctionContext: auctionContext,
                                                             acquiredGifts: acquiredGifts
                                                         )
-                                                        navigationController.pushViewController(controller)
+                                                        guard lease?.ownPushed(controller, navigation: navigationController) != false else { return }
+                                                        navigationController.pushViewController(controller, animated: lease == nil, completion: {})
                                                     })
-                                                    mainController?.push(controller)
+                                                    self.pushGiftChild(controller, from: mainController, lease: lease)
                                                 } else if component.peerId == context.account.peerId {
                                                     if let mainController {
-                                                        buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, auctionAcquiredGifts: acquiredGifts, controller: mainController)
+                                                        buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, auctionAcquiredGifts: acquiredGifts, controller: mainController, selectionLease: lease)
                                                     }
                                                 } else {
                                                     let controller = GiftSetupScreen(
@@ -512,11 +529,11 @@ final class GiftOptionsScreenComponent: Component {
                                                         auctionAcquiredGifts: acquiredGifts,
                                                         completion: nil
                                                     )
-                                                    mainController?.push(controller)
+                                                    self.pushGiftChild(controller, from: mainController, lease: lease)
                                                 }
                                             }
                                         )
-                                        mainController?.push(giftController)
+                                        self.pushGiftChild(giftController, from: mainController, lease: lease)
                                     }
                                     
                                     if count > 0 {
@@ -526,11 +543,12 @@ final class GiftOptionsScreenComponent: Component {
                                             context: component.context,
                                             auctionContext: auctionContext,
                                             completion: {
+                                                guard lease?.isCurrent != false else { return }
                                                 presentAuction()
                                                 let _ = ApplicationSpecificNotice.incrementGiftAuctionTips(accountManager: component.context.sharedContext.accountManager).startStandalone()
                                             }
                                         )
-                                        mainController?.push(infoController)
+                                        self.pushGiftChild(infoController, from: mainController, lease: lease)
                                     }
                                 })
                             }
@@ -543,13 +561,13 @@ final class GiftOptionsScreenComponent: Component {
                                     peerId: component.peerId,
                                     gift: gift
                                 )
-                                mainController.push(storeController)
+                                self.pushGiftChild(storeController, from: mainController, lease: lease)
                             } else {
                                 let giftController = GiftViewScreen(
                                     context: component.context,
                                     subject: .soldOutGift(gift)
                                 )
-                                mainController.push(giftController)
+                                self.pushGiftChild(giftController, from: mainController, lease: lease)
                             }
                         } else {
                             var forceUnique: Bool?
@@ -562,7 +580,7 @@ final class GiftOptionsScreenComponent: Component {
                             }
                             
                             if component.peerId == component.context.account.peerId {
-                                buyStarGiftForSelf(context: component.context, gift: gift, forceUnique: forceUnique, controller: mainController, completion: component.completion)
+                                buyStarGiftForSelf(context: component.context, gift: gift, forceUnique: forceUnique, controller: mainController, selectionLease: lease, completion: component.completion)
                                 return
                             }
                             let giftController = GiftSetupScreen(
@@ -571,7 +589,7 @@ final class GiftOptionsScreenComponent: Component {
                                 subject: .starGift(gift, forceUnique),
                                 completion: component.completion
                             )
-                            mainController.push(giftController)
+                            self.pushGiftChild(giftController, from: mainController, lease: lease)
                         }
                     }
                 } else if case let .unique(gift) = gift {
@@ -893,6 +911,8 @@ final class GiftOptionsScreenComponent: Component {
                 return
             }
             
+            let lease = controller.deviceContactPresentationLease
+            guard lease?.isCurrent != false else { return }
             guard let gift = self.state?.transferStarGifts?.first(where: { gift in
                 if case let .unique(gift) = gift.gift, gift.slug == transferGift.slug {
                     return true
@@ -915,6 +935,7 @@ final class GiftOptionsScreenComponent: Component {
                     ],
                     parseMarkdown: true
                 )
+                guard lease?.ownPresented(alertController) != false else { return }
                 controller.present(alertController, in: .window(.root))
                 return
             }
@@ -937,13 +958,17 @@ final class GiftOptionsScreenComponent: Component {
                 transferStars: gift.transferStars ?? 0,
                 navigationController: mainController.navigationController as? NavigationController,
                 commit: { [weak self, weak mainController] in
+                    guard lease?.isCurrent != false else { return }
                     let proceed: (Bool) -> Void = { waitForTopUp in
+                        guard lease?.isCurrent != false else { return }
                         var errorImpl: ((TransferStarGiftError) -> Void)?
                         var completedImpl: (() -> Void)?
                         
                         if waitForTopUp, let starsContext = context.starsContext {
                             let _ = (starsContext.onUpdate
+                            |> take(1)
                             |> deliverOnMainQueue).start(next: {
+                                guard lease?.isCurrent != false else { return }
                                 let _ = (context.engine.payments.transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id)
                                 |> deliverOnMainQueue).start(error: { error in
                                     errorImpl?(error)
@@ -965,7 +990,7 @@ final class GiftOptionsScreenComponent: Component {
                         }
                         
                         errorImpl = { [weak navigationController] error in
-                            guard let navigationController else {
+                            guard lease?.isCurrent != false, let navigationController else {
                                 return
                             }
                             dismissAlertImpl?()
@@ -981,12 +1006,14 @@ final class GiftOptionsScreenComponent: Component {
                             if let errorText = errorText {
                                 let alertController = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})], parseMarkdown: true)
                                 if let lastController = navigationController.viewControllers.last as? ViewController {
+                                    guard lease?.ownPresented(alertController) != false else { return }
                                     lastController.present(alertController, in: .window(.root))
                                 }
                             }
                         }
                         
                         completedImpl = {
+                            guard lease?.isCurrent != false else { return }
                             dismissAlertImpl?()
                             
                             if peer.id.namespace == Namespaces.Peer.CloudChannel {
@@ -995,12 +1022,15 @@ final class GiftOptionsScreenComponent: Component {
                                 // happens if the gift screen is gone. The screen may sit in a container, so its being alive
                                 // is the test, not its place in the stack.
                                 func editStack(profileController: ViewController?) {
+                                    guard lease?.isCurrent != false else { return }
+                                    if let profileController, lease?.ownPushed(profileController, navigation: navigationController) == false { return }
                                     var controllers = navigationController.viewControllers
                                     controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
                                     if let profileController {
                                         controllers.append(profileController)
                                     }
-                                    navigationController.setViewControllers(controllers, animated: true)
+                                    guard lease?.isCurrent != false else { return }
+                                    navigationController.setViewControllers(controllers, animated: lease == nil)
                                     if let completion = component.completion {
                                         completion()
                                     }
@@ -1045,10 +1075,12 @@ final class GiftOptionsScreenComponent: Component {
                                     }
                                     if !foundController {
                                         let chatController = component.context.sharedContext.makeChatController(context: component.context, chatLocation: .peer(id: component.peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                                        guard lease?.ownPushed(chatController, navigation: navigationController) != false else { return }
                                         chatController.hintPlayNextOutgoingGift()
                                         controllers.append(chatController)
                                     }
-                                    navigationController.setViewControllers(controllers, animated: true)
+                                    guard lease?.isCurrent != false else { return }
+                                    navigationController.setViewControllers(controllers, animated: lease == nil)
                                     if let completion = component.completion {
                                         completion()
                                     }
@@ -1069,6 +1101,7 @@ final class GiftOptionsScreenComponent: Component {
                             |> filter { $0 != nil }
                             |> take(1)
                             |> deliverOnMainQueue).startStandalone(next: { [weak mainController] options in
+                                guard lease?.isCurrent != false else { return }
                                 let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
                                     context: context,
                                     starsContext: starsContext,
@@ -1078,10 +1111,11 @@ final class GiftOptionsScreenComponent: Component {
                                     customTheme: nil,
                                     completion: { stars in
                                         starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
+                                        guard lease?.isCurrent != false else { return }
                                         proceed(true)
                                     }
                                 )
-                                mainController?.push(purchaseController)
+                                self.pushGiftChild(purchaseController, from: mainController, lease: lease)
                             })
                         } else {
                             proceed(false)
@@ -1091,6 +1125,7 @@ final class GiftOptionsScreenComponent: Component {
                     }
                 }
             )
+            guard lease?.ownPresented(alertController) != false else { return }
             controller.present(alertController, in: .current)
             
             dismissAlertImpl = { [weak alertController] in
@@ -1143,8 +1178,11 @@ final class GiftOptionsScreenComponent: Component {
             
             if let disallowedGifts = self.state?.disallowedGifts, disallowedGifts == .All, let controller = controller(), !self.dismissed {
                 if let navigationController = controller.navigationController as? NavigationController, let peer = state.peer {
+                    let lease = DeviceContactPresentationLease.owning(controller)
                     Queue.mainQueue().after(0.3) {
+                        guard lease?.isCurrent != false else { return }
                         let alertController = textAlertController(context: component.context, title: nil, text: strings.Gift_Send_GiftsDisallowed(peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
+                        guard lease?.ownPresented(alertController) != false else { return }
                         (navigationController.viewControllers.last as? ViewController)?.present(alertController, in: .window(.root))
                     }
                 }
@@ -1479,7 +1517,7 @@ final class GiftOptionsScreenComponent: Component {
                             } else {
                                 mainController = controller
                             }
-                            mainController.push(introController)
+                            self.pushGiftChild(introController, from: mainController, lease: controller.deviceContactPresentationLease)
                         }
                     }
                 )),
@@ -1607,7 +1645,7 @@ final class GiftOptionsScreenComponent: Component {
                                                     subject: .premium(product),
                                                     completion: component.completion
                                                 )
-                                                mainController.push(giftController)
+                                                self.pushGiftChild(giftController, from: mainController, lease: controller.deviceContactPresentationLease)
                                             }
                                         }
                                     },
@@ -1725,7 +1763,7 @@ final class GiftOptionsScreenComponent: Component {
                                     } else {
                                         mainController = controller
                                     }
-                                    mainController.push(introController)
+                                    self.pushGiftChild(introController, from: mainController, lease: controller.deviceContactPresentationLease)
                                 }
                             }
                         )),
@@ -2056,7 +2094,8 @@ final class GiftOptionsScreenComponent: Component {
     }
 }
 
-open class GiftOptionsScreen: ViewControllerComponentContainer, GiftOptionsScreenProtocol {
+open class GiftOptionsScreen: ViewControllerComponentContainer, GiftOptionsScreenProtocol, DeviceContactPresentationLeaseOwner {
+    public var deviceContactPresentationLease: DeviceContactPresentationLease?
     private let context: AccountContext
     
     private let overNavigationContainer: UIView

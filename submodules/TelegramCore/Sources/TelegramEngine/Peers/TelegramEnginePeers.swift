@@ -323,8 +323,8 @@ public extension TelegramEngine {
             return _internal_communityParticipantJoinedChats(account: self.account, communityId: communityId, participantId: participantId)
         }
 
-        public func createSecretChat(peerId: PeerId) -> Signal<PeerId, CreateSecretChatError> {
-            return _internal_createSecretChat(account: self.account, peerId: peerId)
+        public func createSecretChat(peerId: PeerId, admission: (() -> Bool)? = nil) -> Signal<PeerId, CreateSecretChatError> {
+            return _internal_createSecretChat(account: self.account, peerId: peerId, admission: admission)
         }
 
         public func setChatMessageAutoremoveTimeoutInteractively(peerId: PeerId, timeout: Int32?) -> Signal<Never, SetChatMessageAutoremoveTimeoutError> {

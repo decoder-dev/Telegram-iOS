@@ -179,16 +179,19 @@ public class ComposeControllerImpl: ViewController, ComposeController {
         self.contactsNode.openCreateNewSecretChat = { [weak self] in
             if let strongSelf = self {
                 let controller = ContactSelectionControllerImpl(ContactSelectionControllerParams(context: strongSelf.context, autoDismiss: false, title: { $0.Compose_NewEncryptedChatTitle }))
-                strongSelf.createActionDisposable.set((controller.result
+                strongSelf.createActionDisposable.set((controller.validatedResult
                     |> take(1)
                     |> deliverOnMainQueue).startStrict(next: { [weak controller] result in
-                    if let strongSelf = self, let (contactPeers, _, _, _, _, _) = result, case let .peer(peer, _, _) = contactPeers.first {
-                        controller?.dismissSearch()
+                    if let strongSelf = self, let result, result.lease.isCurrent, case let .peer(peer, _, _) = result.value.0.first {
+                        let lease = result.lease
                         controller?.displayNavigationActivity = true
-                        strongSelf.createActionDisposable.set((strongSelf.context.engine.peers.createSecretChat(peerId: peer.id) |> deliverOnMainQueue).startStrict(next: { peerId in
+                        strongSelf.createActionDisposable.set((strongSelf.context.engine.peers.createSecretChat(peerId: peer.id, admission: { lease.isCurrent }) |> deliverOnMainQueue).startStrict(next: { peerId in
                             if let strongSelf = self, let controller = controller {
                                 controller.displayNavigationActivity = false
-                                (controller.navigationController as? NavigationController)?.replaceAllButRootController(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)), animated: true)
+                                guard lease.isCurrent, let navigation = controller.navigationController as? NavigationController else { return }
+                                let chat = ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId))
+                                guard lease.ownPushed(chat, navigation: navigation) else { return }
+                                navigation.replaceAllButRootController(chat, animated: false)
                             }
                         }, error: { error in
                             if let strongSelf = self, let controller = controller {
@@ -201,7 +204,10 @@ public class ComposeControllerImpl: ViewController, ComposeController {
                                     default:
                                         text = presentationData.strings.Login_UnknownError
                                 }
-                                controller.present(textAlertController(context: strongSelf.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                                guard lease.isCurrent else { return }
+                                let alert = textAlertController(context: strongSelf.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                                guard lease.ownPresented(alert) else { return }
+                                controller.present(alert, in: .window(.root))
                             }
                         }))
                     }

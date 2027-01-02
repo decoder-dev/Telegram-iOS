@@ -840,8 +840,8 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
                     guard let starsContext = context.starsContext else {
                         return
                     }
-                    let controller = context.sharedContext.makeStarsGiftController(context: context, birthdays: birthdays, completion: { [weak navigationController] peerIds in
-                        guard let peerId = peerIds.first else {
+                    let controller = context.sharedContext.makeStarsGiftController(context: context, birthdays: birthdays, completion: { [weak navigationController] peerIds, lease in
+                        guard lease.isCurrent, let navigationController, let peerId = peerIds.first else {
                             return
                         }
                         let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
@@ -852,6 +852,7 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
                             targetPeerId: nil,
                             customTheme: nil,
                             completion: { [weak navigationController] stars in
+                                guard lease.isCurrent else { return }
                                 if let navigationController {
                                     var controllers = navigationController.viewControllers
                                     controllers = controllers.filter { !($0 is ContactSelectionController) }
@@ -859,6 +860,7 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
                                 }
                                 
                                 Queue.mainQueue().after(2.0) {
+                                    guard lease.isCurrent else { return }
                                     let resultController = UndoOverlayController(
                                         presentationData: presentationData,
                                         content: .universal(
@@ -872,25 +874,28 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
                                         ),
                                         elevatedLayout: false,
                                         action: { [weak navigationController] action in
+                                            guard lease.isCurrent else { return false }
                                             if case .undo = action, let navigationController {
                                                 let _ = (context.engine.data.get(
                                                     TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                                                 )
                                                 |> deliverOnMainQueue).start(next: { peer in
-                                                    guard let peer else {
+                                                    guard lease.isCurrent, let peer else {
                                                         return
                                                     }
-                                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
+                                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true, deviceContactPresentationLease: lease))
                                                 })
                                             }
                                             return true
                                         }
                                     )
+                                    guard lease.ownPresented(resultController) else { return }
                                     present(.immediate, resultController)
                                 }
                             }
                         )
-                        present(.push, purchaseController)
+                        guard lease.ownPushed(purchaseController, navigation: navigationController) else { return }
+                        navigationController.pushViewController(purchaseController, animated: false, completion: {})
                     })
                     present(.push, controller)
                 })

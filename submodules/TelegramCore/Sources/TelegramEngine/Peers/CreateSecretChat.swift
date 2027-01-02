@@ -10,7 +10,7 @@ public enum CreateSecretChatError {
     case premiumRequired(EnginePeer)
 }
 
-func _internal_createSecretChat(account: Account, peerId: PeerId) -> Signal<PeerId, CreateSecretChatError> {
+func _internal_createSecretChat(account: Account, peerId: PeerId, admission: (() -> Bool)? = nil) -> Signal<PeerId, CreateSecretChatError> {
     return account.postbox.transaction { transaction -> Signal<PeerId, CreateSecretChatError> in
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             return validatedEncryptionConfig(postbox: account.postbox, network: account.network)
@@ -31,23 +31,25 @@ func _internal_createSecretChat(account: Account, peerId: PeerId) -> Signal<Peer
                         return .fail(.generic)
                     }
                     
-                    return account.network.request(Api.functions.messages.requestEncryption(userId: inputUser, randomId: Int32(bitPattern: arc4random()), gA: Buffer(data: ga)), automaticFloodWait: false)
-                        |> mapError { error -> CreateSecretChatError in
-                            if error.errorDescription.hasPrefix("FLOOD_WAIT_") {
-                                return .limitExceeded
-                            } else if error.errorDescription.hasPrefix("PRIVACY_PREMIUM_REQUIRED") {
-                                return .premiumRequired(.init(peer))
-                            } else {
-                                return .generic
+                    return callHistoryAuthorizedEffect(admission: admission, denied: Signal<PeerId, CreateSecretChatError>.fail(.generic)) {
+                        return account.network.request(Api.functions.messages.requestEncryption(userId: inputUser, randomId: Int32(bitPattern: arc4random()), gA: Buffer(data: ga)), automaticFloodWait: false)
+                            |> mapError { error -> CreateSecretChatError in
+                                if error.errorDescription.hasPrefix("FLOOD_WAIT_") {
+                                    return .limitExceeded
+                                } else if error.errorDescription.hasPrefix("PRIVACY_PREMIUM_REQUIRED") {
+                                    return .premiumRequired(.init(peer))
+                                } else {
+                                    return .generic
+                                }
                             }
-                        }
-                        |> mapToSignal { result -> Signal<PeerId, CreateSecretChatError> in
-                            return account.postbox.transaction { transaction -> PeerId in
-                                updateSecretChat(encryptionProvider: account.network.encryptionProvider, accountPeerId: account.peerId, transaction: transaction, mediaBox: account.postbox.mediaBox, chat: result, requestData: SecretChatRequestData(g: config.g, p: config.p, a: a))
+                            |> mapToSignal { result -> Signal<PeerId, CreateSecretChatError> in
+                                return account.postbox.transaction { transaction -> PeerId in
+                                    updateSecretChat(encryptionProvider: account.network.encryptionProvider, accountPeerId: account.peerId, transaction: transaction, mediaBox: account.postbox.mediaBox, chat: result, requestData: SecretChatRequestData(g: config.g, p: config.p, a: a))
                                 
-                                return result.peerId
-                            } |> mapError { _ -> CreateSecretChatError in }
-                        }
+                                    return result.peerId
+                                } |> mapError { _ -> CreateSecretChatError in }
+                            }
+                    }
                 }
         } else {
             return .fail(.generic)

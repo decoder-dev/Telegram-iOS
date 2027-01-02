@@ -17,7 +17,10 @@ public protocol DeviceContactDataManager: AnyObject {
     func appSpecificReferences() -> Signal<[EnginePeer.Id: DeviceContactBasicDataWithReference], NoError>
     func search(query: String) -> Signal<[DeviceContactStableId: (DeviceContactBasicData, EnginePeer.Id?)], NoError>
     func appendContactData(_ contactData: DeviceContactExtendedData, to stableId: DeviceContactStableId) -> Signal<DeviceContactExtendedData?, NoError>
+    // The supplied predicate is an atomic source receipt, never a queue-confined UIKit callback.
+    func appendContactData(_ contactData: DeviceContactExtendedData, to stableId: DeviceContactStableId, expectedIdentity: ArchiveCandidateCardIdentity, permittedAliases: Set<EnginePeer.Id>, protectedPolicy: Bool, stillAllowed: @escaping () -> Bool) -> Signal<DeviceContactExtendedData?, NoError>
     func appendPhoneNumber(_ phoneNumber: DeviceContactPhoneNumberData, to stableId: DeviceContactStableId) -> Signal<DeviceContactExtendedData?, NoError>
     func createContactWithData(_ contactData: DeviceContactExtendedData) -> Signal<(DeviceContactStableId, DeviceContactExtendedData)?, NoError>
+    func createContactWithData(_ contactData: DeviceContactExtendedData, stillAllowed: @escaping () -> Bool) -> Signal<(DeviceContactStableId, DeviceContactExtendedData)?, NoError>
     func deleteContactWithAppSpecificReference(peerId: EnginePeer.Id) -> Signal<Never, NoError>
 }

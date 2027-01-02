@@ -153,8 +153,8 @@ public extension TelegramEngine {
             return StarsSubscriptionsContext(account: self.account, starsContext: starsContext, missingBalance: missingBalance)
         }
         
-        public func sendStarsPaymentForm(formId: Int64, source: BotPaymentInvoiceSource) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
-            return _internal_sendStarsPaymentForm(account: self.account, formId: formId, source: source)
+        public func sendStarsPaymentForm(formId: Int64, source: BotPaymentInvoiceSource, admission: (() -> Bool)? = nil) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
+            return _internal_sendStarsPaymentForm(account: self.account, formId: formId, source: source, admission: admission)
         }
         
         public func fulfillStarsSubscription(peerId: EnginePeer.Id, subscriptionId: String) -> Signal<Never, FulfillStarsSubsciptionError> {

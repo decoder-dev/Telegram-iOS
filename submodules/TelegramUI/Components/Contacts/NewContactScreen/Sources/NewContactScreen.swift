@@ -1119,7 +1119,11 @@ public class NewContactScreen: ViewControllerComponentContainer, DeviceContactPr
     }
     
     fileprivate func complete(result: NewContactScreenComponent.Result) {
-        guard self.deviceContactPresentationLease?.isCurrent != false else { return }
+        let selectionLease = self.deviceContactPresentationLease
+        guard selectionLease?.isCurrent != false else { return }
+        let sourceValid = selectionLease?.captureSourceValidation()
+        guard !result.syncContactToPhone || selectionLease == nil || sourceValid != nil else { return }
+        let admission: (() -> Bool)? = selectionLease.map { lease in { lease.isCurrent } }
         let entities = generateChatInputTextEntities(result.note)
         if let peer = result.peer {
             let _ = (self.context.engine.contacts.addContactInteractively(
@@ -1129,7 +1133,8 @@ public class NewContactScreen: ViewControllerComponentContainer, DeviceContactPr
                 phoneNumber: result.phoneNumber,
                 noteText: result.note.string,
                 noteEntities: entities,
-                addToPrivacyExceptions: result.addToPrivacyExceptions
+                addToPrivacyExceptions: result.addToPrivacyExceptions,
+                admission: admission
             ) |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 if self?.deviceContactPresentationLease?.isCurrent != false, !result.syncContactToPhone {
                     self?.completion(result.peer, nil, nil)
@@ -1141,7 +1146,8 @@ public class NewContactScreen: ViewControllerComponentContainer, DeviceContactPr
                 lastName: result.lastName,
                 phoneNumber: result.phoneNumber,
                 noteText: result.note.string,
-                noteEntities: entities
+                noteEntities: entities,
+                admission: admission
             ).startStandalone()
         }
         
@@ -1200,7 +1206,8 @@ public class NewContactScreen: ViewControllerComponentContainer, DeviceContactPr
                 instantMessagingProfiles: baseContactData?.instantMessagingProfiles ?? [],
                 note: baseContactData?.note ?? ""
             )
-            let _ = (contactDataManager.createContactWithData(composedContactData)
+            let creation = sourceValid.map { contactDataManager.createContactWithData(composedContactData, stillAllowed: $0) } ?? contactDataManager.createContactWithData(composedContactData)
+            let _ = (creation
             |> deliverOnMainQueue).start(next: { [weak self] contactIdAndData in
                 if let self, self.deviceContactPresentationLease?.isCurrent != false, let contactIdAndData {
                     self.completion(result.peer, contactIdAndData.0, contactIdAndData.1)

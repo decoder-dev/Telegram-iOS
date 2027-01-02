@@ -4294,7 +4294,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
         return PremiumLimitScreen(context: context, subject: mappedSubject, count: count, forceDark: forceDark, cancel: cancel, action: action)
     }
     
-    public func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController {
+    public func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id], DeviceContactPresentationLease) -> Void)) -> ViewController {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
         var presentBirthdayPickerImpl: (() -> Void)?
@@ -4326,10 +4326,10 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             title: { strings in return strings.Stars_Purchase_GiftStars },
             options: contactOptions
         ))
-        let _ = (controller.result
+        let _ = (controller.validatedResult
         |> deliverOnMainQueue).start(next: { result in
-            if let (peers, _, _, _, _, _) = result, let contactPeer = peers.first, case let .peer(peer, _, _) = contactPeer {
-                completion([peer.id])
+            if let result, result.lease.isCurrent, let contactPeer = result.value.0.first, case let .peer(peer, _, _) = contactPeer {
+                completion([peer.id], result.lease)
             }
         })
                               
@@ -4367,7 +4367,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
         var presentExportAlertImpl: (() -> Void)?
-        var presentTransferAlertImpl: ((EnginePeer) -> Void)?
+        var presentTransferAlertImpl: ((EnginePeer, DeviceContactPresentationLease) -> Void)?
         var presentDepositAlertImpl: (() -> Void)?
         
         var presentBirthdayPickerImpl: (() -> Void)?
@@ -4488,28 +4488,34 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
         ))
         controller.navigationPresentation = .modal
         
+        weak var handledSelection: DeviceContactPresentationLease?
         let _ = (combineLatest(
             queue: Queue.mainQueue(),
-            controller.result,
+            controller.validatedResult,
             options.get() |> distinctUntilChanged
         )).startStandalone(next: { [weak controller] result, options in
-            if let (peers, _, _, _, _, _) = result, let contactPeer = peers.first, case let .peer(peer, _, _) = contactPeer, let starsContext = context.starsContext {
+            if let result, result.lease.isCurrent, handledSelection !== result.lease, let contactPeer = result.value.0.first, case let .peer(peer, _, _) = contactPeer, let starsContext = context.starsContext {
+                let lease = result.lease
+                handledSelection = lease
                 if case .starGiftTransfer = source {
-                    presentTransferAlertImpl?(peer)
+                    presentTransferAlertImpl?(peer, lease)
                 } else if case .starGiftDeposit = source {
-                    presentTransferAlertImpl?(peer)
+                    presentTransferAlertImpl?(peer, lease)
                 } else {
                     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.DisallowedGifts(id: peer.id))
-                    |> deliverOnMainQueue).start(next: { disallowedGifts in
+                    |> deliverOnMainQueue).start(next: { [weak controller] disallowedGifts in
+                        guard lease.isCurrent, let controller else { return }
                         if let disallowedGifts, disallowedGifts == TelegramDisallowedGifts.All && peer.id != context.account.peerId {
                             let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_GiftsDisallowed(peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                            controller?.present(alertController, in: .window(.root))
+                            guard lease.ownPresented(alertController) else { return }
+                            controller.present(alertController, in: .window(.root))
                             return
                         }
                         let premiumOptions = options.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
                         let giftController = GiftOptionsScreen(context: context, starsContext: starsContext, peerId: peer.id, premiumOptions: premiumOptions, hasBirthday: currentBirthdays?[peer.id] != nil)
                         giftController.navigationPresentation = .modal
-                        controller?.push(giftController)
+                        guard let navigation = controller.navigationController as? NavigationController, lease.ownPushed(giftController, navigation: navigation) else { return }
+                        navigation.pushViewController(giftController, animated: false, completion: {})
                     })
                 }
             }
@@ -4697,7 +4703,8 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             })
         }
         
-        presentTransferAlertImpl = { [weak controller] peer in
+        presentTransferAlertImpl = { [weak controller] peer, lease in
+            guard lease.isCurrent else { return }
             let gift: StarGift.UniqueGift
             let transferStars: Int64
             if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _, _) = source {
@@ -4709,7 +4716,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             } else {
                 return
             }
-            guard let controller else {
+            guard lease.isCurrent, let controller else {
                 return
             }
             controller.view.window?.endEditing(true)
@@ -4722,15 +4729,16 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                 transferStars: transferStars,
                 navigationController: controller.navigationController as? NavigationController,
                 commit: { [weak controller] in
+                    guard lease.isCurrent else { return }
                     let proceed: (Bool) -> Void = { waitForTopUp in
-                        guard let controller, let navigationController = controller.navigationController as? NavigationController else {
+                        guard lease.isCurrent, let controller, let navigationController = controller.navigationController as? NavigationController else {
                             return
                         }
                         
-                        if let completion {
+                        if let completion, lease.isCurrent {
                             let _ = (completion([peer.id])
                             |> deliverOnMainQueue).startStandalone(error: { [weak navigationController] error in
-                                guard let navigationController else {
+                                guard lease.isCurrent, let navigationController else {
                                     return
                                 }
                                 dismissAlertImpl?()
@@ -4746,23 +4754,25 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                 if let errorText = errorText {
                                     let alertController = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})], parseMarkdown: true)
                                     if let lastController = navigationController.viewControllers.last as? ViewController {
+                                        guard lease.ownPresented(alertController) else { return }
                                         lastController.present(alertController, in: .window(.root))
                                     }
                                 }
                             }, completed: { [weak navigationController] in
-                                guard let navigationController else {
+                                guard lease.isCurrent, let navigationController else {
                                     return
                                 }
                                 dismissAlertImpl?()
                                 
                                 let presentUnlock: (ViewController) -> Void = { unlockController in
-                                    if let lastController = navigationController.viewControllers.last as? ViewController {
+                                    if lease.isCurrent, let lastController = navigationController.viewControllers.last as? ViewController, lease.ownPresented(unlockController) {
                                         lastController.present(unlockController, in: .window(.root))
                                     }
                                 }
                                 
                                 let finishNavigation: (Bool) -> Void = { openPeer in
                                     Task { @MainActor in
+                                        guard lease.isCurrent else { return }
                                         let originalTop = navigationController.topViewController
                                         var controllers = navigationController.viewControllers
                                         controllers = controllers.filter { !($0 is ContactSelectionController) }
@@ -4777,8 +4787,9 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                                     fromChat: false,
                                                     requestsContext: nil
                                                 )
-                                                guard navigationController.topViewController === originalTop else { return }
+                                                guard lease.isCurrent, navigationController.topViewController === originalTop else { return }
                                                 if let controller {
+                                                    guard lease.ownPushed(controller, navigation: navigationController) else { return }
                                                     controllers.append(controller)
                                                 }
                                             } else {
@@ -4792,14 +4803,17 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                                 }
                                                 if !foundController {
                                                     let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                                                    guard lease.ownPushed(chatController, navigation: navigationController) else { return }
                                                     chatController.hintPlayNextOutgoingGift()
                                                     controllers.append(chatController)
                                                 }
                                             }
                                         }
-                                        navigationController.setViewControllers(controllers, animated: true)
+                                        guard lease.isCurrent else { return }
+                                        navigationController.setViewControllers(controllers, animated: false)
 
                                         Queue.mainQueue().after(0.3) {
+                                            guard lease.isCurrent else { return }
                                             let tooltipController = UndoOverlayController(
                                                 presentationData: presentationData,
                                                 content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
@@ -4807,10 +4821,12 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                                 action: { _ in return true }
                                             )
                                             if let lastController = navigationController.viewControllers.last as? ViewController {
+                                                guard lease.ownPresented(tooltipController) else { return }
                                                 lastController.present(tooltipController, in: .window(.root))
                                             }
 
                                             Queue.mainQueue().after(0.5) {
+                                                guard lease.isCurrent else { return }
                                                 var controllers = navigationController.viewControllers
                                                 controllers = controllers.filter { !($0 is GiftViewScreen) }
                                                 navigationController.setViewControllers(controllers, animated: false)
@@ -4823,6 +4839,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                     finishNavigation(false)
                                 } else {
                                     ensureArchivedPeerAccessible(context: context, peerId: peer.id, present: presentUnlock, completion: { result in
+                                        guard lease.isCurrent else { return }
                                         switch result {
                                         case .cancelled:
                                             finishNavigation(false)
@@ -4841,6 +4858,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                             |> filter { $0 != nil }
                             |> take(1)
                             |> deliverOnMainQueue).startStandalone(next: { [weak controller] options in
+                                guard lease.isCurrent, let controller, let navigation = controller.navigationController as? NavigationController else { return }
                                 let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
                                     context: context,
                                     starsContext: starsContext,
@@ -4850,10 +4868,12 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                                     customTheme: nil,
                                     completion: { stars in
                                         starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
+                                        guard lease.isCurrent else { return }
                                         proceed(true)
                                     }
                                 )
-                                controller?.push(purchaseController)
+                                guard lease.ownPushed(purchaseController, navigation: navigation) else { return }
+                                navigation.pushViewController(purchaseController, animated: false, completion: {})
                             })
                         } else {
                             proceed(false)
@@ -4863,6 +4883,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                     }
                 }
             )
+            guard lease.ownPresented(alertController) else { return }
             controller.present(alertController, in: .current)
             
             dismissAlertImpl = { [weak alertController] in

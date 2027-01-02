@@ -21,8 +21,10 @@ public func buyStarGiftForSelf(
     forceUnique: Bool?,
     auctionAcquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>? = nil,
     controller: ViewController,
+    selectionLease: DeviceContactPresentationLease? = nil,
     completion: (() -> Void)? = nil
 ) {
+    guard selectionLease?.isCurrent != false else { return }
     let peerId = context.account.peerId
 
     if gift.flags.contains(.isAuction) {
@@ -32,7 +34,7 @@ public func buyStarGiftForSelf(
         let _ = (giftAuctionsManager.auctionContext(for: .giftId(gift.id))
         |> take(1)
         |> deliverOnMainQueue).startStandalone(next: { [weak controller] auctionContext in
-            guard let controller, let auctionContext, let navigationController = controller.navigationController as? NavigationController else {
+            guard selectionLease?.isCurrent != false, let controller, let auctionContext, let navigationController = controller.navigationController as? NavigationController else {
                 return
             }
             let bidController = context.sharedContext.makeGiftAuctionBidScreen(
@@ -44,7 +46,8 @@ public func buyStarGiftForSelf(
                 auctionContext: auctionContext,
                 acquiredGifts: auctionAcquiredGifts
             )
-            navigationController.pushViewController(bidController)
+            guard selectionLease?.ownPushed(bidController, navigation: navigationController) != false else { return }
+            navigationController.pushViewController(bidController, animated: selectionLease == nil, completion: {})
         })
         return
     }
@@ -64,6 +67,7 @@ public func buyStarGiftForSelf(
     let source: BotPaymentInvoiceSource = .starGift(hideName: true, includeUpgrade: includeUpgrade, peerId: peerId, giftId: gift.id, text: "", entities: [])
 
     let send: () -> Void = { [weak controller] in
+        guard selectionLease?.isCurrent != false else { return }
         let signal = BotCheckoutController.InputData.fetch(context: context, source: source)
         |> `catch` { error -> Signal<BotCheckoutController.InputData, SendBotPaymentFormError> in
             switch error {
@@ -75,8 +79,10 @@ public func buyStarGiftForSelf(
                 return .fail(.generic)
             }
         }
+        |> deliverOnMainQueue
         |> mapToSignal { inputData -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
-            return context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source)
+            guard selectionLease?.isCurrent != false else { return .complete() }
+            return context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source, admission: selectionLease.map { lease in { lease.isCurrent } })
         }
         |> deliverOnMainQueue
 
@@ -84,6 +90,7 @@ public func buyStarGiftForSelf(
             Queue.mainQueue().after(2.5) {
                 starsContext.load(force: true)
             }
+            guard selectionLease?.isCurrent != false else { return }
             completion?()
 
             guard let navigationController = controller?.navigationController as? NavigationController else {
@@ -101,13 +108,16 @@ public func buyStarGiftForSelf(
             }
             if !foundController {
                 let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                guard selectionLease?.ownPushed(chatController, navigation: navigationController) != false else { return }
                 chatController.hintPlayNextOutgoingGift()
                 controllers.append(chatController)
             }
-            navigationController.setViewControllers(controllers, animated: true)
+            guard selectionLease?.isCurrent != false else { return }
+            navigationController.setViewControllers(controllers, animated: selectionLease == nil)
 
             if let perUserLimit = gift.perUserLimit {
                 Queue.mainQueue().after(0.5) {
+                    guard selectionLease?.isCurrent != false else { return }
                     let remains = max(0, perUserLimit.remains - 1)
                     let text: String
                     if remains == 0 {
@@ -129,11 +139,12 @@ public func buyStarGiftForSelf(
                         position: .top,
                         action: { _ in return true }
                     )
+                    guard selectionLease?.ownPresented(tooltipController) != false else { return }
                     (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
                 }
             }
         }, error: { [weak controller] error in
-            guard let controller else {
+            guard selectionLease?.isCurrent != false, let controller else {
                 return
             }
             let errorText: String
@@ -146,6 +157,7 @@ public func buyStarGiftForSelf(
                         elevatedLayout: true,
                         action: { _ in return false }
                     )
+                    guard selectionLease?.ownPresented(undoController) != false else { return }
                     controller.present(undoController, in: .current)
                 }
                 return
@@ -155,11 +167,13 @@ public func buyStarGiftForSelf(
                 errorText = strings.Gift_Send_ErrorUnknown
             }
             let alertController = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})], parseMarkdown: true)
+            guard selectionLease?.ownPresented(alertController) != false else { return }
             controller.present(alertController, in: .window(.root))
         })
     }
 
     let confirmed: () -> Void = { [weak controller] in
+        guard selectionLease?.isCurrent != false else { return }
         if let balance = starsContext.currentState?.balance, !(balance < StarsAmount(value: finalPrice, nanos: 0)) {
             send()
             return
@@ -167,7 +181,7 @@ public func buyStarGiftForSelf(
         let _ = (context.engine.payments.starsTopUpOptions()
         |> take(1)
         |> deliverOnMainQueue).startStandalone(next: { [weak controller] options in
-            guard let controller else {
+            guard selectionLease?.isCurrent != false, let controller else {
                 return
             }
             let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
@@ -179,6 +193,7 @@ public func buyStarGiftForSelf(
                 customTheme: nil,
                 completion: { stars in
                     starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
+                    guard selectionLease?.isCurrent != false else { return }
                     let _ = (starsContext.onUpdate
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: {
@@ -186,7 +201,10 @@ public func buyStarGiftForSelf(
                     })
                 }
             )
-            controller.push(purchaseController)
+            if let selectionLease {
+                guard let navigation = controller.navigationController as? NavigationController, selectionLease.ownPushed(purchaseController, navigation: navigation) else { return }
+                navigation.pushViewController(purchaseController, animated: false, completion: {})
+            } else { controller.push(purchaseController) }
         })
     }
 
@@ -203,5 +221,6 @@ public func buyStarGiftForSelf(
         ],
         parseMarkdown: true
     )
+    guard selectionLease?.ownPresented(alertController) != false else { return }
     controller.present(alertController, in: .window(.root))
 }

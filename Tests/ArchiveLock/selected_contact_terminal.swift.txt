@@ -1,0 +1,254 @@
+import Foundation
+// @@EFFECT
+// @@SCOPE
+
+// Synthetic StoreKit. No platform purchase APIs linked.
+final class SKError {
+    enum Code {case paymentCancelled}
+    init(_ code:Code,userInfo:[String:Any]){}
+}
+struct StoreProduct {let id:String;var skProduct:StoreProduct{self}}
+class SKMutablePayment {
+    let productIdentifier:String
+    var applicationUsername:String?
+    var quantity=1
+    init(product:StoreProduct){ productIdentifier=product.id }
+}
+struct FakeTransaction {
+    enum State {case purchasing,deferred,purchased,restored,failed}
+    let payment:SKMutablePayment
+    let transactionState:State
+}
+final class SKPaymentQueue {
+    static let queue = SKPaymentQueue()
+    static func `default`() -> SKPaymentQueue { queue }
+    var transactions:[FakeTransaction]=[]
+    var added:[SKMutablePayment]=[]
+    func add(_ payment:SKMutablePayment){ precondition(Thread.isMainThread);added.append(payment) }
+}
+
+// Synthetic Postbox transaction storage; actual cache methods execute against it.
+final class EngineDataBuffer {
+    var value:Int64=0
+    init(length:Int){}
+    func setInt64(_ offset:Int,value:Int64){self.value=value}
+}
+struct ItemCacheEntryId:Hashable {
+    let collectionId:Int8
+    let key:Int64
+    init(collectionId:Int8,key:EngineDataBuffer){self.collectionId=collectionId;self.key=key.value}
+}
+enum ApplicationSpecificItemCacheCollectionId {static let pendingInAppPurchaseState:Int8=19}
+extension String {var persistentHashValue:UInt64 { self.utf8.reduce(0) { $0 &* 31 &+ UInt64($1) } }}
+struct CodableEntry {
+    let data:Data
+    init?<T:Codable>(_ value:T){guard let bytes=try? JSONEncoder().encode(value) else{return nil};data=bytes}
+    func get<T:Codable>(_ type:T.Type)->T? { try? JSONDecoder().decode(type,from:data) }
+}
+final class FakePostbox {
+    let lock=NSRecursiveLock()
+    var contents:[ItemCacheEntryId:CodableEntry]=[:]
+    func transaction<T>(_ f:@escaping(FakePostbox)->T)->Signal<T,NoError>{
+        return Signal { subscriber in
+            self.lock.lock(); let v=f(self); self.lock.unlock()
+            subscriber.putNext(v);subscriber.putCompletion()
+            return EmptyDisposable
+        }
+    }
+    func retrieveItemCacheEntry(id:ItemCacheEntryId)->CodableEntry?{contents[id]}
+    func putItemCacheEntry(id:ItemCacheEntryId,entry:CodableEntry){contents[id]=entry}
+    func removeItemCacheEntry(id:ItemCacheEntryId){contents.removeValue(forKey:id)}
+}
+final class FakeAccount {let postbox=FakePostbox()}
+final class FakeCache {
+    let account:FakeAccount
+    init(_ account:FakeAccount){self.account=account}
+    // @@CACHE
+}
+final class FakeEngine {
+    let account=FakeAccount()
+    lazy var itemCache=FakeCache(account)
+}
+enum SomeTelegramEngine {case authorized(FakeEngine), unauthorized(FakeEngine)}
+struct PendingInAppPurchaseState:Codable {
+    let productId:String
+    let purpose:String
+    let preparationId:UUID?
+}
+// @@CACHE_BRIDGE
+
+final class PaymentTransactionContext {
+    enum State {
+        case failed(error:SKError?)
+        var isTerminal:Bool { true }
+    }
+    let scopedSubmission:ScopedPurchaseSubmission?=ScopedPurchaseSubmission()
+    let purpose="synthetic"
+    let preparationDisposable=MetaDisposable()
+    var state:State?
+    func updateState(_ state:State){self.state=state}
+    deinit{preparationDisposable.dispose()}
+}
+final class FakeManager {
+    let engine:SomeTelegramEngine
+    let stateQueue=Queue()
+    init(_ engine:SomeTelegramEngine){self.engine=engine}
+    // @@CONTEXTS
+    func waitQueue(_ action:@escaping()->Void = {}) {
+        let sem=DispatchSemaphore(value:0)
+        self.stateQueue.async { action();sem.signal() }
+        precondition(sem.wait(timeout:.now()+3) == .success)
+    }
+    func prepare(productIdentifier:String,terminalAdmission:(()->Bool)?,disposed:Atomic<Bool> = Atomic(value:false))->PaymentTransactionContext {
+        let context=PaymentTransactionContext()
+        let product=StoreProduct(id:productIdentifier)
+        let accountPeerId="account-42"
+        let quantity:Int32=1
+        self.waitQueue {
+            self.paymentContexts[productIdentifier]=context
+            self.run(context:context,product:product,productIdentifier:productIdentifier,terminalAdmission:terminalAdmission,disposed:disposed,accountPeerId:accountPeerId,quantity:quantity)
+        }
+        // Actual SwiftSignalKit delivery is synchronous if already on this queue;
+        // still drain the state queue while main remains held.
+        self.waitQueue()
+        return context
+    }
+    private func run(context:PaymentTransactionContext,product:StoreProduct,productIdentifier:String,terminalAdmission:(()->Bool)?,disposed:Atomic<Bool>,accountPeerId:String,quantity:Int32){
+        // @@DISPATCH
+        preconditionFailure("only scoped fixture path")
+    }
+    func observeBeforeSubmit(_ transactions:[FakeTransaction]){
+        self.waitQueue {
+            let accountPeerId="account-42"
+            // @@RETIRE
+        }
+    }
+}
+
+var checks=0
+func check(_ value:@autoclosure ()->Bool,_ name:String){precondition(value(),name);checks+=1}
+func pump(_ predicate:()->Bool){
+    let limit=Date().addingTimeInterval(3)
+    while !predicate() && Date()<limit {RunLoop.main.run(until:Date().addingTimeInterval(0.005))}
+    precondition(predicate(),"timed out")
+}
+func pending(_ engine:FakeEngine,_ product:String)->PendingInAppPurchaseState?{
+    let key=EngineDataBuffer(length:8);key.setInt64(0,value:Int64(bitPattern:product.persistentHashValue))
+    return engine.account.postbox.transaction{ tx in tx.retrieveItemCacheEntry(id:ItemCacheEntryId(collectionId:19,key:key))?.get(PendingInAppPurchaseState.self) }.syncValue()
+}
+extension Signal where E == NoError {
+    func syncValue()->T {
+        var result:T?
+        let d=self.start(next:{result=$0});d.dispose()
+        return result!
+    }
+}
+func mockTransaction(product:String,account:String?="account-42")->FakeTransaction{
+    let p=SKMutablePayment(product:.init(id:product));p.applicationUsername=account
+    return FakeTransaction(payment:p,transactionState:.purchasing)
+}
+let eng=FakeEngine(), wrapper=SomeTelegramEngine.authorized(eng), manager=FakeManager(wrapper)
+let sys=SKPaymentQueue.default()
+var live=true
+let isAllowed:()->Bool = { precondition(Thread.isMainThread);return live }
+let a=manager.prepare(productIdentifier:"revoked",terminalAdmission:isAllowed)
+check(pending(eng,"revoked")?.preparationId==a.scopedSubmission?.id,"nonce persisted while main held")
+live=false
+pump{a.state?.isTerminal==true && pending(eng,"revoked")==nil}
+check(sys.added.isEmpty,"no stale add after deferred callback")
+live=true
+let b=manager.prepare(productIdentifier:"allowed",terminalAdmission:isAllowed)
+pump{sys.added.count==1}
+check(sys.added.last?.productIdentifier=="allowed","exact live submission")
+check(pending(eng,"allowed")?.preparationId==b.scopedSubmission?.id,"submitted context retained for actual receipt")
+live=false
+manager.waitQueue { manager.paymentContexts.removeValue(forKey:"allowed") }
+check(pending(eng,"allowed")?.preparationId==b.scopedSubmission?.id,"after-dispatch retirement never deletes receipt context")
+live=true
+let old=manager.prepare(productIdentifier:"replaced",terminalAdmission:isAllowed)
+let replacementId=UUID()
+manager.waitQueue {
+    manager.paymentContexts.removeValue(forKey:"replaced")
+    let ok=insertScopedPendingPurchase(engine:wrapper,productId:"replaced",content:.init(productId:"replaced",purpose:"new",preparationId:replacementId)).syncValue()
+    precondition(ok)
+}
+RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+check(old.state?.isTerminal==true && sys.added.count==1,"replaced scope cannot submit")
+check(pending(eng,"replaced")?.preparationId==replacementId,"old cancellation must not delete new nonce")
+let preexisting=UUID()
+check(insertScopedPendingPurchase(engine:wrapper,productId:"existing",content:.init(productId:"existing",purpose:"old",preparationId:preexisting)).syncValue(),"install unrelated durable purchase")
+let existing=manager.prepare(productIdentifier:"existing",terminalAdmission:isAllowed)
+check(existing.state?.isTerminal==true && pending(eng,"existing")?.preparationId==preexisting,"conditional insert does not replace old receipt")
+let _=removeScopedPendingPurchase(engine:wrapper,productId:"existing",id:UUID()).start()
+check(pending(eng,"existing")?.preparationId==preexisting,"wrong CAS id cannot remove")
+let _=removeScopedPendingPurchase(engine:wrapper,productId:"existing",id:preexisting).start()
+check(pending(eng,"existing")==nil,"matching CAS removes exact nonce")
+let ordinaryContent=PendingInAppPurchaseState(productId:"ordinary",purpose:"old",preparationId:nil)
+check(insertScopedPendingPurchase(engine:wrapper,productId:"ordinary",content:ordinaryContent).syncValue(),"legacy decoded nil supported")
+let _=removeScopedPendingPurchase(engine:wrapper,productId:"ordinary",id:UUID()).start()
+check(pending(eng,"ordinary")?.purpose=="old","non-scoped legacy pending never erased")
+sys.transactions=[mockTransaction(product:"busy")]
+let busy=manager.prepare(productIdentifier:"busy",terminalAdmission:isAllowed)
+pump{busy.state?.isTerminal==true && pending(eng,"busy")==nil}
+check(sys.added.count==1,"existing StoreKit product inventory blocks new add")
+sys.transactions=[mockTransaction(product:"otheraccount",account:"account-other")]
+let other=manager.prepare(productIdentifier:"otheraccount",terminalAdmission:isAllowed)
+pump{sys.added.count==2}
+check(sys.added.last?.productIdentifier=="otheraccount" && pending(eng,"otheraccount")?.preparationId==other.scopedSubmission?.id,"different account not incorrectly blocked or reassigned")
+sys.transactions=[]
+let dispose=Atomic(value:false)
+let disposed=manager.prepare(productIdentifier:"disposed",terminalAdmission:isAllowed,disposed:dispose)
+_ = dispose.swap(true)
+pump{disposed.state?.isTerminal==true && pending(eng,"disposed")==nil}
+check(sys.added.count==2,"disposed scoped subscriber cannot charge")
+let unexpected=manager.prepare(productIdentifier:"observed",terminalAdmission:isAllowed)
+manager.observeBeforeSubmit([mockTransaction(product:"observed")])
+RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+check(unexpected.state?.isTerminal==true && pending(eng,"observed")==nil && sys.added.count==2,"old StoreKit event retires unrelated preparatory context")
+// Manager destruction before the held main callback must clean only its
+// exact undispatched nonce, without sending or retaining the old manager.
+var disappearing:FakeManager?=FakeManager(wrapper)
+let disappearingContext=disappearing!.prepare(productIdentifier:"manager-gone",terminalAdmission:isAllowed)
+check(pending(eng,"manager-gone")?.preparationId==disappearingContext.scopedSubmission?.id,"manager disappearance prepared exact nonce")
+weak var weakManager=disappearing
+disappearing=nil
+pump{weakManager==nil && pending(eng,"manager-gone")==nil}
+check(sys.added.count==2,"destroyed manager cannot dispatch and exact nonce retired")
+let once=ScopedPurchaseSubmission();var adds=0
+check(once.submitIfCurrent(admission:{true},perform:{adds+=1}),"first once claim")
+check(!once.submitIfCurrent(admission:{true},perform:{adds+=1}) && adds==1,"duplicate once rejected")
+check(!once.revokeBeforeSubmission(),"submitted once cannot be revoked")
+let retired=ScopedPurchaseSubmission()
+check(retired.revokeBeforeSubmission() && !retired.submitIfCurrent(admission:{true},perform:{adds+=1}),"retired identity never rearmed")
+let denied=ScopedPurchaseSubmission()
+check(!denied.submitIfCurrent(admission:{false},perform:{adds+=1}),"direct stale admission never submits")
+check(!denied.submitIfCurrent(admission:{true},perform:{adds+=1}),"denied once cannot be revived")
+print("PASS \(checks) exact StoreKit queue/once/cache/retirement synthetic cases")
+var rpcChecks=0
+// Every production RPC leaf uses this actual helper. Delay synthetic Postbox
+// separately per leaf and revoke before the main subscription.
+for label in ["secret-chat","stars-payment","add-contact","import-contact"] {
+    var allowed=true, effects=0
+    let latch=DispatchSemaphore(value:0)
+    let got=Atomic<Int?>(value:nil)
+    let work=Signal<Int,NoError>{ sub in
+        DispatchQueue.global().async {latch.wait();sub.putNext(1);sub.putCompletion()}
+        return EmptyDisposable
+    } |> mapToSignal { _ in
+        callHistoryAuthorizedEffect(admission:{precondition(Thread.isMainThread);return allowed},denied:.single(-1),operation:{precondition(Thread.isMainThread);effects+=1;return .single(1)})
+    }
+    let d=work.start(next:{_=got.swap($0)})
+    allowed=false;latch.signal()
+    pump{got.with{$0} != nil}
+    check(got.with{$0} == -1 && effects==0,label+" denied after Postbox delay")
+    d.dispose()
+    allowed=true;var success:Int?
+    let r=callHistoryAuthorizedEffect(admission:{precondition(Thread.isMainThread);return allowed},denied:Signal<Int,NoError>.single(-1),operation:{effects+=1;return .single(1)}).start(next:{success=$0})
+    pump{success != nil}
+    check(success==1 && effects==1,label+" fresh scope allowed")
+    r.dispose()
+}
+var ordinary=0
+let normal:Signal<Int,NoError>=callHistoryAuthorizedEffect(admission:nil,denied:.single(-1),operation:{ordinary+=1;return .single(3)})
+check(ordinary==1 && normal.syncValue()==3,"nil ordinary semantics unchanged")
+print("PASS \(checks) total actual helper/cache/queued-source synthetic assertions")

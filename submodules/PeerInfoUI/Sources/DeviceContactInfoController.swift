@@ -11,6 +11,8 @@ import ItemListUI
 import PresentationDataUtils
 import TelegramStringFormatting
 import AccountContext
+import ContactListUI
+import TelegramUIPreferences
 import AlertUI
 import PresentationDataUtils
 import PhotoResources
@@ -1396,8 +1398,12 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
             return
         }
         guard current() else { return }
-        addContactToExisting(context: accountContext, parentController: controller, contactData: subject.contactData, lease: lease, completion: { peer, contactId, contactData in
-            replaceControllerImpl?(deviceContactInfoController(context: context, environment: environment, subject: .vcard(peer, contactId, contactData), completed: nil, cancelled: nil))
+        addContactToExisting(context: accountContext, parentController: controller, contactData: subject.contactData, lease: lease, completion: { [weak controller] peer, contactId, contactData, selectionLease in
+            guard selectionLease.isCurrent, let navigation = controller?.navigationController as? NavigationController else { return }
+            let selectedContext = ShareControllerAppAccountContext(context: accountContext, deviceContactPresentationLease: selectionLease)
+            let child = deviceContactInfoController(context: selectedContext, environment: environment, subject: .vcard(peer, contactId, contactData), completed: nil, cancelled: nil)
+            guard selectionLease.ownPushed(child, navigation: navigation) else { return }
+            navigation.replaceTopController(child, animated: false)
         })
     }
     openChatImpl = { [weak controller] peerId in
@@ -1598,16 +1604,106 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     return controller
 }
 
-private func addContactToExisting(context: AccountContext, parentController: ViewController, contactData: DeviceContactExtendedData, lease: DeviceContactPresentationLease? = nil, completion: @escaping (EnginePeer?, DeviceContactStableId, DeviceContactExtendedData) -> Void) {
+/// A second, exact device-card read is necessary: choosing a cloud user is
+/// not permission to mutate an arbitrary native card with the same number.
+private struct ExistingContactWriteGrant {
+    let lease: DeviceContactPresentationLease
+    let identity: ArchiveCandidateCardIdentity
+    let permittedAliases: Set<EnginePeer.Id>
+    let protectedPolicy: Bool
+    let sourceValid: () -> Bool
+}
+private final class ExistingContactCardAdmission {
+    let lookup = ArchiveDeviceCandidateLookup()
+    let gate: ArchiveCandidateListGate
+    let observation = MetaDisposable()
+    weak var admitted: DeviceContactPresentationLease?
+    var finished = false
+    init(context: AccountContext) { self.gate = ArchiveCandidateListGate(engine: context.engine) }
+    deinit { self.observation.dispose() }
+}
+
+private func contactCardIdentity(_ basic: DeviceContactBasicData) -> ArchiveCandidateCardIdentity {
+    ArchiveCandidateCardIdentity(givenName: basic.firstName, familyName: basic.lastName, numbers: basic.phoneNumbers.map { $0.value }, labels: basic.phoneNumbers.map { $0.label })
+}
+
+private func confirmExistingContactCard(context: AccountContext, stableId: DeviceContactStableId, expectedIdentity: ArchiveCandidateCardIdentity, selectedPeer: EnginePeer.Id?, selectionLease: DeviceContactPresentationLease, completion: @escaping (ExistingContactWriteGrant?) -> Void) {
+    guard selectionLease.isCurrent, selectionLease.captureSourceValidation() != nil else { completion(nil); return }
+    let operation = ExistingContactCardAdmission(context: context)
+    operation.gate.setCovered = { [weak operation] covered in
+        if covered { operation?.admitted?.revoke() }
+    }
+    operation.gate.start()
+    // A timeout cancels only unadmitted work; the issued lease owns the live
+    // CN and account membership subscriptions until its destination retires.
+    Queue.mainQueue().after(8.0) { [operation] in
+        if !operation.finished {
+            operation.finished = true
+            operation.observation.dispose()
+            completion(nil)
+        }
+    }
+    let signal = operation.lookup.observe(context: context, ids: [stableId])
+    |> mapToSignal { [weak operation] evidence -> Signal<(ArchiveCandidateListGate.Receipt, ArchiveCandidateCard)?, NoError> in
+        guard let operation, selectionLease.isCurrent else { return .single(nil) }
+        guard let cards = evidence.cards else { return .complete() }
+        guard let card = cards[stableId], card.identity == expectedIdentity else { return .single(nil) }
+        var ids = card.peerIds
+        if let selectedPeer { ids.insert(selectedPeer) }
+        return operation.gate.decisions(for: ids, cardEvidence: evidence) |> map { Optional(($0, card)) }
+    }
+    operation.observation.set((signal |> deliverOnMainQueue).start(next: { [weak operation] value in
+        guard let operation else { return }
+        if operation.finished {
+            // A new evidence event cannot reissue the old committed write.
+            if value == nil { operation.admitted?.revoke() }
+            return
+        }
+        guard selectionLease.isCurrent, let (receipt, card) = value else {
+            operation.finished = true
+            operation.observation.dispose()
+            completion(nil)
+            return
+        }
+        // A pending imported-phone index can yield a conservative first receipt.
+        // Wait for the actual evidence (bounded by the existing timeout), never
+        // interpret an unknown card as a confirmed ordinary one.
+        guard let valid = operation.gate.confirmedDeviceAction(receipt, cardId: stableId),
+              let source = operation.gate.sourceValidation(receipt) else { return }
+        guard let granted = selectionLease.derived(alsoValid: { [operation] in
+                  withExtendedLifetime(operation) { valid() }
+              }, sourceValid: source),
+              let write = granted.captureSourceValidation() else {
+            operation.finished = true
+            operation.observation.dispose()
+            completion(nil)
+            return
+        }
+        operation.finished = true
+        operation.admitted = granted
+        var aliases = card.peerIds
+        if let selectedPeer { aliases.insert(selectedPeer) }
+        completion(ExistingContactWriteGrant(lease: granted, identity: expectedIdentity, permittedAliases: aliases, protectedPolicy: receipt.protectedPolicy, sourceValid: write))
+    }))
+}
+
+private func addContactToExisting(context: AccountContext, parentController: ViewController, contactData: DeviceContactExtendedData, lease: DeviceContactPresentationLease? = nil, completion: @escaping (EnginePeer?, DeviceContactStableId, DeviceContactExtendedData, DeviceContactPresentationLease) -> Void) {
     let contactsController = context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(context: context, title: { $0.Contacts_Title }, displayDeviceContacts: true))
     contactsController.navigationPresentation = .modal
     guard let navigation = parentController.navigationController as? NavigationController,
           lease?.ownPushed(contactsController, navigation: navigation) != false else { return }
     navigation.pushViewController(contactsController, animated: lease == nil, completion: {})
-    let _ = (contactsController.result
+    let _ = (contactsController.validatedResult
     |> deliverOnMainQueue).start(next: { result in
-        if lease?.isCurrent != false, let (peers, _, _, _, _, _) = result, let peer = peers.first {
-            let dataSignal: Signal<(EnginePeer?, DeviceContactStableId?), NoError>
+        if let result, result.lease.isCurrent, lease?.isCurrent != false, let peer = result.value.0.first {
+            let selectionLease: DeviceContactPresentationLease
+            if let lease {
+                guard let selectedSource = result.lease.captureSourceValidation(),
+                      let combined = lease.derived(alsoValid: { result.lease.isCurrent }, sourceValid: selectedSource),
+                      result.lease.ownDerived(combined) else { return }
+                selectionLease = combined
+            } else { selectionLease = result.lease }
+            let dataSignal: Signal<(EnginePeer?, DeviceContactStableId?, ArchiveCandidateCardIdentity?), NoError>
             switch peer {
                 case let .peer(contact, _, _):
                     guard case let .user(contact) = contact, let phoneNumber = contact.phone else {
@@ -1615,60 +1711,46 @@ private func addContactToExisting(context: AccountContext, parentController: Vie
                     }
                     dataSignal = (context.sharedContext.contactDataManager?.basicData() ?? .single([:]))
                     |> take(1)
-                    |> mapToSignal { basicData -> Signal<(EnginePeer?, DeviceContactStableId?), NoError> in
-                        var stableId: String?
+                    |> mapToSignal { basicData -> Signal<(EnginePeer?, DeviceContactStableId?, ArchiveCandidateCardIdentity?), NoError> in
                         let queryPhoneNumber = formatPhoneNumber(phoneNumber)
-                        outer: for (id, data) in basicData {
-                            for phoneNumber in data.phoneNumbers {
-                                if formatPhoneNumber(phoneNumber.value) == queryPhoneNumber {
-                                    stableId = id
-                                    break outer
-                                }
-                            }
-                        }
-                        return .single((EnginePeer.user(contact), stableId))
+                        let matches = basicData.filter { _, data in data.phoneNumbers.contains { formatPhoneNumber($0.value) == queryPhoneNumber } }
+                        // Do not choose an arbitrary unified card when multiple native IDs match.
+                        guard matches.count <= 1 else { return .complete() }
+                        if let (id, data) = matches.first { return .single((EnginePeer.user(contact), id, contactCardIdentity(data))) }
+                        return .single((EnginePeer.user(contact), nil, nil))
                     }
-                case let .deviceContact(id, _):
-                    dataSignal = .single((nil, id))
+                case let .deviceContact(id, data):
+                    dataSignal = .single((nil, id, contactCardIdentity(data)))
             }
             let _ = (dataSignal
-            |> deliverOnMainQueue).start(next: { peer, stableId in
-                guard lease?.isCurrent != false else { return }
+            |> deliverOnMainQueue).start(next: { peer, stableId, expectedIdentity in
+                guard selectionLease.isCurrent else { return }
                 guard let stableId = stableId else {
                     let screen = context.sharedContext.makeNewContactScreen(context: context, peer: peer, firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: contactData.basicData.phoneNumbers.first?.value, shareViaException: false, contactData: contactData, completion: { _, _, _ in
                     })
-                    guard lease?.ownPresented(screen) != false else { return }
+                    guard selectionLease.ownPresented(screen) else { return }
                     parentController.present(screen, in: .window(.root))
                     return
                 }
-                if let contactDataManager = context.sharedContext.contactDataManager {
-                    let _ = (contactDataManager.appendContactData(contactData, to: stableId)
-                    |> deliverOnMainQueue).start(next: { contactData in
-                        guard lease?.isCurrent != false, let contactData = contactData else {
-                            return
-                        }
-                        let _ = (context.engine.data.get(
-                            TelegramEngine.EngineData.Item.Contacts.List(includePresences: false)
-                        )
-                        |> deliverOnMainQueue).start(next: { view in
-                            guard lease?.isCurrent != false else { return }
-                            let phones = Set<String>(contactData.basicData.phoneNumbers.map {
-                                return formatPhoneNumber($0.value)
-                            })
-                            var foundPeer: EnginePeer?
-                            for peer in view.peers {
-                                if case let .user(user) = peer, let phone = user.phone {
-                                    let phone = formatPhoneNumber(phone)
-                                    if phones.contains(phone) {
-                                        foundPeer = peer
-                                        break
-                                    }
-                                }
-                            }
-                            completion(foundPeer, stableId, contactData)
+                guard selectionLease.isCurrent, let expectedIdentity, let contactDataManager = context.sharedContext.contactDataManager else { return }
+                confirmExistingContactCard(context: context, stableId: stableId, expectedIdentity: expectedIdentity, selectedPeer: peer?.id, selectionLease: selectionLease, completion: { grant in
+                    guard let grant, grant.lease.isCurrent, grant.sourceValid() else { return }
+                    let _ = (contactDataManager.appendContactData(contactData, to: stableId, expectedIdentity: grant.identity,
+                        permittedAliases: grant.permittedAliases, protectedPolicy: grant.protectedPolicy, stillAllowed: grant.sourceValid)
+                    |> deliverOnMainQueue).start(next: { updated in
+                        guard let updated, selectionLease.isCurrent else { return }
+                        // The successful write changes its own card revision. Never
+                        // materialize the changed card with the previous render receipt.
+                        // If the source selection has been revoked meanwhile, the
+                        // authorized write can settle but no stale screen opens.
+                        confirmExistingContactCard(context: context, stableId: stableId, expectedIdentity: contactCardIdentity(updated.basicData), selectedPeer: peer?.id, selectionLease: selectionLease, completion: { updatedGrant in
+                            guard let updatedGrant, updatedGrant.lease.isCurrent else { return }
+                            let exactPeers = updatedGrant.permittedAliases
+                            guard peer == nil || peer.map({ exactPeers.contains($0.id) }) == true else { return }
+                            completion(peer, stableId, updated, updatedGrant.lease)
                         })
                     })
-                }
+                })
             })
         }
     })
@@ -1710,7 +1792,7 @@ public func pushContactContextOptionsController(context: AccountContext, context
             guard let parentController else {
                 return
             }
-            addContactToExisting(context: context, parentController: parentController, contactData: contactData, completion: { peer, contactId, contactData in
+            addContactToExisting(context: context, parentController: parentController, contactData: contactData, completion: { _, _, _, _ in
             })
         }))
     )

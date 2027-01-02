@@ -1588,7 +1588,7 @@ public final class StarsSubscriptionsContext {
 }
 
 
-func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: BotPaymentInvoiceSource) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
+func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: BotPaymentInvoiceSource, admission: (() -> Bool)? = nil) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
     return account.postbox.transaction { transaction -> Api.InputInvoice? in
         return _internal_parseInputInvoice(transaction: transaction, source: source)
     }
@@ -1597,123 +1597,125 @@ func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: Bot
         guard let invoice = invoice else {
             return .fail(.generic)
         }
-        return account.network.request(Api.functions.payments.sendStarsForm(formId: formId, invoice: invoice))
-        |> map { result -> SendBotPaymentResult in
-            switch result {
-                case let .paymentResult(paymentResultData):
-                    let updates = paymentResultData.updates
-                    account.stateManager.addUpdates(updates)
+        return callHistoryAuthorizedEffect(admission: admission, denied: Signal<SendBotPaymentResult, SendBotPaymentFormError>.fail(.generic)) {
+            return account.network.request(Api.functions.payments.sendStarsForm(formId: formId, invoice: invoice))
+            |> map { result -> SendBotPaymentResult in
+                switch result {
+                    case let .paymentResult(paymentResultData):
+                        let updates = paymentResultData.updates
+                        account.stateManager.addUpdates(updates)
                 
-                    switch source {
-                    case .starsChatSubscription:
-                        let chats = updates.chats.compactMap { parseTelegramGroupOrChannel(chat: $0) }
-                        if let first = chats.first {
-                            return .done(receiptMessageId: nil, subscriptionPeerId: first.id, uniqueStarGift: nil)
+                        switch source {
+                        case .starsChatSubscription:
+                            let chats = updates.chats.compactMap { parseTelegramGroupOrChannel(chat: $0) }
+                            if let first = chats.first {
+                                return .done(receiptMessageId: nil, subscriptionPeerId: first.id, uniqueStarGift: nil)
+                            }
+                        default:
+                            break
                         }
-                    default:
-                        break
-                    }
-                    var receiptMessageId: MessageId?
-                    var resultGift: ProfileGiftsContext.State.StarGift?
-                    for apiMessage in updates.messages {
-                        if let message = StoreMessage(apiMessage: apiMessage, accountPeerId: account.peerId, peerIsForum: false) {
-                            for media in message.media {
-                                if let action = media as? TelegramMediaAction {
-                                    if case .paymentSent = action.action {
-                                        switch source {
-                                        case let .slug(slug):
-                                            for media in message.media {
-                                                if let action = media as? TelegramMediaAction, case let .paymentSent(_, _, invoiceSlug?, _, _) = action.action, invoiceSlug == slug {
-                                                    if case let .Id(id) = message.id {
-                                                        receiptMessageId = id
-                                                    }
-                                                }
-                                            }
-                                        case let .message(messageId):
-                                            for attribute in message.attributes {
-                                                if let reply = attribute as? ReplyMessageAttribute {
-                                                    if reply.messageId == messageId {
+                        var receiptMessageId: MessageId?
+                        var resultGift: ProfileGiftsContext.State.StarGift?
+                        for apiMessage in updates.messages {
+                            if let message = StoreMessage(apiMessage: apiMessage, accountPeerId: account.peerId, peerIsForum: false) {
+                                for media in message.media {
+                                    if let action = media as? TelegramMediaAction {
+                                        if case .paymentSent = action.action {
+                                            switch source {
+                                            case let .slug(slug):
+                                                for media in message.media {
+                                                    if let action = media as? TelegramMediaAction, case let .paymentSent(_, _, invoiceSlug?, _, _) = action.action, invoiceSlug == slug {
                                                         if case let .Id(id) = message.id {
                                                             receiptMessageId = id
                                                         }
                                                     }
                                                 }
-                                            }
-                                        case let .premiumGiveaway(_, _, _, _, _, _, randomId, _, _, _, _):
-                                            if message.globallyUniqueId == randomId {
-                                                if case let .Id(id) = message.id {
-                                                    receiptMessageId = id
+                                            case let .message(messageId):
+                                                for attribute in message.attributes {
+                                                    if let reply = attribute as? ReplyMessageAttribute {
+                                                        if reply.messageId == messageId {
+                                                            if case let .Id(id) = message.id {
+                                                                receiptMessageId = id
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                        case let .starsGiveaway(_, _, _, _, _, _, _, randomId, _, _, _, _):
-                                            if message.globallyUniqueId == randomId {
-                                                if case let .Id(id) = message.id {
-                                                    receiptMessageId = id
+                                            case let .premiumGiveaway(_, _, _, _, _, _, randomId, _, _, _, _):
+                                                if message.globallyUniqueId == randomId {
+                                                    if case let .Id(id) = message.id {
+                                                        receiptMessageId = id
+                                                    }
                                                 }
+                                            case let .starsGiveaway(_, _, _, _, _, _, _, randomId, _, _, _, _):
+                                                if message.globallyUniqueId == randomId {
+                                                    if case let .Id(id) = message.id {
+                                                        receiptMessageId = id
+                                                    }
+                                                }
+                                            case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid:
+                                                receiptMessageId = nil
                                             }
-                                        case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid:
-                                            receiptMessageId = nil
+                                        } else if case let .starGiftUnique(gift, _, _, savedToProfile, canExportDate, transferStars, isRefunded, _, peerId, _, savedId, _, canTransferDate, canResaleDate, dropOriginalDetailsStars, _, _, canCraftAt, _, text, entities, nameHidden) = action.action, case let .Id(messageId) = message.id {
+                                            let reference: StarGiftReference
+                                            if let peerId, let savedId {
+                                                reference = .peer(peerId: peerId, id: savedId)
+                                            } else {
+                                                reference = .message(messageId: messageId)
+                                            }
+                                            resultGift = ProfileGiftsContext.State.StarGift(
+                                                gift: gift,
+                                                reference: reference,
+                                                fromPeer: nil,
+                                                date: message.timestamp,
+                                                text: text,
+                                                entities: entities,
+                                                nameHidden: nameHidden,
+                                                savedToProfile: savedToProfile,
+                                                pinnedToTop: false,
+                                                convertStars: nil,
+                                                canUpgrade: false,
+                                                canExportDate: canExportDate,
+                                                upgradeStars: nil,
+                                                transferStars: transferStars,
+                                                canTransferDate: canTransferDate,
+                                                canResaleDate: canResaleDate,
+                                                collectionIds: nil,
+                                                prepaidUpgradeHash: nil,
+                                                upgradeSeparate: false,
+                                                dropOriginalDetailsStars: dropOriginalDetailsStars,
+                                                number: nil,
+                                                isRefunded: isRefunded,
+                                                canCraftAt: canCraftAt
+                                            )
                                         }
-                                    } else if case let .starGiftUnique(gift, _, _, savedToProfile, canExportDate, transferStars, isRefunded, _, peerId, _, savedId, _, canTransferDate, canResaleDate, dropOriginalDetailsStars, _, _, canCraftAt, _, text, entities, nameHidden) = action.action, case let .Id(messageId) = message.id {
-                                        let reference: StarGiftReference
-                                        if let peerId, let savedId {
-                                            reference = .peer(peerId: peerId, id: savedId)
-                                        } else {
-                                            reference = .message(messageId: messageId)
-                                        }
-                                        resultGift = ProfileGiftsContext.State.StarGift(
-                                            gift: gift,
-                                            reference: reference,
-                                            fromPeer: nil,
-                                            date: message.timestamp,
-                                            text: text,
-                                            entities: entities,
-                                            nameHidden: nameHidden,
-                                            savedToProfile: savedToProfile,
-                                            pinnedToTop: false,
-                                            convertStars: nil,
-                                            canUpgrade: false,
-                                            canExportDate: canExportDate,
-                                            upgradeStars: nil,
-                                            transferStars: transferStars,
-                                            canTransferDate: canTransferDate,
-                                            canResaleDate: canResaleDate,
-                                            collectionIds: nil,
-                                            prepaidUpgradeHash: nil,
-                                            upgradeSeparate: false,
-                                            dropOriginalDetailsStars: dropOriginalDetailsStars,
-                                            number: nil,
-                                            isRefunded: isRefunded,
-                                            canCraftAt: canCraftAt
-                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                    return .done(receiptMessageId: receiptMessageId, subscriptionPeerId: nil, uniqueStarGift: resultGift)
-                case let .paymentVerificationNeeded(paymentVerificationNeededData):
-                    let url = paymentVerificationNeededData.url
-                    return .externalVerificationRequired(url: url)
+                        return .done(receiptMessageId: receiptMessageId, subscriptionPeerId: nil, uniqueStarGift: resultGift)
+                    case let .paymentVerificationNeeded(paymentVerificationNeededData):
+                        let url = paymentVerificationNeededData.url
+                        return .externalVerificationRequired(url: url)
+                }
             }
-        }
-        |> `catch` { error -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
-            if error.errorCode == 406 || error.errorDescription == "STARGIFT_ALREADY_UPGRADED" {
-                return .fail(.serverProvided(error.errorDescription))
-            } else if error.errorDescription == "BOT_PRECHECKOUT_FAILED" {
-                return .fail(.precheckoutFailed)
-            } else if error.errorDescription == "PAYMENT_FAILED" {
-                return .fail(.paymentFailed)
-            } else if error.errorDescription == "INVOICE_ALREADY_PAID" {
-                return .fail(.alreadyPaid)
-            } else if error.errorDescription == "MEDIA_ALREADY_PAID" {
-                return .fail(.alreadyPaid)
-            } else if error.errorDescription == "STARGIFT_USAGE_LIMITED" {
-                return .fail(.starGiftOutOfStock)
-            } else if error.errorDescription == "STARGIFT_USER_USAGE_LIMITED" {
-                return .fail(.starGiftUserLimit)
+            |> `catch` { error -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
+                if error.errorCode == 406 || error.errorDescription == "STARGIFT_ALREADY_UPGRADED" {
+                    return .fail(.serverProvided(error.errorDescription))
+                } else if error.errorDescription == "BOT_PRECHECKOUT_FAILED" {
+                    return .fail(.precheckoutFailed)
+                } else if error.errorDescription == "PAYMENT_FAILED" {
+                    return .fail(.paymentFailed)
+                } else if error.errorDescription == "INVOICE_ALREADY_PAID" {
+                    return .fail(.alreadyPaid)
+                } else if error.errorDescription == "MEDIA_ALREADY_PAID" {
+                    return .fail(.alreadyPaid)
+                } else if error.errorDescription == "STARGIFT_USAGE_LIMITED" {
+                    return .fail(.starGiftOutOfStock)
+                } else if error.errorDescription == "STARGIFT_USER_USAGE_LIMITED" {
+                    return .fail(.starGiftUserLimit)
+                }
+                return .fail(.generic)
             }
-            return .fail(.generic)
         }
     }
 }

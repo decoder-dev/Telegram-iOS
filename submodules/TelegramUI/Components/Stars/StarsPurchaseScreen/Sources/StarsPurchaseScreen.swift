@@ -517,6 +517,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
     let purpose: StarsPurchasePurpose
     let forceDark: Bool
     let openAppExamples: () -> Void
+    let canProceed: () -> Bool
+    let purchaseAdmission: () -> (() -> Bool)?
     let updateInProgress: (Bool) -> Void
     let present: (ViewController) -> Void
     let completion: (Int64) -> Void
@@ -529,6 +531,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         purpose: StarsPurchasePurpose,
         forceDark: Bool,
         openAppExamples: @escaping () -> Void,
+        canProceed: @escaping () -> Bool,
+        purchaseAdmission: @escaping () -> (() -> Bool)?,
         updateInProgress: @escaping (Bool) -> Void,
         present: @escaping (ViewController) -> Void,
         completion: @escaping (Int64) -> Void
@@ -540,6 +544,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         self.purpose = purpose
         self.forceDark = forceDark
         self.openAppExamples = openAppExamples
+        self.canProceed = canProceed
+        self.purchaseAdmission = purchaseAdmission
         self.updateInProgress = updateInProgress
         self.present = present
         self.completion = completion
@@ -565,6 +571,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         private let context: AccountContext
         private let purpose: StarsPurchasePurpose
         
+        private let canProceed: () -> Bool
+        private let purchaseAdmission: () -> (() -> Bool)?
         private let updateInProgress: (Bool) -> Void
         private let present: (ViewController) -> Void
         private let completion: (Int64) -> Void
@@ -592,12 +600,16 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
             starsContext: StarsContext,
             purpose: StarsPurchasePurpose,
             initialOptions: [Any],
+            canProceed: @escaping () -> Bool,
+            purchaseAdmission: @escaping () -> (() -> Bool)?,
             updateInProgress: @escaping (Bool) -> Void,
             present: @escaping (ViewController) -> Void,
             completion: @escaping (Int64) -> Void
         ) {
             self.context = context
             self.purpose = purpose
+            self.canProceed = canProceed
+            self.purchaseAdmission = purchaseAdmission
             self.updateInProgress = updateInProgress
             self.present = present
             self.completion = completion
@@ -683,7 +695,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         }
         
         func buy(product: StarsProduct) {
-            guard let inAppPurchaseManager = self.context.inAppPurchaseManager, self.progressProduct == nil else {
+            guard self.canProceed(), let inAppPurchaseManager = self.context.inAppPurchaseManager, self.progressProduct == nil else {
                 return
             }
             
@@ -701,11 +713,13 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
             }
             
             let _ = (self.context.engine.payments.canPurchasePremium(purpose: purpose)
+            |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] available in
                 if let strongSelf = self {
+                    guard strongSelf.canProceed() else { strongSelf.progressProduct = nil; strongSelf.updateInProgress(false); return }
                     let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
                     if available {
-                        strongSelf.paymentDisposable.set((inAppPurchaseManager.buyProduct(product.storeProduct, purpose: purpose)
+                        strongSelf.paymentDisposable.set((inAppPurchaseManager.buyProduct(product.storeProduct, purpose: purpose, terminalAdmission: strongSelf.purchaseAdmission())
                         |> deliverOnMainQueue).start(next: { [weak self] status in
                             if let self, case .purchased = status {
                                 self.updateInProgress(false)
@@ -761,7 +775,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
     }
     
     func makeState() -> State {
-        return State(context: self.context, starsContext: self.starsContext, purpose: self.purpose, initialOptions: self.options, updateInProgress: self.updateInProgress, present: self.present, completion: self.completion)
+        return State(context: self.context, starsContext: self.starsContext, purpose: self.purpose, initialOptions: self.options, canProceed: self.canProceed, purchaseAdmission: self.purchaseAdmission, updateInProgress: self.updateInProgress, present: self.present, completion: self.completion)
     }
     
     static var body: Body {
@@ -994,7 +1008,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
     }
 }
 
-public final class StarsPurchaseScreen: ViewControllerComponentContainer {
+public final class StarsPurchaseScreen: ViewControllerComponentContainer, DeviceContactPresentationLeaseOwner {
+    public var deviceContactPresentationLease: DeviceContactPresentationLease?
     fileprivate let context: AccountContext
     fileprivate let starsContext: StarsContext
     
@@ -1021,6 +1036,8 @@ public final class StarsPurchaseScreen: ViewControllerComponentContainer {
         self.overNavigationContainer = SparseContainerView()
             
         var openAppExamplesImpl: (() -> Void)?
+        var canProceedImpl: (() -> Bool)?
+        var purchaseAdmissionImpl: (() -> (() -> Bool)?)?
         var updateInProgressImpl: ((Bool) -> Void)?
         var presentImpl: ((ViewController) -> Void)?
         var completionImpl: ((Int64) -> Void)?
@@ -1034,6 +1051,8 @@ public final class StarsPurchaseScreen: ViewControllerComponentContainer {
             openAppExamples: {
                 openAppExamplesImpl?()
             },
+            canProceed: { canProceedImpl?() == true },
+            purchaseAdmission: { purchaseAdmissionImpl?() ?? nil },
             updateInProgress: { inProgress in
                 updateInProgressImpl?(inProgress)
             },
@@ -1049,16 +1068,24 @@ public final class StarsPurchaseScreen: ViewControllerComponentContainer {
         self.navigationItem.setLeftBarButton(cancelItem, animated: false)
         self.navigationPresentation = .modal
         
+        canProceedImpl = { [weak self] in
+            guard let self else { return false }; return self.deviceContactPresentationLease?.isCurrent != false
+        }
+        purchaseAdmissionImpl = { [weak self] in
+            self?.deviceContactPresentationLease.map { lease in { lease.isCurrent } }
+        }
         openAppExamplesImpl = { [weak self] in
-            guard let self else {
+            guard let self, self.deviceContactPresentationLease?.isCurrent != false else {
                 return
             }
             let _ = (context.sharedContext.makeMiniAppListScreenInitialData(context: context)
             |> deliverOnMainQueue).startStandalone(next: { [weak self] initialData in
-                guard let self, let navigationController = self.navigationController as? NavigationController else {
+                guard let self, self.deviceContactPresentationLease?.isCurrent != false, let navigationController = self.navigationController as? NavigationController else {
                     return
                 }
-                navigationController.pushViewController(context.sharedContext.makeMiniAppListScreen(context: context, initialData: initialData))
+                let child = context.sharedContext.makeMiniAppListScreen(context: context, initialData: initialData)
+                guard self.deviceContactPresentationLease?.ownPushed(child, navigation: navigationController) != false else { return }
+                navigationController.pushViewController(child, animated: self.deviceContactPresentationLease == nil, completion: {})
             })
         }
         
@@ -1070,12 +1097,12 @@ public final class StarsPurchaseScreen: ViewControllerComponentContainer {
             }
         }
         presentImpl = { [weak self] c in
-            if let self {
+            if let self, self.deviceContactPresentationLease?.ownPresented(c) != false {
                 self.present(c, in: .window(.root))
             }
         }
         completionImpl = { [weak self] stars in
-            if let self {
+            if let self, self.deviceContactPresentationLease?.isCurrent != false {
                 self.animateSuccess()
                 
                 completion(stars)
