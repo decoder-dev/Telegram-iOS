@@ -75,7 +75,14 @@ assert "hiddenAccountIsLocked(accountManager: sharedContext.accountManager" in a
 call_manager = read("submodules/TelegramCallsUI/Sources/PresentationCallManager.swift")
 assert "hiddenAccountIsLocked(accountManager: context.sharedContext.accountManager" in call_manager
 share = read("submodules/TelegramUI/Components/ShareExtensionContext/Sources/ShareExtensionContext.swift")
-assert "hiddenAccounts.isHidden(accountContext.account.id.int64)" in share, "The share extension must not offer a hidden account"
+share_account_gate = share[share.index("private func shareVisibleAccounts"):share.index("private final class ShareExtensionAuthorization")]
+assert "transaction.getFreshSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings)" in share_account_gate, "The share extension must read the current persisted hidden policy"
+assert "shareExtensionVisibleAccountIds(" in share_account_gate and "current == expectedPrimary" in share_account_gate, "Hidden/current account admission must be bound to the expected primary"
+share_account_policy = session_source[session_source.index("public func shareExtensionVisibleAccountIds"):]
+assert "storedVisibleAccountIdsForExtension" in share_account_policy and "visible.contains(expectedPrimary.int64) ? visible : []" in share_account_policy, "A hidden or unadmitted primary must not yield any account"
+share_account_data = share[share.index("let accountData: Signal"):share.index("let applicationInterface:")]
+assert share_account_data.index("guard visible.contains(expectedPrimary.int64)") < share_account_data.index("makeTempContext"), "Hidden primary must be refused before temporary account context creation"
+assert "currentVisible.contains(expectedPrimary.int64)" in share_account_data, "Current account visibility must be checked after async context creation"
 
 assert "if HiddenAccountsSession.shared.state.hiddenAccountIds.contains(context.account.id.int64)" in helpers, "The app switcher snapshot must not show a hidden account"
 assert "passwordPeerId: peerId" in helpers
@@ -122,7 +129,11 @@ for path in ("Peers/SearchPeers", "Peers/RecentlySearchedPeerIds", "Peers/Recent
     assert "includeArchived: Bool = false" in read("submodules/TelegramCore/Sources/TelegramEngine/" + path + ".swift")
 assert "if !includeArchived {" in read("submodules/Postbox/Sources/Postbox.swift")
 
-assert share.count("archiveSearchFilteredPeers(context: context, peers:") == 2, "Both share search paths must filter locked chats"
+share_projection = share[share.index("private func presentable("):share.index("var updated:")]
+assert "archiveSearchFilteredPeers(context: self.context, peers: peers)" in share_projection, "In-app Share must obey the open-Archive policy"
+assert "externalConfiguration.visiblePeerIds(self.context, ids)" in share_projection and "sharePresentationProjection(peers, identities: identities, visible: visible)" in share_projection, "External Share must project only positively authorized peer aliases"
+share_search = share[share.index("private func peersSignal("):share.index("private func filteredPeers(")]
+assert "searchLocalPeers(" in share_search and "searchRemotePeers(" in share_search and "return self.presentable(peers)" in share_search, "Both Share search paths and the initial chat list must use the single gated projection"
 assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }" in helpers, "The shared filter must use the open-archive policy"
 assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"
 for path in ["submodules/ContactListUI/Sources/ContactListNode.swift", "submodules/CallListUI/Sources/CallListControllerNode.swift"]:
