@@ -1,0 +1,1357 @@
+{
+  "//submodules/TelegramPresentationData:LiquidThemeTests": {
+    "build_sha256": "c6518f9b3a7a2631ea90f524983a7e417c827ac2f4f5ea3d05c0d78e1e5ee83c",
+    "files": [
+      {
+        "path": "submodules/TelegramPresentationData/Tests/ChatLookTests.swift",
+        "sha256": "2f2dc848b2d581adbcb1d0cabcd910f9be68e4e05890e6e2f1cd38de3d09849a",
+        "methods": [
+          "ChatLookTests/testLocalAppearanceIsDefaultAndPreservesBaseLookOnPeerUpdates",
+          "ChatLookTests/testExplicitSharedThemePreviewRequiresOptOut",
+          "ChatLookTests/testLocalAppearanceKeepsForcedBubbleFreeAndForcedWallpaper",
+          "ChatLookTests/testLocalAppearanceMigratesOldDefaultAndRemembersExplicitOptOut",
+          "ChatLookTests/testTheChatsWallpaperReplacesTheAppsWallpaper",
+          "ChatLookTests/testAnEmojiChatThemeBringsItsThemeAndWallpaper",
+          "ChatLookTests/testTheAccountPeerHasNoChatTheme",
+          "ChatLookTests/testWithoutBubblesTheChatsWallpaperGivesWayToThePage",
+          "ChatLookTests/testAForcedWallpaperWinsOverTheChatsAndThePage",
+          "ChatLookTests/testAChatForcedIntoTheBubbleFreeModeKeepsOneThemePerSettings",
+          "ChatLookTests/testOnlyTheBotIsForcedIntoTheBubbleFreeMode"
+        ]
+      },
+      {
+        "path": "submodules/TelegramPresentationData/Tests/LiquidThemeTests.swift",
+        "sha256": "309f133b2df6a78e3cf82369685b6eacbfda596650849195ebe193d7ad117602",
+        "methods": [
+          "LiquidThemeTests/testDarkIncomingSemanticInkOnActualBubbleFill",
+          "LiquidThemeTests/testLiquidDefaultsKeepTheStockMessageColors",
+          "LiquidThemeTests/testReactionAndPollForegroundsRemainOpaqueAfterCustomization",
+          "LiquidThemeTests/testExplicitAccentAndMessageColorsArePreserved",
+          "LiquidThemeTests/testCustomizedDarkOutgoingReactionCountersFollowMessageText",
+          "LiquidThemeTests/testTintedDarkSemanticInkContrastAcrossCustomAccents",
+          "LiquidThemeTests/testExplicitWallpaperIsPreservedWithDefaultColors",
+          "LiquidThemeTests/testStartupThemeUsesTheSamePaletteAsClassic",
+          "LiquidThemeTests/testCustomThemeBasesDoNotInheritLiquidColors",
+          "LiquidThemeTests/testCloudSettingsPreserveStockFallbacksAndExplicitColors",
+          "LiquidThemeTests/testImportedThemeOmissionsUseStockFallbacks",
+          "LiquidThemeTests/testBrandedThemesKeepTheirPalettes",
+          "LiquidThemeTests/testSettingsControlsRemainVisibleWhenPressed",
+          "LiquidThemeTests/testNavigationPreservesSeparateControlTitleAndBadgeRoles",
+          "LiquidThemeTests/testSecondaryComposerAndMenusShareContentSurfaces",
+          "LiquidThemeTests/testQuizMarksRemainLegibleForEveryResult",
+          "LiquidThemeTests/testClassicAndWhiteHaveDistinctWallpapersAndBubbles",
+          "LiquidThemeTests/testTintedTimeAndChecksContrastWithRenderedFill"
+        ]
+      },
+      {
+        "path": "submodules/TelegramPresentationData/Tests/SystemTextSizeTests.swift",
+        "sha256": "16483318b8c8cf31ac8b3372380ca9bdcc83f4b8d3bf3fd78cd886e396f24879",
+        "methods": [
+          "SystemTextSizeTests/testFontChangesAreDeliveredAndStopAfterDisposal"
+        ]
+      }
+    ],
+    "method_count": 30
+  },
+  "//submodules/TelegramCallsUI:TelegramCallsUITests": {
+    "build_sha256": "1f4c59f1c7c3be2bbefb3b338d42297ffaab2e963b489c4649e969a23f791102",
+    "files": [
+      {
+        "path": "submodules/TelegramCallsUI/Tests/BroadcastStreamPlayerSourceTests.swift",
+        "sha256": "fb545eebb78899cb9eb77b3bdfe3302b4f8e735878770b443dc551b23966b269",
+        "methods": [
+          "BroadcastStreamPlayerSourceTests/testDeliveredSegmentsBecomeLiveParts",
+          "BroadcastStreamPlayerSourceTests/testDiscardRemovesAndDisposesTheFile",
+          "BroadcastStreamPlayerSourceTests/testPlayedPartsBehindThePositionAreFreed",
+          "BroadcastStreamPlayerSourceTests/testStallIsBufferingOnDisplay",
+          "BroadcastStreamPlayerSourceTests/testAStalledPlayheadAtAnUnreadablePartSkipsToTheNextOne",
+          "BroadcastStreamPlayerSourceTests/testTheDueFrameIsTheLatestReachedOne",
+          "BroadcastStreamPlayerSourceTests/testAUnifiedPartBecomesASliceFileWithItsAudioDuration"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallDredSettingsTests.swift",
+        "sha256": "5ed0431034c94590c5473db9e23fbf40373eb637887d715e5af08e9bd0f1c85f",
+        "methods": [
+          "CallDredSettingsTests/testServerValue",
+          "CallDredSettingsTests/testRequestedIsOnByDefault",
+          "CallDredSettingsTests/testTheOverrideWins",
+          "CallDredSettingsTests/testNoOverrideKeepsTheParameters",
+          "CallDredSettingsTests/testTheOverrideIsWrittenIntoTheParameters",
+          "CallDredSettingsTests/testLogLine"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallMuteDuringRecordingTests.swift",
+        "sha256": "4784b4e7417a5594ed778c65a1424f85f40dfa577bf4050c02d283b56cfe3511",
+        "methods": [
+          "CallMuteDuringRecordingTests/testMutesWhileRecordingAndRestoresAfter",
+          "CallMuteDuringRecordingTests/testAlreadyMutedCallStaysMuted",
+          "CallMuteDuringRecordingTests/testUserChangeDuringRecordingIsKept",
+          "CallMuteDuringRecordingTests/testRepeatedTrueDoesNotReMute"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallSetupDiagnosticsTests.swift",
+        "sha256": "0f159c67da0eed244fb203444557b296ec5e8cf126df61b1d24ccbf596fc6aef",
+        "methods": [
+          "CallSetupDiagnosticsTests/testExternalReplacementBindsExactObservedSetAndExcludesOnlyOwnUUID",
+          "CallSetupDiagnosticsTests/testPrivateSystemAuthorizationCannotBeReboundOrReusedAfterCancellation",
+          "CallSetupDiagnosticsTests/testForwardedSystemStartTicketsRejectLateEndResetAndSupersededCompletion",
+          "CallSetupDiagnosticsTests/testSystemOriginatedLifetimeDoesNotRequireUIForegroundButStopsOnEnd",
+          "CallSetupDiagnosticsTests/testDelayedReplacementCannotEndAnotherCallOrSupersedeNewIntent",
+          "CallSetupDiagnosticsTests/testDeferredForegroundCallCannotResumeAfterOwnerOrForegroundLoss",
+          "CallSetupDiagnosticsTests/testColdCallAdmissionAwaitsFirstAuthoritativeProxySnapshot",
+          "CallSetupDiagnosticsTests/testSignalingAndMediaStayDistinctAndDeduplicate",
+          "CallSetupDiagnosticsTests/testServerTextAndProtocolAssociatedValuesNeverAppear",
+          "CallSetupDiagnosticsTests/testReconnectionsAreBoundedButTerminalAlwaysRecordedOnce",
+          "CallSetupDiagnosticsTests/testIncomingAudioControlAvailabilityDoesNotClaimConnectedMedia"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallUnlockVideoNotificationStateTests.swift",
+        "sha256": "4326e00e69855d6c06d6c93bb4ff368bd1ede919ea66382d8209b5045477d8ef",
+        "methods": [
+          "CallUnlockVideoNotificationStateTests/testVideoCallAnsweredInBackgroundIsShownAfterTheDelay",
+          "CallUnlockVideoNotificationStateTests/testVideoCallAnsweredInForegroundIsNeverShown",
+          "CallUnlockVideoNotificationStateTests/testVoiceCallIsNeverShown",
+          "CallUnlockVideoNotificationStateTests/testOutgoingOrNonCallKitVideoCallIsNeverShown",
+          "CallUnlockVideoNotificationStateTests/testForegroundWithinTheDelayCancelsTheNotification",
+          "CallUnlockVideoNotificationStateTests/testCallEndingWithinTheDelayCancelsTheNotification",
+          "CallUnlockVideoNotificationStateTests/testShownNotificationIsRemovedWhenTheCallEnds",
+          "CallUnlockVideoNotificationStateTests/testShownNotificationIsRemovedWhenTheAppIsOpened",
+          "CallUnlockVideoNotificationStateTests/testNotificationIsNotShownAgainAfterTheAppWasOpened",
+          "CallUnlockVideoNotificationStateTests/testCallDeclinedWhileRingingIsNeverShown"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallVideoAudioOutputTests.swift",
+        "sha256": "21d822b54de45ed123c193e738301e18df004ce8d1642ca6c2560c89bd391057",
+        "methods": [
+          "CallVideoAudioOutputTests/testVideoMovesTheReceiverToTheSpeaker",
+          "CallVideoAudioOutputTests/testWithoutVideoTheReceiverStays",
+          "CallVideoAudioOutputTests/testTheSpeakerStays",
+          "CallVideoAudioOutputTests/testAnUnreportedRouteIsLeftAlone",
+          "CallVideoAudioOutputTests/testWiredEarPodsStay",
+          "CallVideoAudioOutputTests/testWiredHeadsetStays",
+          "CallVideoAudioOutputTests/testUSBCEarPodsStay",
+          "CallVideoAudioOutputTests/testUSBHeadphonesWithoutMicrophoneStay",
+          "CallVideoAudioOutputTests/testChoosingEarPodsFromTheSpeakerStays",
+          "CallVideoAudioOutputTests/testAirPodsStay",
+          "CallVideoAudioOutputTests/testCarPlayStays"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/CallVideoRotationTests.swift",
+        "sha256": "d2d6758ff434531a8ad25e466d0f719795858200f58f52adfe2d2b41ae6cf653",
+        "methods": [
+          "CallVideoRotationTests/testRemoteFrameIsUntouchedWhileDeviceIsPortrait",
+          "CallVideoRotationTests/testRemoteFrameCounterRotatesByDeviceOrientation",
+          "CallVideoRotationTests/testOrientationEquivalenceFollowsUIKitDefinition",
+          "CallVideoRotationTests/testRemoteFrameIsUntouchedWhereInterfaceFollowsDevice",
+          "CallVideoRotationTests/testRemoteFrameOnTurnedSurfaceWithUprightBodyUndoesTheSurfaceTurn",
+          "CallVideoRotationTests/testFlatOrUnknownDeviceOrientationAppliesNoCorrection",
+          "CallVideoRotationTests/testLocalFrameIgnoresDeviceOrientation",
+          "CallVideoRotationTests/testLocalFrameFollowsInterfaceOrientation",
+          "CallVideoRotationTests/testScreenWithTheDevicesPortraitKeepsTheInterfaceOrientation",
+          "CallVideoRotationTests/testIPhoneDuoInnerScreenIsAQuarterTurnFromTheBody",
+          "CallVideoRotationTests/testResultIsBitIdenticalToQuarterTurnLiterals"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ConferenceAddParticipantSelectionTests.swift",
+        "sha256": "96e27d726152f463c7ba954060d05fc5abf826721b3e1860a0dde843a44ca9e9",
+        "methods": [
+          "ConferenceAddParticipantSelectionTests/testTheAccountParticipantsAndPendingInviteesAreDisabledOnce",
+          "ConferenceAddParticipantSelectionTests/testBotsAreDisabled",
+          "ConferenceAddParticipantSelectionTests/testOccupiedSlotsCountTheAccountParticipantsAndPendingInvitees",
+          "ConferenceAddParticipantSelectionTests/testOccupiedSlotsCountParticipantsNotLoadedYet",
+          "ConferenceAddParticipantSelectionTests/testOccupiedSlotsCountTheAccountBeforeItJoins",
+          "ConferenceAddParticipantSelectionTests/testEverySelectedUserIsInvitedInTheGivenOrderWithTheVideoOption",
+          "ConferenceAddParticipantSelectionTests/testDisabledDuplicateAndDeviceContactSelectionsAreNotInvited"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallCaptionsControllerTests.swift",
+        "sha256": "26d1354a5349b94c903700d739681369ed7f597afcdb60a12efc0f319f379ccd",
+        "methods": [
+          "GroupCallCaptionsControllerTests/testRunsOnlyWhenEnabledVisibleAndAvailable",
+          "GroupCallCaptionsControllerTests/testUnavailableShowsCopy",
+          "GroupCallCaptionsControllerTests/testRecognizerUnavailableShowsCopy",
+          "GroupCallCaptionsControllerTests/testLanguageTitleComesFromTheEnvironment",
+          "GroupCallCaptionsControllerTests/testLanguagesComeFromTheEnvironment",
+          "GroupCallCaptionsControllerTests/testStopsWhileTheAppIsInTheBackground",
+          "GroupCallCaptionsControllerTests/testDownloadFailureKeepsPreviousLocale",
+          "GroupCallCaptionsControllerTests/testNoLocaleAsksToChoose",
+          "GroupCallCaptionsControllerTests/testDownloadLinesNameTheDownloadTitle",
+          "GroupCallCaptionsControllerTests/testDownloadShowsProgressThenSwitches",
+          "GroupCallCaptionsControllerTests/testInstalledModelShowsNoDownloadLine",
+          "GroupCallCaptionsControllerTests/testCurrentLocaleDownloadFailureRetriesWhenShownAgain",
+          "GroupCallCaptionsControllerTests/testPickingTheSameLanguageAfterNotInstalledRetries",
+          "GroupCallCaptionsControllerTests/testDefaultLocaleIsPersistedAndUsed"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallCaptionsScriptTests.swift",
+        "sha256": "f919657a223c5a881fd9035b504c6313b2bc3cbaa865a92042037e4b8ca79c08",
+        "methods": [
+          "GroupCallCaptionsScriptTests/testWordsTypeInAsTheVolatileTail",
+          "GroupCallCaptionsScriptTests/testASentencesLastWordSettlesIt",
+          "GroupCallCaptionsScriptTests/testEverySecondSentenceEndsAParagraph",
+          "GroupCallCaptionsScriptTests/testLoopsAndKeepsTheLastFourParagraphs",
+          "GroupCallCaptionsScriptTests/testTheScriptFollowsTheLanguageAndFallsBackToEnglish",
+          "GroupCallCaptionsScriptTests/testTheScriptedCaptionsAreAskedForByTheirEnvironmentVariable",
+          "GroupCallCaptionsScriptTests/testNoSentencesGiveNoText"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallDredSettingsTests.swift",
+        "sha256": "776dd4a4ef6f3a89118805405751fd70a60780f74b7a5b50e0765fd90412fe90",
+        "methods": [
+          "GroupCallDredSettingsTests/testTheDefaultIsTwentyFivePercent",
+          "GroupCallDredSettingsTests/testNoConfigurationSendsTheDefaultAndReceives",
+          "GroupCallDredSettingsTests/testTrueSendsTheDefault",
+          "GroupCallDredSettingsTests/testFalseOrZeroSendsNothing",
+          "GroupCallDredSettingsTests/testALossFigureFromTheServer",
+          "GroupCallDredSettingsTests/testLossIsClampedToAPercentage",
+          "GroupCallDredSettingsTests/testAValueOfAnotherTypeIsTheDefault",
+          "GroupCallDredSettingsTests/testTheDebugOverrideWins",
+          "GroupCallDredSettingsTests/testTheDebugSettingOverridesTheServer",
+          "GroupCallDredSettingsTests/testTheKillswitchTurnsReceivingOff",
+          "GroupCallDredSettingsTests/testOnlyACallWithDredNeedsTheWeights",
+          "GroupCallDredSettingsTests/testTheKeys"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallEngineSelectionTests.swift",
+        "sha256": "bbb845bb3235bbba68f5894f6d96cd4bb92db746f4501975281e874841298904",
+        "methods": [
+          "GroupCallEngineSelectionTests/testDefaultIsReference",
+          "GroupCallEngineSelectionTests/testAppConfigKillswitchSelectsCustom",
+          "GroupCallEngineSelectionTests/testDebugCustomEngineSelectsCustom",
+          "GroupCallEngineSelectionTests/testScreenAsCameraOverridesCustomSwitches",
+          "GroupCallEngineSelectionTests/testStreamAlwaysUsesCustomEngine",
+          "GroupCallEngineSelectionTests/testReplayKitShareStaysCustom",
+          "GroupCallEngineSelectionTests/testTheAv1DebugSwitchReachesOnlyTheInAppShare",
+          "GroupCallEngineSelectionTests/testAStreamNeverSendsAv1",
+          "GroupCallEngineSelectionTests/testTheAppConfigSwitchTakesANumberOrABool"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallKindLookupTests.swift",
+        "sha256": "791c78ee6f0673108276e6a5298b5f51b43d5c2ead41c0555605e2ecd4a51e75",
+        "methods": [
+          "GroupCallKindLookupTests/testAKnownKindStartsAtOnceWithoutProgress",
+          "GroupCallKindLookupTests/testASlowAnswerShowsProgressAndTakesItDown",
+          "GroupCallKindLookupTests/testAnotherCallStartingEndsTheLookup",
+          "GroupCallKindLookupTests/testCancellingBeforeTheProgressShowsNoProgress",
+          "GroupCallKindLookupTests/testTheProgressCancelsTheJoin"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallLogsTests.swift",
+        "sha256": "ef3a245761ba3752dd9ee01d6d974d5a4800a7845648b5016aab48515f7c6628",
+        "methods": [
+          "GroupCallLogsTests/testCleanupKeepsOnlyTheNewestLogs",
+          "GroupCallLogsTests/testCleanupKeepsLogsUnderTheLimit"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallMediaPathTests.swift",
+        "sha256": "2601e7a779f4328a26ae0fe2ded6179ac5a3a20743b0a88ab1d0ce7f2c527863",
+        "methods": [
+          "GroupCallMediaPathTests/testAnRtmpStreamTakesTheStreamPlayer",
+          "GroupCallMediaPathTests/testEveryOtherCallKeepsTheEngine",
+          "GroupCallMediaPathTests/testTheStreamPlayerOwnsTheStreamsAudioSession",
+          "GroupCallMediaPathTests/testAUnifiedBroadcastOnACallContextIsNotPlayed",
+          "GroupCallMediaPathTests/testAnUnknownKindIsAskedForBeforeTheCallIsCreated",
+          "GroupCallMediaPathTests/testAKnownKindIsNotAskedFor",
+          "GroupCallMediaPathTests/testAnUnansweredLookupIsNotAStream"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/GroupCallMicrophoneAccessGateTests.swift",
+        "sha256": "91645535ae6b940045bfeefe053c2a9d92492e77c27b00d9dca51900f3c67596",
+        "methods": [
+          "GroupCallMicrophoneAccessGateTests/testWithAccessEveryActionApplies",
+          "GroupCallMicrophoneAccessGateTests/testMutingAppliesWithoutAccess",
+          "GroupCallMicrophoneAccessGateTests/testUnmuteWithoutAccessRequestsItAndTheNextTapAfterAGrantUnmutes",
+          "GroupCallMicrophoneAccessGateTests/testUnmuteWithoutAccessStaysMutedOnDenial",
+          "GroupCallMicrophoneAccessGateTests/testPushToTalkWithoutAccessDoesNotAsk",
+          "GroupCallMicrophoneAccessGateTests/testAHoldThatAskedLeavesTheCallMutedAndTheNextHoldIsPushToTalk",
+          "GroupCallMicrophoneAccessGateTests/testMuteWhileRequestingApplies",
+          "GroupCallMicrophoneAccessGateTests/testRepeatedUnmutesWhileRequestingAskOnce"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/MediaStreamVideoAspectTests.swift",
+        "sha256": "4e8a34c9ccadd7734a98f521f7999f94e19bce8f960cb3ba220d0f1ee29b6b1a",
+        "methods": [
+          "MediaStreamVideoAspectTests/testAStreamPlayerNeverTakesTheBackdropViewsDefaultAspect",
+          "MediaStreamVideoAspectTests/testAStreamPlayerTakesTheStreamsAspect",
+          "MediaStreamVideoAspectTests/testWithoutAStreamPlayerTheVideoViewDecides",
+          "MediaStreamVideoAspectTests/testTheStreamPlayerReadsTheFramesAspect",
+          "MediaStreamVideoAspectTests/testTheStreamPlayerViewWaitsForTheStreamsAspect",
+          "MediaStreamVideoAspectTests/testEveryDisplayedFrameGivesAnAspect"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/OpusDredWeightsLoaderTests.swift",
+        "sha256": "857c5b34fc3e1a2436c76b3b740823aea94c3cd7ed0077de52f5df4a26414c42",
+        "methods": [
+          "OpusDredWeightsLoaderTests/testADownloadWithinTheTimeoutGivesTheWeightsAndCachesThem",
+          "OpusDredWeightsLoaderTests/testASlowDownloadStartsTheCallWithoutWeightsAndGoesOn",
+          "OpusDredWeightsLoaderTests/testAfterAWaitInVainLaterCallsDoNotWait",
+          "OpusDredWeightsLoaderTests/testAfterAWaitInVainAFailedDownloadIsRetriedWithoutWaiting",
+          "OpusDredWeightsLoaderTests/testTwoCallsShareOneDownload",
+          "OpusDredWeightsLoaderTests/testWrongBytesAreRefused",
+          "OpusDredWeightsLoaderTests/testAFailedDownloadIsRetriedByTheNextCall",
+          "OpusDredWeightsLoaderTests/testADamagedCachedFileIsDownloadedAgain",
+          "OpusDredWeightsLoaderTests/testPrefetchStartsOneDownloadAndCaches",
+          "OpusDredWeightsLoaderTests/testPrefetchWithCachedWeightsDoesNothing",
+          "OpusDredWeightsLoaderTests/testTheAppPinsLibopus161sWeights",
+          "OpusDredWeightsLoaderTests/testTheAppAsksForVersion1",
+          "OpusDredWeightsLoaderTests/testTheWeightsAreTheRecordOfThePinnedSize"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallCameraOffNoticeStateTests.swift",
+        "sha256": "568d05a12ec93aca8e8851a2c86d902761d29308ab07bebf466652f7b27f0224",
+        "methods": [
+          "PrivateCallCameraOffNoticeStateTests/testShownWhenRemoteVideoStartsWhileLocalCameraIsOff",
+          "PrivateCallCameraOffNoticeStateTests/testStaysUntilDismissed",
+          "PrivateCallCameraOffNoticeStateTests/testNotShownWhenLocalVideoIsAlreadyOn",
+          "PrivateCallCameraOffNoticeStateTests/testLocalVideoTurningOffUnderRemoteVideoDoesNotShowIt",
+          "PrivateCallCameraOffNoticeStateTests/testLocalVideoTurningOnDismissesItForGood",
+          "PrivateCallCameraOffNoticeStateTests/testRemoteVideoStoppingHidesItAndRestartingShowsItAgain",
+          "PrivateCallCameraOffNoticeStateTests/testShownWhenTheScreenOpensOnRemoteVideo"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallNoticeTailLayoutTests.swift",
+        "sha256": "f1b3ecb8770a64bc8ef5de4627f4b145ea30f34272f4b3b89bc0ce698e802b1e",
+        "methods": [
+          "PrivateCallNoticeTailLayoutTests/testCenteredOverTargetWhenThereIsRoom",
+          "PrivateCallNoticeTailLayoutTests/testWideNoticeIsClampedToTheSideInsetAndTheTailStillPointsAtTheTarget",
+          "PrivateCallNoticeTailLayoutTests/testTargetNearTheTrailingEdge",
+          "PrivateCallNoticeTailLayoutTests/testTargetNearTheLeadingEdgeKeepsTheTailOffTheCorner",
+          "PrivateCallNoticeTailLayoutTests/testStaysInsideTheBand",
+          "PrivateCallNoticeTailLayoutTests/testNoticeWiderThanTheBandIsCenteredOnTheContainer",
+          "PrivateCallNoticeTailLayoutTests/testNarrowNoticeKeepsTheTailCentered"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallRemoteVideoStateTests.swift",
+        "sha256": "49804c1a26b3ab9a4d9f9c4cd3fa51d6796fd18d361c8240066a31f5eea8149b",
+        "methods": [
+          "PrivateCallRemoteVideoStateTests/testOnlyPausedVideoIsPaused",
+          "PrivateCallRemoteVideoStateTests/testInactiveVideoHasNoVideoChatDescription",
+          "PrivateCallRemoteVideoStateTests/testActiveVideoIsAnUnpausedVideoChatDescription",
+          "PrivateCallRemoteVideoStateTests/testPausedVideoIsAPausedVideoChatDescription",
+          "PrivateCallRemoteVideoStateTests/testInlineConferenceParticipantVideo"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallScreenTitleLayoutTests.swift",
+        "sha256": "740c8c96e209e289ff130d515be5a93667c77b8a3131c9b0d52c2f1e4ac00ab2",
+        "methods": [
+          "PrivateCallScreenTitleLayoutTests/testTitleIsBelowTheBackButtonRowBeforeTheCallIsActive",
+          "PrivateCallScreenTitleLayoutTests/testTitleDoesNotMoveWhenTheCallBecomesActive",
+          "PrivateCallScreenTitleLayoutTests/testActiveCallKeepsItsPosition",
+          "PrivateCallScreenTitleLayoutTests/testBackButtonInTheSideStripLeavesTheTopRowToTheTitle"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallVideoPauseStateTests.swift",
+        "sha256": "6099d065667399c1c8f87bee5e9a9425f0aa4286b4d39f0bad456596a3a247c4",
+        "methods": [
+          "PrivateCallVideoPauseStateTests/testNotPausedInitially",
+          "PrivateCallVideoPauseStateTests/testShownAsPausedAsSoonAsPaused",
+          "PrivateCallVideoPauseStateTests/testFrameWhilePausedKeepsItPaused",
+          "PrivateCallVideoPauseStateTests/testResumedStaysPausedUntilTheNextFrame",
+          "PrivateCallVideoPauseStateTests/testFramesWithoutAPauseChangeNothing",
+          "PrivateCallVideoPauseStateTests/testPausingAgainBeforeTheNextFrameStaysPaused"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/PrivateCallVideoZoomTests.swift",
+        "sha256": "c3ec608133fa53656e55cefc2e68b34282a3bbaac7c02761a28454a35da457e1",
+        "methods": [
+          "PrivateCallVideoZoomTests/testPinchingInBelowOneKeepsTheVideoAtItsSize",
+          "PrivateCallVideoZoomTests/testScaleIsLimitedAsInGroupCalls",
+          "PrivateCallVideoZoomTests/testPointUnderTheFingersStaysUnderThem",
+          "PrivateCallVideoZoomTests/testZoomedVideoFollowsTheFingersPan",
+          "PrivateCallVideoZoomTests/testPanStopsAtTheVideosEdges",
+          "PrivateCallVideoZoomTests/testLetterboxedVideoStaysCenteredOnTheAxisItDoesNotFill",
+          "PrivateCallVideoZoomTests/testPinchTranslationFollowsTheFingersCentroid",
+          "PrivateCallVideoZoomTests/testFingerCountChangeDoesNotJumpTheTranslation"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ScreencastAudioConverterTests.swift",
+        "sha256": "6473eea9ffd2cea2495b19f25dc51f27c4f0caa6c82bf62f17cf10ade2f34fbc",
+        "methods": [
+          "ScreencastAudioConverterTests/testFloat32NonInterleavedStereo48kBecomesMonoS16",
+          "ScreencastAudioConverterTests/testStereoIsDownmixedFromBothChannels",
+          "ScreencastAudioConverterTests/testInterleavedBigEndianInt16Stereo44100BecomesMono48k",
+          "ScreencastAudioConverterTests/testInt16Mono44100IsResampledTo48k",
+          "ScreencastAudioConverterTests/testResamplingIsContinuousAcrossBuffers",
+          "ScreencastAudioConverterTests/testInt16Mono48kPassesThrough",
+          "ScreencastAudioConverterTests/testNonPCMReturnsNil"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ScreencastFramePacerTests.swift",
+        "sha256": "de7f710a173c58277eac25b43457e7566fc48512001d97bfd1dfc99e33d4836b",
+        "methods": [
+          "ScreencastFramePacerTests/test120HzInputYields60",
+          "ScreencastFramePacerTests/test60HzWithJitterKeepsEveryFrame",
+          "ScreencastFramePacerTests/testInFlightFrameIsDropped",
+          "ScreencastFramePacerTests/testIdleRepeatAfterHalfSecond",
+          "ScreencastFramePacerTests/testNoRepeatBeforeTheFirstFrame",
+          "ScreencastFramePacerTests/testStatus"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ScreencastFrameSchedulerTests.swift",
+        "sha256": "0b71f71f68d040fd1edc75e3faf87ffa9e98e7bf0df13f1e7c3462f153fb70d8",
+        "methods": [
+          "ScreencastFrameSchedulerTests/test120HzWithTicksSendsAnEven60",
+          "ScreencastFrameSchedulerTests/test120HzWithASlowCapturerStaysEven",
+          "ScreencastFrameSchedulerTests/testHeldBackFinalFrameGoesOutOnceTheStreamIsQuiet",
+          "ScreencastFrameSchedulerTests/testFrameHeldBackByABusyCapturerWaitsForIt",
+          "ScreencastFrameSchedulerTests/testNothingBeforeTheFirstFrame",
+          "ScreencastFrameSchedulerTests/testFramesAreBroughtDownToOneMegapixel",
+          "ScreencastFrameSchedulerTests/testSmallFramesAreOnlyRoundedToAMultipleOfFour",
+          "ScreencastFrameInFlightTests/testAFrameIsInFlightUntilItCompletes",
+          "ScreencastFrameInFlightTests/testAFrameStuckLongerThanTheLimitNoLongerHoldsTheNextOneBack",
+          "ScreencastFrameInFlightTests/testALateCompletionOfAnOlderFrameKeepsTheNewerOneInFlight",
+          "ScreencastFrameInFlightTests/testResetClearsTheFrameInFlight"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ScreencastShareOwnershipTests.swift",
+        "sha256": "14e70a68ec2fbaac06bac9009d7924ccff10bad63d1eb6d9345843d095fa18d4",
+        "methods": [
+          "ScreencastShareOwnershipTests/testPickBelongsToThePresenter",
+          "ScreencastShareOwnershipTests/testPickWithNoPresenterAndNoShareIsIgnored",
+          "ScreencastShareOwnershipTests/testRepickWithoutPresenterStaysWithTheOwner",
+          "ScreencastShareOwnershipTests/testPickFromAnotherCallMovesTheShare",
+          "ScreencastShareOwnershipTests/testCancelledPickerDoesNotClaimTheNextPick",
+          "ScreencastShareOwnershipTests/testDetachOfAnotherCallLeavesTheShare",
+          "ScreencastShareOwnershipTests/testOwnerLeavingStopsTheShareWhateverOtherCallsExist",
+          "ScreencastShareOwnershipTests/testHandOverMovesTheShare",
+          "ScreencastShareOwnershipTests/testHandOverFromACallThatDoesNotOwnTheShareDoesNothing",
+          "ScreencastShareOwnershipTests/testPresenterLeavingBeforeThePickClaimsNothing",
+          "ScreencastShareOwnershipTests/testEndingClearsTheOwnerAndReturnsIt"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/ScreencastSourceArbiterTests.swift",
+        "sha256": "ed43d3595fe5b6b82ae16aabc4327ecf90b1cd402c8fb4620f443f13a5b32eb0",
+        "methods": [
+          "ScreencastSourceArbiterTests/testFirstActiveSourceWins",
+          "ScreencastSourceArbiterTests/testActiveEndsWhenWinnerEnds",
+          "ScreencastSourceArbiterTests/testStopStopsOnlyTheWinner",
+          "ScreencastSourceArbiterTests/testDetachedSinkGetsNoFrames",
+          "ScreencastSourceArbiterTests/testDetachingTheSinkDetachesTheArbiterFromItsSources",
+          "ScreencastSourceArbiterTests/testAttachingAgainReattachesToTheSources",
+          "ScreencastSourceArbiterTests/testAudioReachesTheSinkOfTheWinnerOnly",
+          "ScreencastSourceArbiterTests/testStaleSinkCannotDetachOrStop",
+          "ScreencastSourceArbiterTests/testALoserThatBecameActiveWhileDetachedIsStoppedOnTheNextAttach",
+          "ScreencastSourceArbiterTests/testALoserStillActiveWhenTheWinnerEndsTakesOver",
+          "ScreencastSourceArbiterTests/testALoserThatStoppedDoesNotTakeOver"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/SharedCallAudioContextTests.swift",
+        "sha256": "6eea46a078f09d41b2c06ec91011ba5640f73f9528099eff762160f28353b706",
+        "methods": [
+          "SharedCallAudioContextTests/testSpeakerDefaultYieldsToAHeadsetThatTheSessionReportsAtActivation",
+          "SharedCallAudioContextTests/testSpeakerDefaultIsAppliedWhenActivationReportsNoHeadset",
+          "SharedCallAudioContextTests/testHeadsetKnownAtConstructionNeverGetsTheSpeakerDefault",
+          "SharedCallAudioContextTests/testTimerFiringBeforeActivationCompletesDoesNotForceTheSpeaker",
+          "SharedCallAudioContextTests/testSpeakerIsAppliedWhenAStaleHeadsetFlagIsContradictedAtActivation",
+          "SharedCallAudioContextTests/testActivationReportingAHeadsetWithoutARouteReportUpdatesTheAnnouncedOutput",
+          "SharedCallAudioContextTests/testAnExplicitSelectionDuringActivationIsKept"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatActionButtonLayoutTests.swift",
+        "sha256": "f321ef493c18785f7c5f7913837ff88af1b3defc786a1cbd4f4d5866355ebaa6",
+        "methods": [
+          "VideoChatActionButtonLayoutTests/testThreeButtonsSitNextToTheMicrophone",
+          "VideoChatActionButtonLayoutTests/testThreeButtonsInAColumnSitNextToTheMicrophone",
+          "VideoChatActionButtonLayoutTests/testFiveButtonsAreUnchanged",
+          "VideoChatActionButtonLayoutTests/testTheButtonCount",
+          "VideoChatActionButtonLayoutTests/testFourButtonsAreUnchanged"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatCaptionsComponentTests.swift",
+        "sha256": "afe61f3a9359896900272aa80e145c35991beebf0e7d2945aa2108490174538d",
+        "methods": [
+          "VideoChatCaptionsComponentTests/testParagraphsAreLinesWithTheVolatileTailDimmed",
+          "VideoChatCaptionsComponentTests/testAVolatileOnlyParagraphHasNoLeadingSpace",
+          "VideoChatCaptionsComponentTests/testAStatusIsOneDimmedLine",
+          "VideoChatCaptionsComponentTests/testHiddenHasNoText",
+          "VideoChatCaptionsComponentTests/testTheTextSpansTheWholeTextAreaWidth",
+          "VideoChatCaptionsComponentTests/testARightToLeftCaptionAlignsRightWhateverItsLineEndsWith",
+          "VideoChatCaptionsComponentTests/testALeftToRightCaptionAlignsLeft",
+          "VideoChatCaptionsComponentTests/testTheNewestParagraphDecides",
+          "VideoChatCaptionsComponentTests/testThreeLinesShowWhole",
+          "VideoChatCaptionsComponentTests/testLongerTextKeepsItsNewestLinesAtTheBottom",
+          "VideoChatCaptionsComponentTests/testAShortLineKeepsTheMinimumHeight",
+          "VideoChatCaptionsComponentTests/testThreeLinesAreTallerThanTwoAndShorterThanFour"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatParticipantProfileTests.swift",
+        "sha256": "a77c5eb703e012f0225b585314ccaef9507e22497bc826e7cdec82d25d167498",
+        "methods": [
+          "VideoChatParticipantProfileTests/testAvatarStartsExpandedWhenThePeerHasAPhoto",
+          "VideoChatParticipantProfileTests/testAvatarStaysSmallWithoutAPhoto",
+          "VideoChatParticipantProfileTests/testAvatarStaysSmallOnATablet"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatParticipantsContextMenuTransitionTests.swift",
+        "sha256": "4b9310b47c5090f08ad7da36988462e2c4052ca9fdb846cc75aa94b04e5703db",
+        "methods": [
+          "VideoChatParticipantsContextMenuTransitionTests/testMainListItemsReturnBeneathTheBottomShadow",
+          "VideoChatParticipantsContextMenuTransitionTests/testItemNoLongerInTheListKeepsTheDefaultPath"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatParticipantsListTouchFrameTests.swift",
+        "sha256": "8768b7640db6574e8aae5e0b90311dd276f0256242c47e57176703790b61dac3",
+        "methods": [
+          "VideoChatParticipantsListTouchFrameTests/testSingleColumnListStopsTakingTouchesAboveTheControls",
+          "VideoChatParticipantsListTouchFrameTests/testTwoColumnListStopsTakingTouchesAboveTheControls",
+          "VideoChatParticipantsListTouchFrameTests/testListBesideSideControlsTakesTouchesToTheBottom"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatParticipantsSideInsetsTests.swift",
+        "sha256": "d8146d240f00db5188e1a774bb75dba594e9981ae173f9ff3ee46f2204cc7fd4",
+        "methods": [
+          "VideoChatParticipantsSideInsetsTests/testFoldedPortraitColumnKeepsToEachSidesInset",
+          "VideoChatParticipantsSideInsetsTests/testEqualInsetsKeepTheSymmetricLayout",
+          "VideoChatSingleColumnLayoutTests/testFoldedPortraitTakesEachSidesInset",
+          "VideoChatSingleColumnLayoutTests/testPhonePortraitIsUnchanged",
+          "VideoChatSingleColumnLayoutTests/testWideScreenKeepsTheFixedWidthColumn"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatPinchContentLayoutTests.swift",
+        "sha256": "9a5a3119695cc6bc52ec2d952c742126bd5d562effe4c20f11608a2a5f53e50b",
+        "methods": [
+          "VideoChatPinchContentLayoutTests/testUpdateLaysOutContentWhileItIsAtHome",
+          "VideoChatPinchContentLayoutTests/testUpdateLeavesContentHeldByPinchOverlayInPlace",
+          "VideoChatPinchContentLayoutTests/testContentReturnsHomeWithSizeLaidOutWhileItWasAway"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCallsUI/Tests/VideoChatTitleActivityStatusLayoutTests.swift",
+        "sha256": "f700d0ee9d341a8b5afba76136083c05ea73b5f1b53f1b3303f82a3cd11bae16",
+        "methods": [
+          "VideoChatTitleActivityStatusLayoutTests/testSpeakingStatusIsCenteredUnderTheTitle",
+          "VideoChatTitleActivityStatusLayoutTests/testTruncatedSpeakingStatusStaysCenteredWithinTheTitleWidth",
+          "VideoChatTitleActivityStatusLayoutTests/testSpeakingStatusIsFlushLeftInLandscape"
+        ]
+      }
+    ],
+    "method_count": 276
+  },
+  "//submodules/TelegramVoip:TelegramVoipTests": {
+    "build_sha256": "9a5d9f2ea83b0827228e755b68e5f36a06232bd0baa8c87af4213e878941d25d",
+    "files": [
+      {
+        "path": "submodules/TelegramVoip/Tests/Av1SendPowerPolicyTests.swift",
+        "sha256": "6b34e4d6fa9597d593a055df38afb83b68a113f9458c25cef7cca884ea96003d",
+        "methods": [
+          "Av1SendPowerPolicyTests/testStartsAllowed",
+          "Av1SendPowerPolicyTests/testLowPowerModeDisallows",
+          "Av1SendPowerPolicyTests/testBatteryBelow20Disallows",
+          "Av1SendPowerPolicyTests/testBatteryReturnsAt25NotBefore",
+          "Av1SendPowerPolicyTests/testSeriousAndCriticalDisallow",
+          "Av1SendPowerPolicyTests/testFairKeepsAllowed",
+          "Av1SendPowerPolicyTests/testFairAllowsReturning",
+          "Av1SendPowerPolicyTests/testDwell30SecondsBeforeReturning",
+          "Av1SendPowerPolicyTests/testDwellCountsFromTheSwitchAway",
+          "Av1SendPowerPolicyTests/testUnknownBatteryIsFine"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/BroadcastPartTestData.swift",
+        "sha256": "f154672757c1a58804b4ab2d95fb2e57452bfb98d12917e6adf56bda6953850d",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/CallVersionsTests.swift",
+        "sha256": "14030d808e0cdb7db73a4c0cd9bed0c9f8233b6185ff2584bad4f8111a252f86",
+        "methods": [
+          "CallVersionsTests/testLegacyVersionsAreNotAdvertised",
+          "CallVersionsTests/testManagedProxyCompatibilityIsRestrictedToAuditedEngines",
+          "CallVersionsTests/testUnsupportedManagedProxyEnginesFailWithoutStartingOrSendingMediaSignaling",
+          "CallVersionsTests/testUnknownVersionFailsInsteadOfCrashing",
+          "CallVersionsTests/testStopWithoutAnEngineCompletesOnce"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallBroadcastFetcherTests.swift",
+        "sha256": "8ad02b7f681f1984aa73672ecb1eb4078c8ad628b7e8883e6a47d3af859c1eca",
+        "methods": [
+          "GroupCallBroadcastFetcherTests/testOutcomesMapAsTheEngineRead",
+          "GroupCallBroadcastFetcherTests/testUnifiedLoadsChannelOne",
+          "GroupCallBroadcastFetcherTests/testTheEdgeIsTheSourcesTimeAndZeroFails",
+          "GroupCallBroadcastFetcherTests/testThePartSliceIsWhatTheHeaderPointsAt"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallBroadcastLevelsTests.swift",
+        "sha256": "b8f28690cbf23b2a49c46ff73f5247e5bb5afcbe538458193d47fba66f65e88e",
+        "methods": [
+          "GroupCallBroadcastLevelsTests/testBroadcastLevelsRideTheEnginesNextEmission"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallBroadcastPlatformTests.swift",
+        "sha256": "9b2c393b560e9ee7f09d29682ef1f0b48a037db98e84667bc69a5d7c6e5ef107",
+        "methods": [
+          "GroupCallBroadcastPlatformTests/testAClosedPlatformDropsLateAnswersAndAudio"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallBroadcastVideoOutputTests.swift",
+        "sha256": "133920c8a5aedcb2444e4cedf47a8461633fd5eb2021cb8e37be2d17bd1353ed",
+        "methods": [
+          "GroupCallBroadcastVideoOutputTests/testAPlayedPartsFramesReachItsEndpoint",
+          "GroupCallBroadcastVideoOutputTests/testAnEndpointNoLongerDeliveredIsRetired"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallContextModeRoutingTests.swift",
+        "sha256": "bd2c1f4e8f1e5878076f703e68a585091b536328e33dcbd34b3b79bef63b70ae",
+        "methods": [
+          "GroupCallContextModeRoutingTests/testBroadcastIsTheSessionsAndTheEngineIdles",
+          "GroupCallContextModeRoutingTests/testAPromotionKeepsTheSessionsBroadcast",
+          "GroupCallContextModeRoutingTests/testRtcGoesToBoth",
+          "GroupCallContextModeRoutingTests/testWithoutASessionBroadcastIdlesTheEngine"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/GroupCallEngineModeTests.swift",
+        "sha256": "67ab67029193eec758eff348f69decb2f38690899c165c1e2013b64a2860bfa5",
+        "methods": [
+          "GroupCallEngineModeTests/testWithoutASessionTheEngineIsAlwaysTold",
+          "GroupCallEngineModeTests/testABroadcastOnTheSessionAsksForNoNewJoinPayload",
+          "GroupCallEngineModeTests/testARejoinOnTheSessionStillGetsAFreshPayload",
+          "GroupCallEngineModeTests/testRtcOnTheSession"
+        ]
+      },
+      {
+        "path": "submodules/TelegramVoip/Tests/NetworkBroadcastPartSourceTests.swift",
+        "sha256": "fe9820e3d48d76dd55835ec4671746324e7ea258806104851bf343841027de9e",
+        "methods": [
+          "NetworkBroadcastPartSourceTests/testTheCaptureLaunchArgument"
+        ]
+      }
+    ],
+    "method_count": 32
+  },
+  "//submodules/SettingsUI:SettingsUITests": {
+    "build_sha256": "917cb744bbd94777e69b6bd263a7f36873ec8b03d61c30fb12c3c734958956e7",
+    "files": [
+      {
+        "path": "submodules/SettingsUI/Tests/BananaSettingsBackupImportTests.swift",
+        "sha256": "8874e08b5312d804cfd93f5fef7882638d9b596def5eaf6271c8be470097ed26",
+        "methods": [
+          "BananaSettingsBackupImportTests/testOrdinaryImportKeepsProtectionChangedAfterPreview",
+          "BananaSettingsBackupImportTests/testExplicitConfirmationChangesOnlyProtectionThatDifferedInPreview",
+          "BananaSettingsBackupImportTests/testReaderAcceptsShortReadsAndExactEOFButNeverAByteOverLimit"
+        ]
+      },
+      {
+        "path": "submodules/SettingsUI/Tests/BubbleFreeModeConfigurationTests.swift",
+        "sha256": "8aab39d5c2fe2ca9a105cebe9b4c9337b03ef548645d5d23f6ee7acf0aa8a9d0",
+        "methods": [
+          "BubbleFreeModeConfigurationTests/testOffByDefault",
+          "BubbleFreeModeConfigurationTests/testDevAccountsHaveIt",
+          "BubbleFreeModeConfigurationTests/testServerSwitchTurnsItOn",
+          "BubbleFreeModeConfigurationTests/testSettingsShowWhereAvailable",
+          "BubbleFreeModeConfigurationTests/testSettingsHiddenElseUnlessInUse"
+        ]
+      },
+      {
+        "path": "submodules/SettingsUI/Tests/CellularCapabilityTests.swift",
+        "sha256": "6ac82f498a7f67c588eebde9e6c15004a35f6424e94affb476389dd30ed88975",
+        "methods": [
+          "CellularCapabilityTests/testEveryIPhoneHasCellular",
+          "CellularCapabilityTests/testCellularIPadHasCellular",
+          "CellularCapabilityTests/testWifiOnlyDevicesHaveNoCellular",
+          "CellularCapabilityTests/testSimulatorTakesTheSimulatedModel",
+          "CellularCapabilityTests/testIPhoneSimulatorHasCellular",
+          "CellularCapabilityTests/testAutomaticDownloadRowsWithCellular",
+          "CellularCapabilityTests/testAutomaticDownloadRowsWithoutCellular",
+          "CellularCapabilityTests/testResetIsOffForDefaultSettings",
+          "CellularCapabilityTests/testResetFollowsWifiChanges",
+          "CellularCapabilityTests/testResetFollowsCellularChangesOnlyWhenTheRowShows"
+        ]
+      },
+      {
+        "path": "submodules/SettingsUI/Tests/EnergyUsageBatteryLevelSliderTests.swift",
+        "sha256": "cd2664ba0a27a304a5776ff9fda2e2e3c8173b903cf3c8dcb8f2a0c1e89d665d",
+        "methods": [
+          "EnergyUsageBatteryLevelSliderTests/testEveryPositionIsAFivePercentStepBetweenOffAndAlways",
+          "EnergyUsageBatteryLevelSliderTests/testAThresholdShowsAtItsOwnPosition",
+          "EnergyUsageBatteryLevelSliderTests/testAThresholdBetweenStepsShowsAtTheNearestStep"
+        ]
+      },
+      {
+        "path": "submodules/SettingsUI/Tests/ForkExtrasSearchVisibilityTests.swift",
+        "sha256": "14034fe1bed29264adef286c58535692d297d4850bb6b1bf004cff2ba1a325bf",
+        "methods": [
+          "ForkExtrasSearchVisibilityTests/testDefaultSearchDoesNotAdvertiseDisabledChildren",
+          "ForkExtrasSearchVisibilityTests/testVoiceConditionUsesEitherModeAndCustomPreset",
+          "ForkExtrasSearchVisibilityTests/testEqualizerRegexAndDeviceConditionsMatchActualPages",
+          "ForkExtrasSearchVisibilityTests/testPrivateValuesAreNotPartOfSearchVisibilityOrTitles",
+          "ForkExtrasSearchVisibilityTests/testStaleRoutesOpenAlreadyVisibleParentWithoutEnablingFeature"
+        ]
+      },
+      {
+        "path": "submodules/SettingsUI/Tests/ProxyServerSettingsControllerTests.swift",
+        "sha256": "f0b9d887f0d4375329b95991901b94fd491fa193310da557b21ac49a4fbc0c67",
+        "methods": [
+          "ProxyServerSettingsControllerTests/testModeDerivationCoversEveryConnection",
+          "ProxyServerSettingsControllerTests/testEditingAWebServerWithoutChangesPreservesIt",
+          "ProxyServerSettingsControllerTests/testEditingAWebServerWithABasePathPreservesIt",
+          "ProxyServerSettingsControllerTests/testWebModeAcceptsAnAddressWithABasePath",
+          "ProxyServerSettingsControllerTests/testSwitchingAwayFromWebDropsTheBasePath",
+          "ProxyServerSettingsControllerTests/testWebModeIgnoresPortAndPinsIt",
+          "ProxyServerSettingsControllerTests/testWebModeNormalizesTheHost",
+          "ProxyServerSettingsControllerTests/testWebModeAcceptsADdPaddedSecret",
+          "ProxyServerSettingsControllerTests/testWebModeRejectsSecretsTheTransportCannotUse",
+          "ProxyServerSettingsControllerTests/testWebModeRejectsNonCanonicalHosts",
+          "ProxyServerSettingsControllerTests/testSocks5AndMtpModesStillRequireAPort",
+          "ProxyServerSettingsControllerTests/testMtpModeIsUnaffected"
+        ]
+      }
+    ],
+    "method_count": 38
+  },
+  "//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests": {
+    "build_sha256": "5404b67a700cffb740dc8f310bf91bb43924ba43c75cac539646050add5ca9f0",
+    "files": [
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/BotStartButtonTests.swift",
+        "sha256": "539fd3b3af0fc32498e7072d1569ffdd45e6d96da43954fabeccfb0c088bbccb",
+        "methods": [
+          "BotStartButtonTests/testABlockedBotShowsStart",
+          "BotStartButtonTests/testAnUnblockedBotWithMessagesShowsTheInput",
+          "BotStartButtonTests/testABotWithNoMessagesShowsStartOutsideAThread",
+          "BotStartButtonTests/testScheduledMessagesAndOtherPeersNeverShowStart"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatInputDictationFlagTests.swift",
+        "sha256": "f63c637d3011af826c078c1ea802a1fe6f3ad39f83b52c01c3be9a91d8279a84",
+        "methods": [
+          "ChatInputDictationFlagTests/testDictationIsOnByDefault",
+          "ChatInputDictationFlagTests/testTheLiveTextSwitchTurnsItOff",
+          "ChatInputDictationFlagTests/testTurningItOffIsKept"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatInputDictationLiveModelTests.swift",
+        "sha256": "3a3aad87ffd7d0d2fe68f3258af9d38ba277999f9391ade151b1d42461254066",
+        "methods": [
+          "ChatInputDictationLiveModelTests/testNoTrimKeepsEverything",
+          "ChatInputDictationLiveModelTests/testTranscriptWithoutTimesKeepsEverything",
+          "ChatInputDictationLiveModelTests/testTrimAroundAllWordsKeepsEverything",
+          "ChatInputDictationLiveModelTests/testWordGoesWhenItsMiddleIsCutOff",
+          "ChatInputDictationLiveModelTests/testAllWordsShowTheTranscript",
+          "ChatInputDictationLiveModelTests/testTrimmedOffFirstWordCapitalizesTheNext",
+          "ChatInputDictationLiveModelTests/testTrimmedOffLastWordDropsItsPiece",
+          "ChatInputDictationLiveModelTests/testLeadingSpacesAreDropped",
+          "ChatInputDictationLiveModelTests/testSegmentOutsideTheTextKeepsTheOthersIndices",
+          "ChatInputDictationLiveModelTests/testFinalTextWithOtherWordsIsBuiltFromItsOwnSegments",
+          "ChatInputDictationLiveModelTests/testResumeTrimsOnlyWhenTheEndIsCut",
+          "ChatInputDictationLiveModelTests/testSeedIsTrimmedOnlyWhenTheRecorderHoldsTheTrim",
+          "ChatInputDictationLiveModelTests/testStartOnlyTrimStaysOffTheCardAfterResume",
+          "ChatInputDictationLiveModelTests/testTextHeldUntilTheReplayCatchesUp",
+          "ChatInputDictationLiveModelTests/testAReleasedTextComesInAsAWholeWhenItPartsBeforeTheLastWord",
+          "ChatInputDictationLiveModelTests/testTheFirstUpdateAfterTheHoldTimedOutComesInByTheReleaseRule",
+          "ChatInputDictationLiveModelTests/testStartOnlyTrimKeepsTheFirstWordOffWordsAfterTheDraftOn",
+          "ChatInputDictationLiveModelTests/testTakeInFollowsTheRecognizerUnlessTheTrimCutsTheEnd",
+          "ChatInputDictationLiveModelTests/testRecognizersTextUnderAStartCutKeepsItsUnsureEnd",
+          "ChatInputDictationLiveModelTests/testTranscriptOfATrimmedRecordingCountsFromTheTrimsStart",
+          "ChatInputDictationLiveModelTests/testRecognizerThatMissedTheStartKeepsTheWordsWrittenForIt",
+          "ChatInputDictationLiveModelTests/testNothingHeardYetKeepsTheEarlierWordsBeforeTheWindow",
+          "ChatInputDictationLiveModelTests/testRecognizerThatHeardEverythingIsTakenAsItIs",
+          "ChatInputDictationLiveModelTests/testFragmentOfAWordAcrossTheBoundaryGoes",
+          "ChatInputDictationLiveModelTests/testWordStartedBeforeTheBoundaryIsKeptWhole",
+          "ChatInputDictationLiveModelTests/testOnlyAFragmentHeardKeepsTheEarlierWords",
+          "ChatInputDictationLiveModelTests/testTailGoesOnTheSentenceInLowercase",
+          "ChatInputDictationLiveModelTests/testTailAfterASentenceEndKeepsItsCapital",
+          "ChatInputDictationLiveModelTests/testFragmentThatEndedASentenceKeepsTheNextCapital",
+          "ChatInputDictationLiveModelTests/testRealWordRightAfterTheBoundaryIsKept",
+          "ChatInputDictationLiveModelTests/testFragmentOfTheStraddlingWordGoes",
+          "ChatInputDictationLiveModelTests/testTwinOfAWordEndingJustPastTheBoundaryGoes",
+          "ChatInputDictationLiveModelTests/testSentenceEndCarriedOverTheCommaInsideTheWord",
+          "ChatInputDictationLiveModelTests/testEarlierWordEndedBeforeTheBoundaryDropsNothing",
+          "ChatInputDictationLiveModelTests/testWordOnTheBoundaryIsTakenAsOnItWhateverItsTimesRounding",
+          "ChatInputDictationLiveModelTests/testOneFrameWordRightAfterAStretchedEndGoes",
+          "ChatInputDictationLiveModelTests/testOnlyAPieceThatEndedASentenceHeardCarriesItsPeriod",
+          "ChatInputDictationLiveModelTests/testSendOutcome",
+          "ChatInputDictationLiveModelTests/testSelectionKeepsItsPlaceAsTheFinalTextComesIn",
+          "ChatInputDictationLiveModelTests/testHoldGrowsWithWhatIsHeardAgain",
+          "ChatInputDictationLiveModelTests/testWordCount",
+          "ChatInputDictationLiveModelTests/testAGreyedMicRecordsOnlyWhereVoiceIsForbiddenAndDictationIsOn",
+          "ChatInputDictationLiveModelTests/testAForbiddenVoiceRecordingEndsInTextOrNothing",
+          "ChatInputDictationLiveModelTests/testSpeechNotWrittenYetWaitsForTheRecognizer",
+          "ChatInputDictationLiveModelTests/testAFinishedDictationWithNoTextHasNoCard",
+          "ChatInputDictationLiveModelTests/testLockedRecordingWithoutCardStartsOne",
+          "ChatInputDictationLiveModelTests/testDraftNoCardHeardIsNotWrittenOut",
+          "ChatInputDictationLiveModelTests/testCardThatWentDoesNotComeBackForTheSameRecording",
+          "ChatInputDictationLiveModelTests/testMenuChecksTheFirstCandidateBeforeAnythingIsHeard",
+          "ChatInputDictationLiveModelTests/testMenuChecksTheLanguageHeardAndListsOneOutsideTheCandidates",
+          "ChatInputDictationLiveModelTests/testMenuListsTheRememberedLanguage",
+          "ChatInputDictationLiveModelTests/testMenuChecksThePickedLanguageUntilItIsHeard",
+          "ChatInputDictationLiveModelTests/testMenuListsOnlyLanguagesDictationWrites",
+          "ChatInputDictationLiveModelTests/testFailureText"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatInputPanelCompactBottomSideInsetTests.swift",
+        "sha256": "500e59101381a642e5c72d3c1093faf16c54a7683a19e82bb783d47662fb028d",
+        "methods": [
+          "ChatInputPanelCompactBottomSideInsetTests/test_roundedCorners_smallBottomInset_stepsIn",
+          "ChatInputPanelCompactBottomSideInsetTests/test_roundedCorners_homeIndicatorInset_none",
+          "ChatInputPanelCompactBottomSideInsetTests/test_iPad_none",
+          "ChatInputPanelCompactBottomSideInsetTests/test_bottomControls_iPad_lineUpWithThePanels",
+          "ChatInputPanelCompactBottomSideInsetTests/test_bottomControls_homeButtonIPhone_keepTheirStep",
+          "ChatInputPanelCompactBottomSideInsetTests/test_bottomControls_roundedCorners_matchThePanels"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatInputTextCaretRectTests.swift",
+        "sha256": "74f1bf632e0e881dbbe0c44e9d3a57a4a6d8ab53c34278d7d711b59a065b6a44",
+        "methods": [
+          "ChatInputTextCaretRectTests/testCaretAfterACollapsedQuoteIsOneLineTall",
+          "ChatInputTextCaretRectTests/testCaretBeforeACollapsedQuoteIsOneLineTall",
+          "ChatInputTextCaretRectTests/testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine",
+          "ChatInputTextCaretRectTests/testCaretBesideACollapsedQuoteFollowsTheTopInset",
+          "ChatInputTextCaretRectTests/testCaretBesideACollapsedQuoteFollowsTheFontSize",
+          "ChatInputTextCaretRectTests/testCaretInTextWrappedAfterACollapsedQuoteIsUnchanged",
+          "ChatInputTextCaretRectTests/testCaretOnEveryLineOfAQuoteIsOneLineTall",
+          "ChatInputTextCaretRectTests/testCaretOnEveryLineOfACodeBlockIsOneLineTall",
+          "ChatInputTextCaretRectTests/testCaretOnEveryLineOfAQuoteFollowsTheTopInset",
+          "ChatInputTextCaretRectTests/testCaretAroundABlockIsUnchanged",
+          "ChatInputTextCaretRectTests/testCaretInPlainTextIsUnchanged"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputAccessoryPanelStackTests.swift",
+        "sha256": "0051fb8cee26c7634932fc41cff212526cb5efd78564ae957e2056642d49fa76",
+        "methods": [
+          "ChatTextInputAccessoryPanelStackTests/testReplySetAfterLinkPreviewIsShown",
+          "ChatTextInputAccessoryPanelStackTests/testCancellingTheReplyBringsBackTheLinkPreview",
+          "ChatTextInputAccessoryPanelStackTests/testLinkPreviewAppearingAfterReplyIsShown",
+          "ChatTextInputAccessoryPanelStackTests/testPanelsAppearingTogetherKeepThePriority",
+          "ChatTextInputAccessoryPanelStackTests/testReplyingToAnotherMessageComesBackOnTop",
+          "ChatTextInputAccessoryPanelStackTests/testANewPanelGoesOverTheWholeStack",
+          "ChatTextInputAccessoryPanelStackTests/testNothingAvailableShowsNothing"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputActionControlsWidthTests.swift",
+        "sha256": "1bb92f8c57c0602810f74758d4ff9e215469a2f39d1b82a40caa475acfbdeac2",
+        "methods": [
+          "ChatTextInputActionControlsWidthTests/testPlainSendButtonIsUnchanged",
+          "ChatTextInputActionControlsWidthTests/testPaidSendButtonReservesItsWholeWidth",
+          "ChatTextInputActionControlsWidthTests/testReserveFollowsTheButtonWhenThePriceGrows",
+          "ChatTextInputActionControlsWidthTests/testHiddenSendButtonReservesNothing",
+          "ChatTextInputActionControlsWidthTests/testAgentComposerKeepsItsReserve",
+          "ChatTextInputActionControlsWidthTests/testDraftPreviewBesideAPlainSendButtonIsUnchanged",
+          "ChatTextInputActionControlsWidthTests/testDraftPreviewKeepsClearOfAPaidSendButton"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputFontMetricsTests.swift",
+        "sha256": "235d8d37b8854c919d60b6f6e3044cb4a490a9872166fa8bbb9e31103e0d900f",
+        "methods": [
+          "ChatTextInputFontMetricsTests/testHeightBudgetForLargeTextAndLandscapeKeyboard",
+          "ChatTextInputFontMetricsTests/testBaseFontSizeFollowsTextSizeAtEveryStep",
+          "ChatTextInputFontMetricsTests/testMinHeightIsTheSettledHeightOfAnEmptyField",
+          "ChatTextInputFontMetricsTests/testRegularStepIsTheCapsule"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputPanelEmptyAreaTapTests.swift",
+        "sha256": "0b6c95df2466ef3767d8a1a23b15dc1c7536964bc7503a5187caf3c74a5ae6f1",
+        "methods": [
+          "ChatTextInputPanelEmptyAreaTapTests/testATapLeftOfTheFieldAboveTheButtonsDismissesInput",
+          "ChatTextInputPanelEmptyAreaTapTests/testATapRightOfTheFieldDismissesInput",
+          "ChatTextInputPanelEmptyAreaTapTests/testATapInsideTheFieldDoesNotDismissInput",
+          "ChatTextInputPanelEmptyAreaTapTests/testATapOnTheAttachAndAIButtonsDoesNotDismissInput",
+          "ChatTextInputPanelEmptyAreaTapTests/testWhileRecordingATapOnTheEmptyAreaDoesNotDismissInput"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputPlaceholderLayoutTests.swift",
+        "sha256": "46d69f6c592c6c7178cc14f467d95de87d97b434c616ec1af2c23bb11be6b1d0",
+        "methods": [
+          "ChatTextInputPlaceholderLayoutTests/testPlaceholderWithoutSendAsAvatarIsUnchanged",
+          "ChatTextInputPlaceholderLayoutTests/testPlaceholderAfterSendAsAvatarEndsAtTheButtons",
+          "ChatTextInputPlaceholderLayoutTests/testPlaceholderKeepsAPositiveWidthWithoutRoom"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputPrecedingComposedCharacterTests.swift",
+        "sha256": "78192a53b587659a60e17877be5e575054f20bceb9ad2b8fa426ff94f12c7ba4",
+        "methods": [
+          "ChatTextInputPrecedingComposedCharacterTests/testCompleteGraphemesAndUTF16Offsets",
+          "ChatTextInputPrecedingComposedCharacterTests/testCaretsInsideGraphemesCannotReplaceFragments",
+          "ChatTextInputPrecedingComposedCharacterTests/testLongDraftUsesOnlyPrecedingCharacterWithClampedEnd"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputTapRecognizerTests.swift",
+        "sha256": "25549e830a468a02526cf78e91f6ebd6ea910c444c6b63c28de6594d464eedeb",
+        "methods": [
+          "ChatTextInputTapRecognizerTests/testBeforeTheInputNodeLoadsTheRecognizerTakesTheTap",
+          "ChatTextInputTapRecognizerTests/testRestrictedTextKeepsTheTapOnceTheInputNodeIsLoaded",
+          "ChatTextInputTapRecognizerTests/testAnEnabledInputNodeTakesItsOwnTaps"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/MediaRecordingAccessPromptTests.swift",
+        "sha256": "df3e2cdcd07cad54e20b0a801d32a57a495eef651eefb1a8f8695882db3d2561",
+        "methods": [
+          "MediaRecordingAccessPromptTests/testAccessGrantedWithoutAPromptBeginsRecording",
+          "MediaRecordingAccessPromptTests/testAccessGrantedAtAPromptDoesNotBeginRecording",
+          "MediaRecordingAccessPromptTests/testAccessDeniedAtAPromptResetsTheButton",
+          "MediaRecordingAccessPromptTests/testAccessAlreadyDeniedLeavesTheButtonToItsTouch",
+          "MediaRecordingAccessPromptTests/testCancelledInteractionClearsALock",
+          "MediaRecordingAccessPromptTests/testCancelledTouchLocksTheButtonLater",
+          "MediaRecordingAccessPromptTests/testCancelledInteractionStopsTheCancelledTouchsLock"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/MediaRecordingDuringCallTests.swift",
+        "sha256": "8b0d6ee91fbbb02846a0c5cedca9c7b15487c66a9d5d5ffa9a3cd0c294296cd2",
+        "methods": [
+          "MediaRecordingDuringCallTests/testNoGroupCallDisablesNothing",
+          "MediaRecordingDuringCallTests/testAGroupCallDisablesTheButtonWhenTheSessionDoesNotAdmitVoiceMessages",
+          "MediaRecordingDuringCallTests/testAGroupCallLeavesTheButtonEnabledWhenTheSessionAdmitsVoiceMessages",
+          "MediaRecordingDuringCallTests/testTheSessionIsNotAskedWithoutAGroupCall",
+          "MediaRecordingDuringCallTests/testNothingIsRefusedWithoutACall",
+          "MediaRecordingDuringCallTests/testTheProductionStackKeepsItsPressGate",
+          "MediaRecordingDuringCallTests/testA1to1CallAdmitsVoiceAndRefusesVideoWhenTheSessionAdmitsVoiceMessages",
+          "MediaRecordingDuringCallTests/testAGroupCallAdmitsVoiceAndRefusesVideoWhenTheSessionAdmitsVoiceMessages"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/SendButtonGlassColorTests.swift",
+        "sha256": "ab67ca9cf29be41adb63a4d0380d10cca4cad6390323a15b44c8230644521e34",
+        "methods": [
+          "SendButtonGlassColorTests/testBuiltInBluesAndNeutralAccentsTakeTheSystemBlue",
+          "SendButtonGlassColorTests/testTheGlassLeavesTheSlowModeRingRoom",
+          "SendButtonGlassColorTests/testAPickedAccentIsKept"
+        ]
+      }
+    ],
+    "method_count": 128
+  },
+  "//Telegram:IntentsExtensionTests": {
+    "build_sha256": "af7a4928b43de5973eebbaeb5268ab01bf0fc59ee7a9d61422d0e7c97c8ad530",
+    "files": [
+      {
+        "path": "Telegram/SiriIntentsTests/FirstSettledValueTests.swift",
+        "sha256": "2742cac03a1a9741ffd11486f2b0441dc134d3329b27d169058f958d3389628d",
+        "methods": [
+          "FirstSettledValueTests/testSkipsUnsettledEmissionsUntilASettledOne",
+          "FirstSettledValueTests/testFallsBackToTheLatestEmissionWhenNothingSettlesInTime",
+          "FirstSettledValueTests/testCompletesAfterTheSettledValue"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/FirstValueOrNilTests.swift",
+        "sha256": "3cee1b0b24451fc5f8414320d2a590d6d8a41246c9ef1c944ce3bd0864ef5c80",
+        "methods": [
+          "FirstValueOrNilTests/testPassesTheFirstValueThrough",
+          "FirstValueOrNilTests/testAnEmptyCompletionBecomesNil"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/IntentAccountSyncTests.swift",
+        "sha256": "426168a6930fd0e33ad71b9473a92352f851b2f9bfbc27971e284a1dea2766d3",
+        "methods": [
+          "IntentAccountSyncTests/testRequestsDuringAnOpenShareIt",
+          "IntentAccountSyncTests/testANilOpenIsNotKept",
+          "IntentAccountSyncTests/testAnotherKeyOpensAnew",
+          "IntentAccountSyncTests/testThePollIsAskedAgainUntilDone"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/IntentAvatarColorTests.swift",
+        "sha256": "b0345fcc23f4b58dee3132d16c21be5de8422462c1980d4c19251ae9a642e3cd",
+        "methods": [
+          "IntentAvatarColorTests/testThePlaceholderHasTheAppsColor",
+          "IntentAvatarColorTests/testCachedPlaceholderIsPerColor"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/IntentMessageConversionTests.swift",
+        "sha256": "eabbf5696d85761b18412778b7036d6c391462f102e1be33fc8db62a62b6b75d",
+        "methods": [
+          "IntentMessageConversionTests/testGroupMessageIsAttributedToItsAuthorInsideTheGroup",
+          "IntentMessageConversionTests/testSupergroupMessageCarriesTheGroupName",
+          "IntentMessageConversionTests/testAnonymousAdminMessageIsSentByTheGroupWithoutRepeatingItsName",
+          "IntentMessageConversionTests/testChannelPostIsSentByTheChannel",
+          "IntentMessageConversionTests/testPrivateMessageHasNoGroupName",
+          "IntentMessageConversionTests/testSenderIsDescribedLikeAResolvedRecipient",
+          "IntentMessageConversionTests/testServiceNotificationsAreNotReadOut",
+          "IntentMessageConversionTests/testUnreadSearchCoversUsersGroupsAndChannelsButNotSecretChats"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/IntentMessageFixtures.swift",
+        "sha256": "17205c2b68877ba4a867695629d79eed695f31a067719639e615399767e3ecc3",
+        "methods": []
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/IntentMessageReadabilityTests.swift",
+        "sha256": "6c4ba923a35d4fca89918f3fe381df642efd56942125945c2ff8b97f64ed5ff1",
+        "methods": [
+          "IntentMessageReadabilityTests/testIncomingMessageIsReadable",
+          "IntentMessageReadabilityTests/testOwnMessageInAPrivateChatIsNotReadable",
+          "IntentMessageReadabilityTests/testOwnMessageInAGroupIsNotReadable",
+          "IntentMessageReadabilityTests/testReminderInSavedMessagesIsReadable",
+          "IntentMessageReadabilityTests/testOrdinarySavedMessageIsNotReadable",
+          "IntentMessageReadabilityTests/testScheduledMessageSentToAnotherChatIsNotReadable"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/MessageSearchScopeTests.swift",
+        "sha256": "7720d3c478193e364d66cea77b307d87ad7e2d141840d7657f09a0c7db0550f7",
+        "methods": [
+          "MessageSearchScopeTests/testNotificationIdentifiersRestrictTheSearchToThoseNotifications",
+          "MessageSearchScopeTests/testAllOperatorAlsoRestrictsToTheNamedNotifications",
+          "MessageSearchScopeTests/testNoneOperatorReadsUnreadExceptTheNamedNotifications",
+          "MessageSearchScopeTests/testMessageIdentifiersWinOverNotificationIdentifiers",
+          "MessageSearchScopeTests/testUnparsableMessageIdentifiersFallBackToTheNotifications",
+          "MessageSearchScopeTests/testMessageIdentifiersSelectThoseMessages",
+          "MessageSearchScopeTests/testUnparsableMessageIdentifiersAloneSelectNothing",
+          "MessageSearchScopeTests/testEmptyIntentReadsAllUnread",
+          "MessageSearchScopeTests/testScopeIsReadOffTheIntent"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/NotificationRequestMessageIdsTests.swift",
+        "sha256": "a53ccfacfdaeb5cecca5aeabedaaff1fcf51ec66e745498180d6b142b9e1121b",
+        "methods": [
+          "NotificationRequestMessageIdsTests/testRecordedMessageIdIsReadBackForTheSameRequest",
+          "NotificationRequestMessageIdsTests/testUnknownRequestHasNoMessage",
+          "NotificationRequestMessageIdsTests/testKeepsOnlyTheMostRecentLinks",
+          "NotificationRequestMessageIdsTests/testRewritingARequestReplacesItsMessage",
+          "NotificationRequestMessageIdsTests/testEachRequestKeepsItsOwnMessage"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/ShareExtensionPrivacyTests.swift",
+        "sha256": "e1549590da7578de81886a0477654c2681f8f7475ccc56b7afff16d8013e8f9d",
+        "methods": [
+          "ShareExtensionPrivacyTests/testHiddenPrimaryNeverSilentlySwitchesToAnotherVisibleAccount",
+          "ShareExtensionPrivacyTests/testLoggedOutAndMissingRecordsCannotBeSelectedOrPublished",
+          "ShareExtensionPrivacyTests/testLocalShareChallengeReceiptNeverTrustsChangedOrMalformedLockState",
+          "ShareExtensionPrivacyTests/testStoryHandoffRequiresExactOwnerAndCannotReplay",
+          "ShareExtensionPrivacyTests/testFreshPostboxReaderProtectsLegacyCredentialTargets"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/SiriContactMatchingTests.swift",
+        "sha256": "1fadf6b9a216a5573046891e525510635054074d055ce5f0ed8a9780b54ef13a",
+        "methods": [
+          "SiriContactMatchingTests/testNationalNumberResolvesToTheUserItWasImportedAs",
+          "SiriContactMatchingTests/testTrunkPrefixedNationalNumberResolves",
+          "SiriContactMatchingTests/testSharedNumberResolvesForAContactTheRecordDoesNotList",
+          "SiriContactMatchingTests/testInternationalNumberWithoutARecordStillMatchesByDigits",
+          "SiriContactMatchingTests/testRecordAndDigitsNamingTheSameUserYieldOneCandidate",
+          "SiriContactMatchingTests/testRecordAndDigitsNamingDifferentUsersOfferBoth",
+          "SiriContactMatchingTests/testEveryNumberOfTheContactContributesACandidate",
+          "SiriContactMatchingTests/testNumberIsLookedUpAsTheDeviceStoresIt",
+          "SiriContactMatchingTests/testExplicitTelegramLinkIsTheFirstCandidate",
+          "SiriContactMatchingTests/testRecordOfAUserNoLongerInContactsDoesNotResolve",
+          "SiriContactMatchingTests/testNumberImportedAsNobodyDoesNotResolve"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/SiriRecipientStoreTests.swift",
+        "sha256": "4df1280b9a1b1a662f1d2e2d7d1b76709f74fdff9cbff1c9efb2853560e58e9c",
+        "methods": [
+          "SiriRecipientStoreTests/testSendAcceptsAUserAndRefusesAChannel",
+          "SiriRecipientStoreTests/testSendAcceptsTheAccountItselfDespiteItsOwnGate",
+          "SiriRecipientStoreTests/testResolutionAndSendAgree"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/SiriSendMessageTargetTests.swift",
+        "sha256": "21a0e8716b6ecb8eab6e90c368aaf7c307865ad61cd97686df5aa5716d72fbd6",
+        "methods": [
+          "SiriSendMessageTargetTests/testConversationIdentifierWinsOverTheRecipient",
+          "SiriSendMessageTargetTests/testRecipientIsUsedWithoutAConversation",
+          "SiriSendMessageTargetTests/testUnparsableIdentifiersNameNoTarget",
+          "SiriSendMessageTargetTests/testChatsTheUserCannotWriteToAreRefused",
+          "SiriSendMessageTargetTests/testUsersTheUserCannotWriteToAreRefused",
+          "SiriSendMessageTargetTests/testBlockedUserIsRefused",
+          "SiriSendMessageTargetTests/testFreshUserFlagsOverrideStaleCachedData",
+          "SiriSendMessageTargetTests/testEveryServicePeerIsRefused",
+          "SiriSendMessageTargetTests/testTheAccountItselfIsNeverGated",
+          "SiriSendMessageTargetTests/testMigratedOrDeactivatedLegacyGroupsAreRefused",
+          "SiriSendMessageTargetTests/testPaidUserRecipientIsRefusedAtResolution",
+          "SiriSendMessageTargetTests/testForumsAndMonoforumsAreNotATarget",
+          "SiriSendMessageTargetTests/testUsersAndGroupsAcceptSiriMessagesButBroadcastChannelsDoNot",
+          "SiriSendMessageTargetTests/testBroadcastChannelRecipientIsRefused",
+          "SiriSendMessageTargetTests/testForumRecipientIsRefused",
+          "SiriSendMessageTargetTests/testUnknownPeerNeedsAValue",
+          "SiriSendMessageTargetTests/testUserRecipientResolvesToThatUser",
+          "SiriSendMessageTargetTests/testGroupRecipientResolvesToAPersonNamedAfterTheGroup"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/TestPostbox.swift",
+        "sha256": "37e0e252770d605e916ac033ac6a3220702db44fed6cf8810e19624da85d7ed9",
+        "methods": []
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/UnreadMessagesScanTests.swift",
+        "sha256": "d24adcab1dba8adf05beb3620a5520d6401d5260231109741de870a0eb024ade",
+        "methods": [
+          "UnreadMessagesScanTests/testUnreadPrivateMessageIsFound",
+          "UnreadMessagesScanTests/testUnreadGroupMessageIsFoundWithItsGroupName",
+          "UnreadMessagesScanTests/testUnreadChannelPostIsFound",
+          "UnreadMessagesScanTests/testReadChatsAreNotReported",
+          "UnreadMessagesScanTests/testNewestUnreadComesFirstAcrossChats",
+          "UnreadMessagesScanTests/testOwnMessagesAboveTheReadMarkerAreNotReported",
+          "UnreadMessagesScanTests/testOwnGroupMessageAboveTheReadMarkerIsNotReported",
+          "UnreadMessagesScanTests/testReminderInSavedMessagesIsReported",
+          "UnreadMessagesScanTests/testProtectedRootAndSavedAreExcludedBeforeHistoryAndReadAloud",
+          "UnreadMessagesScanTests/testFinalPublicationReauthorizesAfterPeerLockedDuringScan",
+          "UnreadMessagesScanTests/testMalformedProtectionAndWrongAccountFailClosed",
+          "UnreadMessagesScanTests/testExternalProtectionWriteInvalidatesCachedExtensionPreferences"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/UsableAccountRecordTests.swift",
+        "sha256": "745129b2404a227a7737cabaf4562a8e49946b710057ab15bc10b8138731a268",
+        "methods": [
+          "UsableAccountRecordTests/testTheCurrentRecordIsUsable",
+          "UsableAccountRecordTests/testALoggedOutRecordIsNotUsable",
+          "UsableAccountRecordTests/testNoCurrentRecordIsNoAccount"
+        ]
+      },
+      {
+        "path": "Telegram/SiriIntentsTests/WidgetPrivacyPolicyTests.swift",
+        "sha256": "c3972607c53538a1697a10721b480ca1f9e7adbbbe2871168400a40c6e3d81e5",
+        "methods": [
+          "WidgetPrivacyPolicyTests/testWidgetProjectionRejectsActualArchiveSavedAndIndividualPeerScopes",
+          "WidgetPrivacyPolicyTests/testMalformedPolicyAndUnauthenticatedStoreFailClosed",
+          "WidgetPrivacyPolicyTests/testPersistedHiddenAccountsExtensionPolicyRejectsAmbiguousRecords",
+          "WidgetPrivacyPolicyTests/testSamePeerAcrossIndependentAccountsNeverBorrowsProtectionState"
+        ]
+      }
+    ],
+    "method_count": 95
+  },
+  "//submodules/TelegramCore:TelegramCoreTests": {
+    "build_sha256": "db75c3722f0f54e000ae5e68fe81dea460516ddb7283d33f56f97dd3143a8474",
+    "files": [
+      {
+        "path": "submodules/TelegramCore/Tests/ProxySettingsTests.swift",
+        "sha256": "2bda03e01ed5a8f4220be979b66583a9923b61ef2af39fcfb53b6d88e9e66973",
+        "methods": [
+          "ProxySettingsTests/testRequiredCallProxyNeverBecomesSystemOnMissingOrInvalidBridge",
+          "ProxySettingsTests/testCallProxyRequirementSurvivesRotationWithoutChangingLegacyMTProxyDefault",
+          "ProxySettingsTests/testMalformedCallPolicyStaysBlockedAcrossUnrelatedWritesUntilExplicitRepair",
+          "ProxySettingsTests/testExistingProxyDiscriminatorsRemainStable",
+          "ProxySettingsTests/testWebProxyRoundTrip",
+          "ProxySettingsTests/testWebProxyWithBasePathUsesItsOwnDiscriminator",
+          "ProxySettingsTests/testWebProxyValidationAndNormalization",
+          "ProxySettingsTests/testWebProxyLinksAreStrictAndCanonical",
+          "ProxySettingsTests/testWebProxyLinkIsDistinguishableFromAnMtpLink",
+          "ProxySettingsTests/testWebProxyLinkAcceptsADdPaddedSecret",
+          "ProxySettingsTests/testWebProxyLinkAcceptsHostAsALegacyAliasForServer",
+          "ProxySettingsTests/testWebProxyLinksCarryTheBasePath",
+          "ProxySettingsTests/testTheQueryRuleIsStrictForEveryEntryPoint",
+          "ProxySettingsTests/testMarkedSecretVector",
+          "ProxySettingsTests/testMarkedSecretDecoding"
+        ]
+      }
+    ],
+    "method_count": 15,
+    "selection": {
+      "kind": "xctest-class",
+      "name": "ProxySettingsTests"
+    }
+  },
+  "//submodules/ShareItems:ShareItemsTests": {
+    "build_sha256": "2e296eefa5658eced7aba236fd29f55c8222a971da50933a7208958a6d9bdaf4",
+    "files": [
+      {
+        "path": "submodules/ShareItems/Tests/ShareItemGroupingKeysTests.swift",
+        "sha256": "b6ed1207b4cf1d31f109ab39b8964c264c6ceac8bbd58f80722eec7fdec8c166",
+        "methods": [
+          "ShareItemGroupingKeysTests/testPhotosAndVideosShareOneAlbum",
+          "ShareItemGroupingKeysTests/testMoreThanTenAreSplitIntoAlbumsOfTenInOrder",
+          "ShareItemGroupingKeysTests/testASingleItemIsNotGrouped",
+          "ShareItemGroupingKeysTests/testFilesAndMusicAreGroupedOnlyAmongThemselves",
+          "ShareItemGroupingKeysTests/testAStandaloneItemIsSentAloneAndTheRestStillGroup",
+          "ShareItemGroupingKeysTests/testAStandaloneItemEndsAnAlbum",
+          "ShareItemGroupingKeysTests/testTextItemsHaveNoKey",
+          "ShareItemGroupingKeysTests/testPhotosAndVideosAreVisualMedia",
+          "ShareItemGroupingKeysTests/testARoundVideoIsStandalone",
+          "ShareItemGroupingKeysTests/testGifsAndStickersAreStandalone",
+          "ShareItemGroupingKeysTests/testDocumentsAndMusicAndText",
+          "ShareItemGroupingKeysTests/testMusicIsRecognizedByItsFileExtension"
+        ]
+      },
+      {
+        "path": "submodules/ShareItems/Tests/ShareRecipientAuthorizationTests.swift",
+        "sha256": "d86451beccc8bd53a3aadfc37a138b377dac7754a3c8cb5c955b7513a38a4a1d",
+        "methods": [
+          "ShareRecipientAuthorizationTests/testEmptyAuthorizationCannotSkipRecipientAndReportSuccess",
+          "ShareRecipientAuthorizationTests/testLaterRecipientIsReauthorizedAfterEarlierOperation",
+          "ShareRecipientAuthorizationTests/testOnlyAnActualSendDoneCounts"
+        ]
+      }
+    ],
+    "method_count": 15
+  },
+  "//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests": {
+    "build_sha256": "406b877c277fde681df4ac2b52d6cf10c25adc6846e21acb8d6028b009784b8f",
+    "files": [
+      {
+        "path": "submodules/TelegramUI/Components/ShareScreen/Tests/ShareScreenExternalShareTests.swift",
+        "sha256": "d332508e71664c4e1d0af08192f72eff676150aa27c5ec9127835474990d4b33",
+        "methods": [
+          "ShareScreenExternalShareTests/testCompletedExternalShareClosesTheSheet",
+          "ShareScreenExternalShareTests/testCancelledSystemSheetKeepsTheSheetOpen",
+          "ShareScreenExternalShareTests/testCancelledActivityKeepsTheSheetOpen"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/ShareScreen/Tests/ShareScreenSearchResultsTests.swift",
+        "sha256": "71f04a20dbe3b74a2329f0d3ccf6e464610448bfe20b01a84a27e6b269fd32d3",
+        "methods": [
+          "ShareScreenSearchResultsTests/testCompleteResultsReplacePendingPartialOnes",
+          "ShareScreenSearchResultsTests/testCompleteResultsAreDeliveredAtOnce",
+          "ShareScreenSearchResultsTests/testPartialResultsAreDeliveredWhenTheRestIsSlow",
+          "ShareScreenSearchResultsTests/testPartialResultsAreDeliveredAtOnceWhenNothingIsShown",
+          "ShareScreenFolderPageTests/testIncompleteEmptyResultsKeepTheShownOnes",
+          "ShareScreenFolderPageTests/testCompleteEmptyResultsReplaceTheShownOnes",
+          "ShareScreenFolderPageTests/testIncompleteResultsAreShownWhenThereAreAny"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/ShareScreen/Tests/ShareScreenSelectionTests.swift",
+        "sha256": "bfdeead7bdc3fcec658baa0b394038ad058e427aa887e066084a16528188dccd",
+        "methods": [
+          "ShareScreenSelectionTests/testSelectionUsesPeerIdentityAcrossSearchAndRecommendations",
+          "ShareScreenSelectionTests/testDeselectionDoesNotReorderRemainingRecipients",
+          "ShareScreenSelectionTests/testTopicDoesNotLeakIntoReselectedRecipient"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/ShareScreen/Tests/ShareScreenSendMessagesTests.swift",
+        "sha256": "c1f97f2c2af019aa06b9a6f02e36f8a07aef74c573ad327753500fd6081c932b",
+        "methods": [
+          "ShareScreenSendMessagesTests/testGalleryGifIsForwardedFromItsSourceMessage",
+          "ShareScreenSendMessagesTests/testHiddenSenderNameReachesGalleryGifForward",
+          "ShareScreenSendMessagesTests/testHiddenSenderNameReachesForwardAfterCaption"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/ShareScreen/Tests/ShareScreenSheetKeyboardTests.swift",
+        "sha256": "4fab710eb351352c644d4c965065e7cdd441cdad6ec6f9066600848a5ddf5100",
+        "methods": [
+          "ShareScreenSheetKeyboardTests/testKeyboardDoesNotMoveSearchSheet",
+          "ShareScreenSheetKeyboardTests/testKeyboardHidingDoesNotMoveSearchSheet",
+          "ShareScreenSheetKeyboardTests/testStatusBarChangeKeepsSearchListScrolledToTop",
+          "ShareScreenSheetKeyboardTests/testUnlockedSheetStillRisesWithKeyboard"
+        ]
+      }
+    ],
+    "method_count": 20
+  },
+  "//submodules/TelegramCore:TelegramCoreTests#StandaloneSendGroupingTests": {
+    "build_sha256": "db75c3722f0f54e000ae5e68fe81dea460516ddb7283d33f56f97dd3143a8474",
+    "files": [
+      {
+        "path": "submodules/TelegramCore/Tests/StandaloneSendGroupingTests.swift",
+        "sha256": "200d495e1257beee3f1088b1dbf4f45a6969db8c578311f2809e55f5f3579e3b",
+        "methods": [
+          "StandaloneSendGroupingTests/testGroupedMediaIsSentAsAlbumsInOrder",
+          "StandaloneSendGroupingTests/testAGroupedPaidSilentAlbum",
+          "StandaloneSendGroupingTests/testUngroupedMediaIsSentSeparatelyInOrder"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/StateSyncTestCase.swift",
+        "sha256": "0483150154896da19a058d0967304342eb4b148226e562e6cb9153952b7c99c3",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/HistoryFillReconciliationTests.swift",
+        "sha256": "88525ca9a7df3455cb52aef6356c75208433f74c05cd7fc42d5bedac70d31816",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/ResetCharacterizationTests.swift",
+        "sha256": "226c450d5191d618e2b580b340130a4c20c1348e4f2bd8257dee16e22316bf2d",
+        "methods": []
+      }
+    ],
+    "method_count": 3,
+    "selection": {
+      "kind": "xctest-class",
+      "name": "StandaloneSendGroupingTests"
+    }
+  },
+  "//submodules/TelegramCore:TelegramCoreTests#StandaloneSendBatchesTests": {
+    "build_sha256": "db75c3722f0f54e000ae5e68fe81dea460516ddb7283d33f56f97dd3143a8474",
+    "files": [
+      {
+        "path": "submodules/TelegramCore/Tests/StandaloneSendGroupingTests.swift",
+        "sha256": "200d495e1257beee3f1088b1dbf4f45a6969db8c578311f2809e55f5f3579e3b",
+        "methods": [
+          "StandaloneSendBatchesTests/testConsecutiveEqualKeysFormOneBatch",
+          "StandaloneSendBatchesTests/testUngroupedMessagesAreSentAlone",
+          "StandaloneSendBatchesTests/testAKeyChangeOrAnUngroupedMessageEndsABatch",
+          "StandaloneSendBatchesTests/testARunLongerThanTheAlbumLimitIsSplit"
+        ]
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/StateSyncTestCase.swift",
+        "sha256": "0483150154896da19a058d0967304342eb4b148226e562e6cb9153952b7c99c3",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/HistoryFillReconciliationTests.swift",
+        "sha256": "88525ca9a7df3455cb52aef6356c75208433f74c05cd7fc42d5bedac70d31816",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramCore/Tests/StateSync/ResetCharacterizationTests.swift",
+        "sha256": "226c450d5191d618e2b580b340130a4c20c1348e4f2bd8257dee16e22316bf2d",
+        "methods": []
+      }
+    ],
+    "method_count": 4,
+    "selection": {
+      "kind": "xctest-class",
+      "name": "StandaloneSendBatchesTests"
+    }
+  }
+}
