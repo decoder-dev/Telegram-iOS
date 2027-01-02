@@ -324,5 +324,107 @@ class DraftSavedFromTheInputField(unittest.TestCase):
         merge = body.index('interfaceState = interfaceState.withUpdatedEffectiveInputState(textInputPanelNode.inputTextState)')
         self.assertLess(merge, body.index('ChatInterfaceState.update(engine: self.context.engine, peerId: peerId, threadId: threadId'))
 
+
+
+class ComposerFrameWork(unittest.TestCase):
+    """Source-level frame-work invariants; Foundation Unicode gets native XCTest."""
+    PANEL = "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift"
+    HELPER = "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPrecedingComposedCharacter.swift"
+
+    def assert_local_emoji_geometry(self, panel, helper):
+        body = function_body(panel, "private func updateInputField(")
+        self.assertNotIn("attributedText.attributedSubstring(", body)
+        for needle in (
+            "let selection = richTextInputNode.selectedRange",
+            "!(self.dictationStorage?.isRewritingToSend ?? false), selection.length == 0, selection.location > 0",
+            "chatTextInputPrecedingComposedCharacter(in: attributedText.string as NSString, caretOffset: min(attributedText.length, selection.location))",
+            "candidate.value.isSingleEmoji",
+            "attributedText.attribute(ChatTextInputAttributes.customEmoji, at: candidate.range.location, effectiveRange: nil) == nil",
+            "let characterRange = candidate.range",
+            "firstSelectionRect(forCharacterRange: characterRange)",
+            "EmojiSuggestionPosition(range: characterRange, value: candidate.value)",
+            "query: candidate.value",
+        ):
+            self.assertIn(needle, body)
+        for needle in (
+            "min(string.length, max(0, caretOffset))",
+            "let composed = string.rangeOfComposedCharacterSequence(at: end - 1)",
+            "guard NSMaxRange(composed) == end else",
+            "string.substring(with: composed).last",
+            "NSRange(location: end - length, length: length)",
+        ):
+            self.assertIn(needle, helper)
+        self.assertNotIn("substring(to:", helper)
+        self.assertNotIn("substring(from:", helper)
+
+    def assert_counter_and_accessibility_dedup(self, panel):
+        body = function_body(panel, "private func updateCounterTextNode(")
+        lookup = "if let cached = self.counterTextLayout, cached.text == counterText, cached.color == counterColor, cached.theme === theme"
+        self.assertIn(lookup, body)
+        cache = body[body.index(lookup):]
+        self.assertRegex(cache, r"counterSize = cached.size\s*} else \{")
+        for needle in (
+            "self.counterTextNode.attributedText = NSAttributedString",
+            "counterSize = self.counterTextNode.updateLayout(CGSize(width: 40.0, height: 40.0))",
+            "self.counterTextLayout = (counterText, counterColor, theme, counterSize)",
+        ):
+            self.assertEqual(panel.count(needle), 1)
+            self.assertIn(needle, cache[cache.index("} else {"):cache.index("let counterFrame")])
+        self.assertIn("transition.updateFrame(node: self.counterTextNode, frame: counterFrame)", cache)
+        self.assertIn("transition.updateAlpha(node: self.counterTextNode, alpha: backgroundSize.height > 50.0 ? 1.0 : 0.0)", cache)
+        ax = function_body(panel, "private func configureChatInputAccessibility(")
+        for needle in (
+            "let input = node.inputAccessibilityView",
+            "if !input.isAccessibilityElement",
+            'if input.accessibilityIdentifier != "chat.input"',
+            "if input.accessibilityLabel != label",
+            "if input.accessibilityRespondsToUserInteraction != node.inputIsUserInteractionEnabled",
+        ):
+            self.assertIn(needle, ax)
+
+    def test_emoji_layout_uses_complete_local_glyph_and_original_attributes(self):
+        panel, helper = read(self.PANEL), read(self.HELPER)
+        self.assert_local_emoji_geometry(panel, helper)
+        for old, new in (
+            ("let selection = richTextInputNode.selectedRange", "let selectedSubstring = attributedText.attributedSubstring(from: prefix)"),
+            ("at: candidate.range.location, effectiveRange: nil", "at: 0, effectiveRange: nil"),
+            ("candidate.value.isSingleEmoji", "true"),
+            ("selection.length == 0", "true"),
+            ("firstSelectionRect(forCharacterRange: characterRange)", "frame"),
+            ("query: candidate.value", 'query: ""'),
+        ):
+            mutated = panel.replace(old, new, 1)
+            self.assertNotEqual(mutated, panel)
+            with self.assertRaises(AssertionError):
+                self.assert_local_emoji_geometry(mutated, helper)
+        for old, new in (
+            ("guard NSMaxRange(composed) == end else", "guard true else"),
+            ("string.substring(with: composed).last", "string.substring(to: end).last"),
+            ("location: end - length", "location: 0"),
+        ):
+            mutated = helper.replace(old, new, 1)
+            self.assertNotEqual(mutated, helper)
+            with self.assertRaises(AssertionError):
+                self.assert_local_emoji_geometry(panel, mutated)
+
+    def test_counter_and_ax_updates_only_when_their_actual_content_changes(self):
+        panel = read(self.PANEL)
+        self.assert_counter_and_accessibility_dedup(panel)
+        for old, new in (
+            ("cached.text == counterText", "true"),
+            ("cached.color == counterColor", "true"),
+            ("cached.theme === theme", "true"),
+            ("counterSize = cached.size", "counterSize = self.counterTextNode.updateLayout(CGSize(width: 40.0, height: 40.0))"),
+            ("if input.accessibilityLabel != label", "if true"),
+            ("if input.accessibilityRespondsToUserInteraction != node.inputIsUserInteractionEnabled", "if true"),
+            ("transition.updateFrame(node: self.counterTextNode, frame: counterFrame)", "pass"),
+            ("transition.updateAlpha(node: self.counterTextNode, alpha: backgroundSize.height > 50.0 ? 1.0 : 0.0)", "pass"),
+        ):
+            mutated = panel.replace(old, new, 1)
+            self.assertNotEqual(mutated, panel)
+            with self.assertRaises(AssertionError):
+                self.assert_counter_and_accessibility_dedup(mutated)
+
+
 if __name__ == '__main__':
     unittest.main()

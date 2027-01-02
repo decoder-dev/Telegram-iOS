@@ -82,10 +82,18 @@ private let minInputFontSize = chatTextInputMinFontSize
 /// No proxy element or duplicate wrapper is introduced.
 private func configureChatInputAccessibility(_ node: ChatRichTextInputNode, label: String) {
     let input = node.inputAccessibilityView
-    input.isAccessibilityElement = true
-    input.accessibilityIdentifier = "chat.input"
-    input.accessibilityLabel = label
-    input.accessibilityRespondsToUserInteraction = node.inputIsUserInteractionEnabled
+    if !input.isAccessibilityElement {
+        input.isAccessibilityElement = true
+    }
+    if input.accessibilityIdentifier != "chat.input" {
+        input.accessibilityIdentifier = "chat.input"
+    }
+    if input.accessibilityLabel != label {
+        input.accessibilityLabel = label
+    }
+    if input.accessibilityRespondsToUserInteraction != node.inputIsUserInteractionEnabled {
+        input.accessibilityRespondsToUserInteraction = node.inputIsUserInteractionEnabled
+    }
 }
 
 private func calclulateTextFieldMinHeight(_ presentationInterfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
@@ -282,6 +290,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let slowModeButton: BoostSlowModeButton
     public var mediaRecordingAccessibilityArea: AccessibilityAreaNode?
     private let counterTextNode: ImmediateTextNode
+    // The counter's 40x40 measurement, font and node are fixed. Keyboard/layout
+    // passes still position it, without rebuilding an identical text layout.
+    private var counterTextLayout: (text: String, color: UIColor, theme: PresentationTheme?, size: CGSize)?
     
     // The AI (compose) button now lives inside the attachment button's glass background (top slot of the
     // capsule), not in the text field. See the 3-line capsule geometry in updateLayout.
@@ -5149,15 +5160,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var hasTracking = false
         var hasTrackingView = false
         // A message being rewritten on its way out, ending with an emoji, asks for no suggestions over it.
-        if !(self.dictationStorage?.isRewritingToSend ?? false), richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
-            let selectedSubstring = attributedText.attributedSubstring(from: NSRange(location: 0, length: min(attributedText.length, richTextInputNode.selectedRange.location)))
-            if let lastCharacter = selectedSubstring.string.last, String(lastCharacter).isSingleEmoji {
-                let queryLength = (String(lastCharacter) as NSString).length
-                if selectedSubstring.attribute(ChatTextInputAttributes.customEmoji, at: selectedSubstring.length - queryLength, effectiveRange: nil) == nil {
-                    let characterRange = NSRange(location: selectedSubstring.length - queryLength, length: queryLength)
+        let selection = richTextInputNode.selectedRange
+        if !(self.dictationStorage?.isRewritingToSend ?? false), selection.length == 0, selection.location > 0, let attributedText = richTextInputNode.attributedText {
+            // Layout/keyboard ticks need only the one complete Character before
+            // the caret, not a copy of the entire attributed draft prefix.
+            if let candidate = chatTextInputPrecedingComposedCharacter(in: attributedText.string as NSString, caretOffset: min(attributedText.length, selection.location)), candidate.value.isSingleEmoji {
+                if attributedText.attribute(ChatTextInputAttributes.customEmoji, at: candidate.range.location, effectiveRange: nil) == nil {
+                    let characterRange = candidate.range
 
                     if let trackingRect = self.richTextInputNode?.firstSelectionRect(forCharacterRange: characterRange) {
-                        let emojiSuggestionPosition = EmojiSuggestionPosition(range: characterRange, value: String(lastCharacter))
+                        let emojiSuggestionPosition = EmojiSuggestionPosition(range: characterRange, value: candidate.value)
 
                         hasTracking = true
 
@@ -5184,7 +5196,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                                 self.dismissedEmojiSuggestionPosition = nil
                                 
                                 if beginRequest {
-                                    suggestionContext.disposable.set((EmojiSuggestionsComponent.suggestionData(context: context, isSavedMessages: self.presentationInterfaceState?.chatLocation.peerId == self.context?.account.peerId, query: String(lastCharacter))
+                                    suggestionContext.disposable.set((EmojiSuggestionsComponent.suggestionData(context: context, isSavedMessages: self.presentationInterfaceState?.chatLocation.peerId == self.context?.account.peerId, query: candidate.value)
                                     |> deliverOnMainQueue).startStrict(next: { [weak self, weak suggestionContext] result in
                                         guard let strongSelf = self, let suggestionContext = suggestionContext, strongSelf.currentEmojiSuggestion === suggestionContext else {
                                             return
@@ -5371,18 +5383,28 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
+        let counterText: String
+        let counterColor: UIColor
         if let presentationInterfaceState = self.presentationInterfaceState, let inputTextMaxLength {
             let textCount = Int32(self.richTextInputNode?.text.count ?? 0)
-            let counterColor: UIColor = textCount > inputTextMaxLength ? presentationInterfaceState.theme.chat.inputPanel.panelControlDestructiveColor : presentationInterfaceState.theme.chat.inputPanel.panelControlColor
+            counterColor = textCount > inputTextMaxLength ? presentationInterfaceState.theme.chat.inputPanel.panelControlDestructiveColor : presentationInterfaceState.theme.chat.inputPanel.panelControlColor
             
             let remainingCount = max(-999, inputTextMaxLength - textCount)
-            let counterText = remainingCount >= 5 ? "" : "\(remainingCount)"
-            self.counterTextNode.attributedText = NSAttributedString(string: counterText, font: counterFont, textColor: counterColor)
+            counterText = remainingCount >= 5 ? "" : "\(remainingCount)"
         } else {
-            self.counterTextNode.attributedText = NSAttributedString(string: "", font: counterFont, textColor: .black)
+            counterText = ""
+            counterColor = .black
         }
-            
-        let counterSize = self.counterTextNode.updateLayout(CGSize(width: 40.0, height: 40.0))
+
+        let theme = self.presentationInterfaceState?.theme
+        let counterSize: CGSize
+        if let cached = self.counterTextLayout, cached.text == counterText, cached.color == counterColor, cached.theme === theme {
+            counterSize = cached.size
+        } else {
+            self.counterTextNode.attributedText = NSAttributedString(string: counterText, font: counterFont, textColor: counterColor)
+            counterSize = self.counterTextNode.updateLayout(CGSize(width: 40.0, height: 40.0))
+            self.counterTextLayout = (counterText, counterColor, theme, counterSize)
+        }
         let counterFrame = CGRect(origin: CGPoint(x: backgroundSize.width - 11.0 - counterSize.width, y: 4.0), size: CGSize(width: counterSize.width, height: counterSize.height))
         transition.updateFrame(node: self.counterTextNode, frame: counterFrame)
         transition.updateAlpha(node: self.counterTextNode, alpha: backgroundSize.height > 50.0 ? 1.0 : 0.0)

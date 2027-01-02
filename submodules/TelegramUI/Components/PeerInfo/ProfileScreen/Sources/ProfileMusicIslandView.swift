@@ -63,6 +63,11 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     private var barVelocities: [CGFloat] = [0.0, 0.0, 0.0]
     private var barsLink: SharedDisplayLinkDriver.Link?
     private var barsTime: Double = 0.0
+    // A covered navigation controller can still have a window. The page's
+    // own appearance lifecycle, not only view hierarchy membership, owns
+    // the decorative 30 Hz clock.
+    private var isPageVisible = true
+    private var decorationObservers: [NSObjectProtocol] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -92,7 +97,13 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
         self.isAccessibilityElement = true
         self.accessibilityIdentifier = "PeerInfo.ProfileMusic"
-        NotificationCenter.default.addObserver(self, selector: #selector(self.updateBarsLink), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in [UIAccessibility.reduceMotionStatusDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange] {
+            // Power state can be posted off-main. The driver, views and layers are main-queue only.
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateBarsLink()
+            }
+            self.decorationObservers.append(token)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -100,6 +111,9 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     }
 
     deinit {
+        for observer in self.decorationObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.barsLink?.invalidate()
     }
 
@@ -156,10 +170,33 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         self.applyAccessibility()
     }
 
+    /// Pause only this island's decoration, never the shared player.
+    /// A canceled swipe-back resumes from the latest stored player status,
+    /// without restarting its track or an old progress animation.
+    func setPageVisible(_ visible: Bool) {
+        guard self.isPageVisible != visible else {
+            return
+        }
+        self.isPageVisible = visible
+        self.updateBarsLink()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layoutFill(animated: visible)
+        CATransaction.commit()
+        if visible {
+            self.applyAccessibility()
+        }
+    }
+
     /// The player moved on (a tick, a seek) without the island's look changing: the fill and VoiceOver only.
     func updateStatus(session: ProfileMusicSession?, status: MediaPlayerStatus?) {
         self.session = session
         self.status = status
+        // Preserve the newest state while covered, avoiding offscreen layer
+        // animations and repeated accessibility writes on player ticks.
+        guard self.isPageVisible else {
+            return
+        }
         if self.scrubFraction == nil {
             self.layoutFill(animated: true)
         }
@@ -174,13 +211,21 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         guard let content = self.content else {
             return
         }
-        self.accessibilityLabel = content.title + " " + content.artist
-        self.accessibilityHint = self.isPlaying ? self.pauseLabel : self.playLabel
+        let label = content.title + " " + content.artist
+        if self.accessibilityLabel != label {
+            self.accessibilityLabel = label
+        }
+        let hint = self.isPlaying ? self.pauseLabel : self.playLabel
+        if self.accessibilityHint != hint {
+            self.accessibilityHint = hint
+        }
         var traits: UIAccessibilityTraits = .button
         if self.session?.isThisPeer == true {
             traits.insert(.adjustable)
         }
-        self.accessibilityTraits = traits
+        if self.accessibilityTraits != traits {
+            self.accessibilityTraits = traits
+        }
         // Built once: a new action at every tick could reset VoiceOver's actions rotor.
         if !self.showPlaylistLabel.isEmpty, self.accessibilityCustomActions?.first?.name != self.showPlaylistLabel {
             self.accessibilityCustomActions = [UIAccessibilityCustomAction(name: self.showPlaylistLabel, actionHandler: { [weak self] _ in
@@ -228,7 +273,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         self.fillClipLayer.cornerRadius = size.height / 2.0
         self.fillLayer.removeAnimation(forKey: "progress")
         self.fillLayer.frame = CGRect(x: 0.0, y: 0.0, width: size.width * CGFloat(fraction), height: size.height)
-        guard animated, self.scrubFraction == nil, let status = self.status, case .playing = status.status, status.duration > 0.0, status.baseRate > 0.0, fraction < 1.0 else {
+        guard animated, self.isPageVisible, !self.isHidden, self.window != nil, self.scrubFraction == nil, let status = self.status, case .playing = status.status, status.duration > 0.0, status.baseRate > 0.0, fraction < 1.0 else {
             return
         }
         let remaining = (1.0 - fraction) * status.duration / status.baseRate
@@ -259,7 +304,12 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     /// The bars move while playing and settle back into the ▶ glyph after; a 30 Hz clock only then.
     @objc private func updateBarsLink() {
-        if UIAccessibility.isReduceMotionEnabled {
+        guard self.isPageVisible, !self.isHidden, self.window != nil else {
+            self.barsLink?.invalidate()
+            self.barsLink = nil
+            return
+        }
+        if UIAccessibility.isReduceMotionEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
             self.barsLink?.invalidate()
             self.barsLink = nil
             let pose = profileMusicBarTargets(isPlaying: self.isPlaying, bass: 0.5, beat: 0.5, energy: 0.5, step: 0.5)
@@ -273,7 +323,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
             }
             return
         }
-        let needsLink = !self.isHidden && self.window != nil && (self.isPlaying || zip(self.barHeights, [12.0, 8.0, 4.0]).contains(where: { abs($0 - $1) > 0.05 }) || self.barVelocities.contains(where: { abs($0) > 0.05 }))
+        let needsLink = self.isPlaying || zip(self.barHeights, [12.0, 8.0, 4.0]).contains(where: { abs($0 - $1) > 0.05 }) || self.barVelocities.contains(where: { abs($0) > 0.05 })
         if needsLink && self.barsLink == nil {
             self.barsLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(30), { [weak self] dt in
                 self?.stepBars(dt)
@@ -285,6 +335,11 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func stepBars(_ dt: Double) {
+        // A queued frame must not do work after the page went away or a
+        // system preference switched to static decoration.
+        guard self.barsLink != nil, self.isPageVisible, !self.isHidden, self.window != nil else {
+            return
+        }
         let dt = min(max(dt, 0.0), 1.0 / 30.0)
         self.barsTime += dt
         let targets: [CGFloat]
@@ -314,19 +369,21 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         didSet {
             if self.isHidden != oldValue {
                 self.updateBarsLink()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.layoutFill(animated: !self.isHidden)
+                CATransaction.commit()
             }
         }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if self.window == nil {
-            self.barsLink?.invalidate()
-            self.barsLink = nil
-        } else {
-            self.updateBarsLink()
-            self.layoutFill(animated: true)
-        }
+        self.updateBarsLink()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layoutFill(animated: self.window != nil)
+        CATransaction.commit()
     }
 
     // MARK: - Touches

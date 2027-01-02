@@ -261,6 +261,7 @@ extension ProfilePageCore {
                 self.musicIslandView = nil
                 // Today's strip leaves with a 0.2 s fade (P §2.2).
                 island.isUserInteractionEnabled = false
+                island.setPageVisible(false)
                 self.departingMusicIslandView = island
                 // Each fade has its own generation: an interrupted fade's completion that arrives late cannot end a
                 // later one (the wave's review).
@@ -297,6 +298,7 @@ extension ProfilePageCore {
             })
         } else {
             island = ProfileMusicIslandView(frame: frame)
+            island.setPageVisible(self.giftOrbitsVisible)
             island.pagePanGestureRecognizer = self.pageScroller.panGestureRecognizer
             island.onTap = { [weak handler] justScrubbed in
                 handler?.tap(justScrubbed: justScrubbed)
@@ -346,11 +348,17 @@ extension ProfilePageCore {
         }
         islandTransition.setFrame(view: island, frame: frame)
         island.update(size: frame.size, content: content, style: ProfileMusicIslandView.Style(ink: effectiveInk, tint: tint, isDark: theme.overallDarkAppearance, fill: fill, backing: backing), session: handler.session, status: handler.status, transition: islandTransition)
+        // A returning island has received the current session above, not
+        // the status from the interrupted fade.
+        island.setPageVisible(self.giftOrbitsVisible)
     }
 
     func setGiftOrbitsVisible(_ visible: Bool) {
         self.giftOrbitsVisible = visible
         self.giftOrbits?.isPageVisible = visible
+        self.musicIslandView?.setPageVisible(visible)
+        // A strip fading out is never resumed unless reused by updateMusicIsland.
+        self.departingMusicIslandView?.setPageVisible(false)
         // Off screen the player's frames are not asked for.
         self.musicPulse?.setActive(visible)
         if visible {
