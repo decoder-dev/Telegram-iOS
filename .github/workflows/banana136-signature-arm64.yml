@@ -6,6 +6,7 @@ on:
       - .github/workflows/banana136-signature-arm64.yml
       - build-system/qa/round_native_evidence.py
       - build-system/qa/run_round_native.py
+      - build-system/qa/reclaim_hosted_xcode.sh
       - build-system/codemagic-signature-unit.sh
       - build-system/Make/Make.py
   workflow_dispatch:
@@ -59,18 +60,7 @@ jobs:
           df -h /
       - name: Reclaim disk on this disposable hosted runner
         shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          selected="$(cd "$DEVELOPER_DIR/.." && pwd -P)"
-          for app in /Applications/Xcode_*.app; do
-            [ -d "$app" ] && [ ! -L "$app" ] || continue
-            actual="$(cd "$app" && pwd -P)"
-            [ "$actual" = "$selected" ] && continue
-            sudo rm -rf -- "$app"
-          done
-          df -h /
-          xcodebuild -version | grep -Fx 'Xcode 26.6'
+        run: bash build-system/qa/reclaim_hosted_xcode.sh
       - name: Restore shared pinned-toolchain build and dependency cache
         id: shared-cache
         continue-on-error: true

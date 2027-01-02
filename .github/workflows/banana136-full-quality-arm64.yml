@@ -50,20 +50,7 @@ jobs:
           python3 -u build-system/qa/run_full_quality_unit.py --lane "$LANE" --preflight-only
       - name: Free only known unused disk on the disposable hosted VM
         shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$RUNNER_ARCH" = ARM64
-          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
-          xcodebuild -version | grep -Fx 'Build version 17F113'
-          df -h /
-          # Keep selected Xcode, all 26.x toolchains and all simulator runtimes.
-          # Same unused Android/PowerShell and pre-26 Xcode cleanup category as existing simulator workflow.
-          sudo rm -rf /usr/local/lib/android /Users/runner/Library/Android /usr/local/share/powershell || true
-          for app in /Applications/Xcode_1*.app /Applications/Xcode_2[0-5]*.app; do
-            if [ -d "$app" ] && [ ! -L "$app" ]; then sudo rm -rf -- "$app"; fi
-          done
-          df -h /
+        run: bash build-system/qa/reclaim_hosted_xcode.sh
       - name: Restore shared pinned-toolchain build and dependency cache
         id: shared-cache
         continue-on-error: true
