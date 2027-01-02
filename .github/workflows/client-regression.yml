@@ -42,6 +42,14 @@ on:
       - 'Telegram/Telegram-iOS/Telegram.icon/**'
       - 'Tests/MenuPresentation/**'
       - 'Tests/ArchiveLock/**'
+      - 'Tests/CallKitActionIdentity/**'
+      - 'submodules/ShareItems/**'
+      - 'submodules/TelegramUI/Components/ShareScreen/**'
+      - 'submodules/TelegramUI/Components/ShareExtensionContext/**'
+      - 'submodules/Postbox/Sources/SharePresentationBoundary.swift'
+      - 'submodules/TelegramUIPreferences/Sources/ShareStoryHandoff.swift'
+      - 'submodules/TelegramCore/Sources/PendingMessages/StandaloneSendMessage.swift'
+      - 'submodules/TelegramCallsUI/**'
       - 'Tests/MessageSaving/**'
       - 'Tests/WalletDiagnostics/**'
       - 'submodules/TelegramCore/Sources/TelegramEngine/Wallet/Wallet.swift'
@@ -150,6 +158,17 @@ jobs:
         if: ${{ !cancelled() }}
       - name: Archive privacy
         run: python3 Tests/ArchiveLock/wiring.py
+        if: ${{ !cancelled() }}
+      - name: Exact archive credential and route protection
+        run: |
+          python3 Tests/ArchiveLock/password_flow.py
+          python3 Tests/ArchiveLock/external_route_policy.py
+          python3 Tests/ArchiveLock/target_scope_plan.py
+        if: ${{ !cancelled() }}
+      - name: Share recipient and extension privacy controls
+        run: |
+          python3 Tests/Upstream13/share_privacy_host.py
+          python3 Tests/Upstream13/audit_share_extension_privacy.py
         if: ${{ !cancelled() }}
       - name: Exact call action and proxy ownership
         run: python3 Tests/CallKitActionIdentity/run.py
@@ -266,6 +285,14 @@ jobs:
       - run: python3 Tests/ArchiveLock/migration.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/wiring.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/external_route_policy.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/target_scope_plan.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/Upstream13/share_privacy_host.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/Upstream13/audit_share_extension_privacy.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/CallKitActionIdentity/run.py
         if: ${{ !cancelled() }}
