@@ -107,14 +107,39 @@ struct ExternalCallConsentIdentity {
     }
 }
 
+/// A scoped history predicate is main-confined and once denied cannot authorize
+/// this same intent again. Ordinary requests have no such scope or queue cost.
+final class CallHistoryAdmissionLease {
+    private let predicate: (() -> Bool)?
+    private var revoked = false
+
+    init(_ predicate: (() -> Bool)?) { self.predicate = predicate }
+    var isScoped: Bool { self.predicate != nil }
+
+    func permits() -> Bool {
+        guard let predicate = self.predicate else { return true }
+        // The receipt includes main-confined UI/account render state.
+        guard Thread.isMainThread, !self.revoked else { return false }
+        if !predicate() { self.revoked = true; return false }
+        return true
+    }
+
+    var terminalPredicate: (() -> Bool)? {
+        guard self.isScoped else { return nil }
+        return { self.permits() }
+    }
+}
+
 private final class ForegroundGroupCallIntent {
     private weak var context: AccountContext?
     private weak var manager: PresentationCallManager?
     private var state: ForegroundCallIntentState
+    private let historyAdmission: CallHistoryAdmissionLease
     private let observation = MetaDisposable()
     let endingPrevious = MetaDisposable()
 
-    init(context: AccountContext, manager: PresentationCallManager, maximumAge: Double = 60.0) {
+    init(context: AccountContext, manager: PresentationCallManager, maximumAge: Double = 60.0, historyAdmission: CallHistoryAdmissionLease = CallHistoryAdmissionLease(nil)) {
+        self.historyAdmission = historyAdmission
         self.context = context
         self.manager = manager
         self.state = ForegroundCallIntentState(deadline: ProcessInfo.processInfo.systemUptime + maximumAge)
@@ -134,14 +159,19 @@ private final class ForegroundGroupCallIntent {
         self.endingPrevious.dispose()
     }
 
+    var terminalHistoryAdmission: (() -> Bool)? {
+        guard self.historyAdmission.isScoped else { return nil }
+        return { [weak self] in self?.isCurrent() == true }
+    }
+
     func isCurrent() -> Bool {
-        guard let context = self.context, let manager = self.manager, let current = context.sharedContext.callManager else { return false }
+        guard self.historyAdmission.permits(), let context = self.context, let manager = self.manager, let current = context.sharedContext.callManager else { return false }
         return self.state.permits(now: ProcessInfo.processInfo.systemUptime, sameManager: current === manager)
     }
 
     /// Fresh authoritative owners, not merely a previously cached foreground bit.
     func confirmed() -> Signal<Bool, NoError> {
-        guard let context = self.context else { return .single(false) }
+        guard self.historyAdmission.permits(), let context = self.context else { return .single(false) }
         return combineLatest(queue: .mainQueue(), context.sharedContext.activeAccountContexts,
             context.sharedContext.applicationBindings.applicationInForeground)
         |> take(1)
@@ -254,18 +284,18 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     private var foregroundGroupCallIntent: ForegroundGroupCallIntent?
 
     private var callRevision = CallReplacementRevision()
-    private var pendingPrivateRequest: (context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, authorization: CallKitOutgoingAuthorization, startedAt: TimeInterval)?
+    private var pendingPrivateRequest: (context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, historyScoped: Bool, authorization: CallKitOutgoingAuthorization, startedAt: TimeInterval)?
 
     private func activeSystemCallIds() -> Set<UUID> {
         return Set(CXCallObserver().calls.filter { !$0.hasEnded }.map { $0.uuid })
     }
 
-    public func replacementConsent(context: AccountContext) -> () -> Bool {
+    public func replacementConsent(context: AccountContext, historyAdmission: (() -> Bool)?) -> () -> Bool {
         let revision = self.callRevision.value
         let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: self.currentManagedCallKind != nil, activeSystemCalls: self.activeSystemCallIds())
         // An unobserved cold policy is distinct from a loaded, rejected route.
         let capturedRoute = self.callProxyPolicyHasLoaded ? self.resolvedCallProxyRoute() : nil
-        let lease = ForegroundGroupCallIntent(context: context, manager: self)
+        let lease = ForegroundGroupCallIntent(context: context, manager: self, historyAdmission: CallHistoryAdmissionLease(historyAdmission))
         return { [weak self] in
             guard let self, lease.isCurrent(), self.callRevision.value == revision,
                   externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()) else { return false }
@@ -275,11 +305,12 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
     }
 
-    public func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool) -> (() -> Bool)? {
-        guard stillConsented() else { return nil }
+    public func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool, historyAdmission: (() -> Bool)?) -> (() -> Bool)? {
+        let historyLease = CallHistoryAdmissionLease(historyAdmission)
+        guard historyLease.permits(), stillConsented() else { return nil }
         let route = self.resolvedCallProxyRoute()
         guard case .allowed = route else { return nil }
-        let owner = ForegroundGroupCallIntent(context: context, manager: self)
+        let owner = ForegroundGroupCallIntent(context: context, manager: self, historyAdmission: historyLease)
         let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: self.currentManagedCallKind != nil, activeSystemCalls: self.activeSystemCallIds())
         guard owner.isCurrent() else { return nil }
         // This accepted pending request supersedes old confirmations, not any
@@ -333,7 +364,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                       self.currentGroupCallValue == nil || self.currentGroupCallValue == previousGroup else { return }
                 begin()
             }
-            // No async gap between the affirmative snapshot and these destructive effects.
+            // A cancellation callback can synchronously invalidate a history row.
+            // Check again at the exact destructive boundary, not just at admission.
+            guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return }
             let ended: Signal<Bool, NoError>
             if let group = previousGroup {
                 switch group {
@@ -578,13 +611,16 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     
     /// A foreground UI request made during startup is retried, not rejected as a bad
     /// proxy. Keep only the newest intent and never replay it for a switched account.
-    public func deferCallUntilProxyPolicyLoads(context: AccountContext, _ action: @escaping () -> Void) -> Bool {
+    public func deferCallUntilProxyPolicyLoads(context: AccountContext, historyAdmission: (() -> Bool)?, _ action: @escaping () -> Void) -> Bool {
+        let historyLease = CallHistoryAdmissionLease(historyAdmission)
+        // A stale deferred action is consumed, not retried by its caller.
+        guard historyLease.permits() else { return true }
         guard !self.callProxyPolicy.loaded else { return false }
         let eligible = combineLatest(queue: Queue.mainQueue(), self.callProxyPolicy.whenLoaded, context.sharedContext.activeAccountContexts, context.sharedContext.applicationBindings.applicationInForeground)
         |> take(1)
         |> timeout(5.0, queue: .mainQueue(), alternate: .complete())
         self.pendingProxyAdmission.set(eligible.start(next: { [weak context] _, accounts, foreground in
-            guard let context, foreground, accounts.primary === context else { return }
+            guard let context, foreground, accounts.primary === context, historyLease.permits() else { return }
             action()
         }))
         return true
@@ -739,14 +775,16 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
     }
     
-    public func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {
+    public func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult {
+        let historyLease = CallHistoryAdmissionLease(historyAdmission)
+        guard historyLease.permits() else { return .unavailable }
         let route = self.resolvedCallProxyRoute()
         guard case .allowed = route else {
             presentUnavailableCallProxy(context)
             return .unavailable
         }
         if let pending = self.pendingPrivateRequest, pending.context === context,
-           pending.peerId == peerId, pending.isVideo == isVideo,
+           pending.peerId == peerId, pending.isVideo == isVideo, pending.historyScoped == historyLease.isScoped,
            ProcessInfo.processInfo.systemUptime - pending.startedAt < 6.0,
            pending.authorization.permits() {
             // Keep the provider's one in-flight start for a repeated tap by the same owner.
@@ -778,9 +816,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             return .alreadyInProgress(alreadyInCallType)
         }
         if endCurrentIfAny {
-            guard self.replacementConsent(context: context)() else { return .unavailable }
+            guard self.replacementConsent(context: context, historyAdmission: historyLease.terminalPredicate)() else { return .unavailable }
         }
-        let intent = ForegroundGroupCallIntent(context: context, manager: self)
+        let intent = ForegroundGroupCallIntent(context: context, manager: self, historyAdmission: historyLease)
         let revision = self.callRevision.value
         guard self.callRevision.claim(expected: revision,
                                       sameOwner: intent.isCurrent() && externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()),
@@ -788,7 +826,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                                       mayEndCurrent: endCurrentIfAny, hasCurrent: alreadyInCallType != nil) else { return .unavailable }
         self.foregroundGroupCallIntent?.cancel()
         self.foregroundGroupCallIntent = intent
-        let authorization = CallKitOutgoingAuthorization(check: { [weak self] ownUUID in
+        let authorization = CallKitOutgoingAuthorization(historyAdmission: historyLease.terminalPredicate, check: { [weak self] ownUUID in
             guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent,
                   self.resolvedCallProxyRoute() == route,
                   self.currentCall == nil || self.currentCall === previousCall,
@@ -796,7 +834,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                   externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds(), ownSystemCall: ownUUID) else { return false }
             return true
         }, invalidate: { intent.cancel() })
-        self.pendingPrivateRequest = (context, peerId, isVideo, authorization, ProcessInfo.processInfo.systemUptime)
+        self.pendingPrivateRequest = (context, peerId, isVideo, historyLease.isScoped, authorization, ProcessInfo.processInfo.systemUptime)
         Queue.mainQueue().after(60.0, { [weak self, weak authorization] in
             guard let self, let authorization, self.pendingPrivateRequest?.authorization === authorization else { return }
             self.pendingPrivateRequest = nil
@@ -809,11 +847,13 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 let (presentationData, present, openSettings) = strongSelf.getDeviceAccessData()
                 
                 let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
+                    guard authorization.historyAdmission?() != false else { subscriber.putNext(false); subscriber.putCompletion(); return EmptyDisposable }
                     DeviceAccess.authorizeAccess(to: .microphone(.voiceCall), presentationData: presentationData, present: { c, a in
                         present(c, a)
                     }, openSettings: {
                         openSettings()
                     }, { value in
+                        guard authorization.historyAdmission?() != false else { subscriber.putNext(false); subscriber.putCompletion(); return }
                         if isVideo && value {
                             DeviceAccess.authorizeAccess(to: .camera(.videoCall), presentationData: presentationData, present: { c, a in
                                 present(c, a)
@@ -972,18 +1012,33 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 return self.startCall(context: context, peerId: peerId, isVideo: isVideo, internalId: internalId, bypassCallKit: bypassCallKit, authorization: authorization)
             }
         }
-        guard case .allowed = self.resolvedCallProxyRoute() else {
+        let admittedRoute = self.resolvedCallProxyRoute()
+        guard case .allowed = admittedRoute else {
             presentUnavailableCallProxy(context)
             return .single(false)
+        }
+        // The session manager can still be obtaining DH and the recipient after
+        // we promote the outgoing PresentationCall (which retires its UI lease).
+        // Keep only its exact authorized call alive across that transition.
+        let terminalHistoryAdmission: (() -> Bool)? = authorization?.historyAdmission.map { history in
+            return { [weak self, weak context] in
+                guard let self, let context, history(), self.resolvedCallProxyRoute() == admittedRoute else { return false }
+                if let current = self.currentCall, current.internalId == internalId {
+                    return current.context === context && current.peerId == peerId && current.mayBeginHistoryDial
+                }
+                return permits()
+            }
         }
         let (presentationData, present, openSettings) = self.getDeviceAccessData()
         
         let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
+            guard authorization?.historyAdmission?() != false else { subscriber.putNext(false); subscriber.putCompletion(); return EmptyDisposable }
             DeviceAccess.authorizeAccess(to: .microphone(.voiceCall), presentationData: presentationData, present: { c, a in
                 present(c, a)
             }, openSettings: {
                 openSettings()
             }, { value in
+                guard authorization?.historyAdmission?() != false else { subscriber.putNext(false); subscriber.putCompletion(); return }
                 if isVideo && value {
                     DeviceAccess.authorizeAccess(to: .camera(.videoCall), presentationData: presentationData, present: { c, a in
                         present(c, a)
@@ -1016,7 +1071,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             |> mapToSignal { areVideoCallsAvailable -> Signal<CallSessionInternalId?, NoError> in
                 guard permits() else { return .single(nil) }
                 let isVideoPossible: Bool = areVideoCallsAvailable
-                return context.account.callSessionManager.request(peerId: peerId, isVideo: isVideo, enableVideo: isVideoPossible, internalId: internalId)
+                return context.account.callSessionManager.request(peerId: peerId, isVideo: isVideo, enableVideo: isVideoPossible, internalId: internalId, historyAdmission: terminalHistoryAdmission)
                 |> map(Optional.init)
             }
             
@@ -1378,16 +1433,18 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         self.groupCallKindLookup.cancel()
     }
     
-    public func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool) -> JoinGroupCallManagerResult {
+    public func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult {
+        let historyLease = CallHistoryAdmissionLease(historyAdmission)
+        guard historyLease.permits() else { return .unavailable }
         let admittedRoute = self.resolvedCallProxyRoute()
         guard case let .allowed(proxy) = admittedRoute, !(initialCall.isStream == true && proxy != nil) else {
             presentUnavailableCallProxy(context)
             return .unavailable
         }
         if !endCurrentIfAny, let kind = self.currentManagedCallKind { return .alreadyInProgress(kind) }
-        let intent = ForegroundGroupCallIntent(context: context, manager: self)
+        let intent = ForegroundGroupCallIntent(context: context, manager: self, historyAdmission: historyLease)
         let begin: () -> Void = { [weak self] in
-            guard let self else {
+            guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                 return
             }
             // The call's media path is chosen at creation from its kind, so an unknown kind is asked for first.
@@ -1413,7 +1470,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
                 }
             }, completion: { [weak self] isStream in
-                guard let self, intent.isCurrent() else {
+                guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                     return
                 }
                 guard self.resolvedCallProxyRoute() == admittedRoute, !(isStream && proxy != nil) else {
@@ -1430,7 +1487,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 )
                 if let requestJoinAsPeerId = requestJoinAsPeerId, !isStream {
                     requestJoinAsPeerId({ [weak self] joinAsPeerId in
-                        guard let self, intent.isCurrent() else {
+                        guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                             return
                         }
                         self.startCallDisposable.set(self.startGroupCall(accountContext: context, peerId: peerId, invite: invite, joinAsPeerId: joinAsPeerId, initialCall: resolvedCall, admittedRoute: admittedRoute, intent: intent).startStrict())
@@ -1519,7 +1576,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             beginWithVideo: false,
             sharedAudioContext: nil,
             isRtmpStream: initialCall.isStream ?? false,
-            admittedRoute: admittedRoute
+            admittedRoute: admittedRoute, historyAdmission: intent.terminalHistoryAdmission
         ) else { return false }
         guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
             let _ = call.leave(terminateIfPossible: false)
@@ -1537,15 +1594,18 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         invitePeerIds: [EnginePeer.Id],
         endCurrentIfAny: Bool,
         unmuteByDefault: Bool,
+        historyAdmission: (() -> Bool)?,
         onAdmitted: (() -> Void)?
     ) -> JoinGroupCallManagerResult {
+        let historyLease = CallHistoryAdmissionLease(historyAdmission)
+        guard historyLease.permits() else { return .unavailable }
         let admittedRoute = self.resolvedCallProxyRoute()
         guard case .allowed = admittedRoute else {
             presentUnavailableCallProxy(accountContext)
             return .unavailable
         }
         if !endCurrentIfAny, let kind = self.currentManagedCallKind { return .alreadyInProgress(kind) }
-        let intent = ForegroundGroupCallIntent(context: accountContext, manager: self)
+        let intent = ForegroundGroupCallIntent(context: accountContext, manager: self, historyAdmission: historyLease)
         let createCall: (Bool) -> Void = { [weak self] unmuteByDefault in
             guard let self else {
                 return
@@ -1582,14 +1642,14 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     isConference: true,
                     beginWithVideo: beginWithVideo,
                     sharedAudioContext: nil,
-                    unmuteByDefault: unmuteByDefault, admittedRoute: admittedRoute
+                    unmuteByDefault: unmuteByDefault, admittedRoute: admittedRoute, historyAdmission: intent.terminalHistoryAdmission
                 ) else { return }
                 for peerId in invitePeerIds {
                     guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                         let _ = call.leave(terminateIfPossible: false)
                         return
                     }
-                    let _ = call.invitePeer(peerId, isVideo: beginWithVideo)
+                    let _ = call.invitePeer(peerId, isVideo: beginWithVideo, historyAdmission: intent.terminalHistoryAdmission)
                 }
                 guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                     let _ = call.leave(terminateIfPossible: false)
@@ -1613,6 +1673,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 if unmuteByDefault && DeviceAccess.isMicrophoneAccessAuthorized() != true {
                     let (presentationData, present, openSettings) = self.getDeviceAccessData()
                     let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
+                        guard historyLease.permits() else { subscriber.putNext(false); subscriber.putCompletion(); return EmptyDisposable }
                         DeviceAccess.authorizeAccess(to: .microphone(.voiceCall), presentationData: presentationData, present: { c, a in
                             present(c, a)
                         }, openSettings: {

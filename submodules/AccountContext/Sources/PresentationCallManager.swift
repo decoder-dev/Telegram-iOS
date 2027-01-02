@@ -604,6 +604,30 @@ public enum PresentationCurrentCall: Equatable {
 }
 
 public extension PresentationCallManager {
+    func replacementConsent(context: AccountContext) -> () -> Bool {
+        return self.replacementConsent(context: context, historyAdmission: nil)
+    }
+
+    func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool) -> (() -> Bool)? {
+        return self.claimConferenceCreation(context: context, stillConsented: stillConsented, historyAdmission: nil)
+    }
+
+    func deferCallUntilProxyPolicyLoads(context: AccountContext, _ action: @escaping () -> Void) -> Bool {
+        return self.deferCallUntilProxyPolicyLoads(context: context, historyAdmission: nil, action)
+    }
+
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {
+        return self.requestCall(context: context, peerId: peerId, isVideo: isVideo, endCurrentIfAny: endCurrentIfAny, historyAdmission: nil)
+    }
+
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool) -> JoinGroupCallManagerResult {
+        return self.joinGroupCall(context: context, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: initialCall, endCurrentIfAny: endCurrentIfAny, historyAdmission: nil)
+    }
+
+    func joinConferenceCall(accountContext: AccountContext, initialCall: EngineGroupCallDescription, reference: InternalGroupCallReference, beginWithVideo: Bool, invitePeerIds: [EnginePeer.Id], endCurrentIfAny: Bool, unmuteByDefault: Bool, onAdmitted: (() -> Void)?) -> JoinGroupCallManagerResult {
+        return self.joinConferenceCall(accountContext: accountContext, initialCall: initialCall, reference: reference, beginWithVideo: beginWithVideo, invitePeerIds: invitePeerIds, endCurrentIfAny: endCurrentIfAny, unmuteByDefault: unmuteByDefault, historyAdmission: nil, onAdmitted: onAdmitted)
+    }
+
     func joinConferenceCall(
         accountContext: AccountContext,
         initialCall: EngineGroupCallDescription,
@@ -621,7 +645,7 @@ public extension PresentationCallManager {
 
     /// For delayed UI actions (e.g. "Open call" after a link sheet), never replay a
     /// conference join for an account that is no longer the foreground owner.
-    func performWithReadyCallPolicy(context: AccountContext, _ action: @escaping (PresentationCallManager) -> Void) {
+    func performWithReadyCallPolicy(context: AccountContext, historyAdmission: (() -> Bool)? = nil, _ action: @escaping (PresentationCallManager) -> Void) {
         let run: () -> Void = { [weak self, weak context] in
             guard let self, let context else { return }
             let eligibility = combineLatest(queue: Queue.mainQueue(), context.sharedContext.activeAccountContexts, context.sharedContext.applicationBindings.applicationInForeground)
@@ -629,11 +653,11 @@ public extension PresentationCallManager {
             |> timeout(0.5, queue: .mainQueue(), alternate: .complete())
             let _ = eligibility.startStandalone(next: { [weak self, weak context] accounts, foreground in
                 guard let self, let context, foreground, accounts.primary === context,
-                      let current = context.sharedContext.callManager, current === self else { return }
+                      let current = context.sharedContext.callManager, current === self, historyAdmission?() != false else { return }
                 action(self)
             })
         }
-        if !self.deferCallUntilProxyPolicyLoads(context: context, run) {
+        if !self.deferCallUntilProxyPolicyLoads(context: context, historyAdmission: historyAdmission, run) {
             run()
         }
     }
@@ -647,16 +671,16 @@ public protocol PresentationCallManager: AnyObject {
 
     /// The proxy a call (1-1 or group) should actually dial, resolved at call-creation time.
     /// Main-queue guard for a deferred confirmation. It cannot consent to replacing a different call.
-    func replacementConsent(context: AccountContext) -> () -> Bool
+    func replacementConsent(context: AccountContext, historyAdmission: (() -> Bool)?) -> () -> Bool
     /// Reserve an authorized conference creation before its remote side effect.
-    func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool) -> (() -> Bool)?
+    func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool, historyAdmission: (() -> Bool)?) -> (() -> Bool)?
     var callProxyPolicyHasLoaded: Bool { get }
     var callProxyPolicyReady: Signal<Bool, NoError> { get }
     func resolvedCallProxyRoute() -> CallMediaProxyRoute
-    func deferCallUntilProxyPolicyLoads(context: AccountContext, _ action: @escaping () -> Void) -> Bool
+    func deferCallUntilProxyPolicyLoads(context: AccountContext, historyAdmission: (() -> Bool)?, _ action: @escaping () -> Void) -> Bool
 
-    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult
-    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool) -> JoinGroupCallManagerResult
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult
     func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult
 
     func joinConferenceCall(
@@ -667,6 +691,7 @@ public protocol PresentationCallManager: AnyObject {
         invitePeerIds: [EnginePeer.Id],
         endCurrentIfAny: Bool,
         unmuteByDefault: Bool,
+        historyAdmission: (() -> Bool)?,
         onAdmitted: (() -> Void)?
     ) -> JoinGroupCallManagerResult
 }

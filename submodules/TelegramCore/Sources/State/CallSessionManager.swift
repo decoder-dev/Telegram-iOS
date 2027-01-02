@@ -1405,12 +1405,12 @@ private final class CallSessionManagerContext {
         return (key, keyId, keyVisualHash)
     }
     
-    func request(peerId: PeerId, internalId: CallSessionInternalId, isVideo: Bool, enableVideo: Bool) -> CallSessionInternalId? {
+    func request(peerId: PeerId, internalId: CallSessionInternalId, isVideo: Bool, enableVideo: Bool, historyAdmission: (() -> Bool)?) -> CallSessionInternalId? {
         let aBytes = malloc(256)!
         let randomStatus = SecRandomCopyBytes(nil, 256, aBytes.assumingMemoryBound(to: UInt8.self))
         let a = Data(bytesNoCopy: aBytes, count: 256, deallocator: .free)
         if randomStatus == 0 {
-            self.contexts[internalId] = CallSessionContext(peerId: peerId, isOutgoing: true, type: isVideo ? .video : .audio, isVideoPossible: enableVideo || isVideo, state: .requesting(a: a, disposable: (requestCallSession(postbox: self.postbox, network: self.network, peerId: peerId, a: a, maxLayer: self.maxLayer, versions: self.filteredVersions(enableVideo: true), isVideo: isVideo) |> deliverOn(queue)).start(next: { [weak self] result in
+            self.contexts[internalId] = CallSessionContext(peerId: peerId, isOutgoing: true, type: isVideo ? .video : .audio, isVideoPossible: enableVideo || isVideo, state: .requesting(a: a, disposable: (requestCallSession(postbox: self.postbox, network: self.network, peerId: peerId, a: a, maxLayer: self.maxLayer, versions: self.filteredVersions(enableVideo: true), isVideo: isVideo, historyAdmission: historyAdmission) |> deliverOn(queue)).start(next: { [weak self] result in
                 if let strongSelf = self, let context = strongSelf.contexts[internalId] {
                     if case .requesting = context.state {
                         switch result {
@@ -1524,12 +1524,12 @@ public final class CallSessionManager {
         }
     }
     
-    public func request(peerId: PeerId, isVideo: Bool, enableVideo: Bool, internalId: CallSessionInternalId = CallSessionInternalId()) -> Signal<CallSessionInternalId, NoError> {
+    public func request(peerId: PeerId, isVideo: Bool, enableVideo: Bool, internalId: CallSessionInternalId = CallSessionInternalId(), historyAdmission: (() -> Bool)? = nil) -> Signal<CallSessionInternalId, NoError> {
         return Signal { [weak self] subscriber in
             let disposable = MetaDisposable()
             
             self?.withContext { context in
-                if let internalId = context.request(peerId: peerId, internalId: internalId, isVideo: isVideo, enableVideo: enableVideo) {
+                if let internalId = context.request(peerId: peerId, internalId: internalId, isVideo: isVideo, enableVideo: enableVideo, historyAdmission: historyAdmission) {
                     subscriber.putNext(internalId)
                     subscriber.putCompletion()
                 }
@@ -1681,7 +1681,21 @@ private enum RequestCallSessionResult {
     case failed(CallSessionError)
 }
 
-private func requestCallSession(postbox: Postbox, network: Network, peerId: PeerId, a: Data, maxLayer: Int32, versions: [String], isVideo: Bool) -> Signal<RequestCallSessionResult, NoError> {
+/// History taps can be revoked during Postbox/DH/recipient work. Evaluate the
+/// main-confined receipt immediately before subscribing to the actual request,
+/// not on a database/network queue and not at signal construction. Existing
+/// calls with no history receipt keep their original scheduler and behavior.
+func callHistoryAuthorizedEffect<T, E>(admission: (() -> Bool)?, denied: Signal<T, E>, operation: @escaping () -> Signal<T, E>) -> Signal<T, E> {
+    guard let admission else { return operation() }
+    return Signal<Void, E>.single(())
+    |> deliverOnMainQueue
+    |> mapToSignal { _ -> Signal<T, E> in
+        guard admission() else { return denied }
+        return operation()
+    }
+}
+
+private func requestCallSession(postbox: Postbox, network: Network, peerId: PeerId, a: Data, maxLayer: Int32, versions: [String], isVideo: Bool, historyAdmission: (() -> Bool)?) -> Signal<RequestCallSessionResult, NoError> {
     return validatedEncryptionConfig(postbox: postbox, network: network)
     |> mapToSignal { config -> Signal<RequestCallSessionResult, NoError> in
         return postbox.transaction { transaction -> Signal<RequestCallSessionResult, NoError> in
@@ -1702,35 +1716,37 @@ private func requestCallSession(postbox: Postbox, network: Network, peerId: Peer
                     callFlags |= 1 << 0
                 }
                 
-                return network.request(Api.functions.phone.requestCall(flags: callFlags, userId: inputUser, randomId: Int32(bitPattern: arc4random()), gAHash: Buffer(data: gAHash), protocol: .phoneCallProtocol(.init(flags: (1 << 0) | (1 << 1), minLayer: minLayer, maxLayer: maxLayer, libraryVersions: versions))))
-                |> map { result -> RequestCallSessionResult in
-                    switch result {
-                        case let .phoneCall(phoneCallData):
-                            let (phoneCall, _) = (phoneCallData.phoneCall, phoneCallData.users)
-                            switch phoneCall {
-                                case let .phoneCallRequested(phoneCallRequestedData):
-                                    let (id, accessHash) = (phoneCallRequestedData.id, phoneCallRequestedData.accessHash)
-                                    return .success(id: id, accessHash: accessHash, config: config, gA: ga, remoteConfirmationTimestamp: nil)
-                                case let .phoneCallWaiting(phoneCallWaitingData):
-                                    let (id, accessHash, receiveDate) = (phoneCallWaitingData.id, phoneCallWaitingData.accessHash, phoneCallWaitingData.receiveDate)
-                                    return .success(id: id, accessHash: accessHash, config: config, gA: ga, remoteConfirmationTimestamp: receiveDate)
-                                default:
-                                    return .failed(.generic)
-                            }
+                return callHistoryAuthorizedEffect(admission: historyAdmission, denied: .single(.failed(.generic))) {
+                    return network.request(Api.functions.phone.requestCall(flags: callFlags, userId: inputUser, randomId: Int32(bitPattern: arc4random()), gAHash: Buffer(data: gAHash), protocol: .phoneCallProtocol(.init(flags: (1 << 0) | (1 << 1), minLayer: minLayer, maxLayer: maxLayer, libraryVersions: versions))))
+                    |> map { result -> RequestCallSessionResult in
+                        switch result {
+                            case let .phoneCall(phoneCallData):
+                                let (phoneCall, _) = (phoneCallData.phoneCall, phoneCallData.users)
+                                switch phoneCall {
+                                    case let .phoneCallRequested(phoneCallRequestedData):
+                                        let (id, accessHash) = (phoneCallRequestedData.id, phoneCallRequestedData.accessHash)
+                                        return .success(id: id, accessHash: accessHash, config: config, gA: ga, remoteConfirmationTimestamp: nil)
+                                    case let .phoneCallWaiting(phoneCallWaitingData):
+                                        let (id, accessHash, receiveDate) = (phoneCallWaitingData.id, phoneCallWaitingData.accessHash, phoneCallWaitingData.receiveDate)
+                                        return .success(id: id, accessHash: accessHash, config: config, gA: ga, remoteConfirmationTimestamp: receiveDate)
+                                    default:
+                                        return .failed(.generic)
+                                }
+                        }
                     }
-                }
-                |> `catch` { error -> Signal<RequestCallSessionResult, NoError> in
-                    switch error.errorDescription {
-                        case "PARTICIPANT_VERSION_OUTDATED":
-                            return .single(.failed(.notSupportedByPeer(isVideo: isVideo)))
-                        case "USER_PRIVACY_RESTRICTED":
-                            return .single(.failed(.privacyRestricted))
-                        default:
-                            if error.errorCode == 406 {
-                                return .single(.failed(.serverProvided(text: error.errorDescription)))
-                            } else {
-                                return .single(.failed(.generic))
-                            }
+                    |> `catch` { error -> Signal<RequestCallSessionResult, NoError> in
+                        switch error.errorDescription {
+                            case "PARTICIPANT_VERSION_OUTDATED":
+                                return .single(.failed(.notSupportedByPeer(isVideo: isVideo)))
+                            case "USER_PRIVACY_RESTRICTED":
+                                return .single(.failed(.privacyRestricted))
+                            default:
+                                if error.errorCode == 406 {
+                                    return .single(.failed(.serverProvided(text: error.errorDescription)))
+                                } else {
+                                    return .single(.failed(.generic))
+                                }
+                        }
                     }
                 }
             } else {

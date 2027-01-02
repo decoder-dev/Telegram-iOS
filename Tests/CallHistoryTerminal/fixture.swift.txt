@@ -1,0 +1,144 @@
+import Foundation
+// Linux Foundation compatibility; actual timing control uses SwiftSignalKit.
+func CFAbsoluteTimeGetCurrent() -> Double { Date.timeIntervalSinceReferenceDate }
+// Test doubles only for app owner/account types and the effect, not the production
+// Signal implementation, lease, foreground intent, or protocol wrappers.
+public typealias EngineGroupCallDescription = Int
+public typealias InternalGroupCallReference = Int
+public enum EnginePeer { public typealias Id = Int }
+public enum RequestCallResult { case requested }
+public enum JoinGroupCallManagerResult { case joined }
+public enum RequestScheduleGroupCallResult { case success }
+public enum CallMediaProxyRoute { case allowed }
+public final class ViewController {}
+public final class PresentationCall {}
+public final class VideoChatCall {}
+public struct Accounts: Equatable { let primary: AccountContext?; public static func ==(l: Self, r: Self) -> Bool { l.primary === r.primary } }
+public final class ApplicationBindings {
+    let foreground = ValuePromise<Bool>(true)
+    var applicationInForeground: Signal<Bool, NoError> { foreground.get() }
+}
+public final class SharedContext {
+    weak var callManager: PresentationCallManager?
+    let owner = ValuePromise<Accounts>(Accounts(primary:nil))
+    var activeAccountContexts: Signal<Accounts, NoError> { owner.get() }
+    let applicationBindings = ApplicationBindings()
+}
+public final class AccountContext {
+    let sharedContext = SharedContext()
+}
+// @@INTENT
+// @@PROTOCOL
+// @@AUTH
+// @@EFFECT
+final class Manager: PresentationCallManager {
+    var scopes: [Bool] = []
+    let currentCallSignal: Signal<PresentationCall?, NoError> = .single(nil)
+    let currentGroupCallSignal: Signal<VideoChatCall?, NoError> = .single(nil)
+    let hasActiveCall=false, hasActiveGroupCall=false, callProxyPolicyHasLoaded=true
+    let callProxyPolicyReady: Signal<Bool,NoError> = .single(true)
+    func resolvedCallProxyRoute() -> CallMediaProxyRoute { .allowed }
+    func replacementConsent(context: AccountContext, historyAdmission: (() -> Bool)?) -> () -> Bool {
+        scopes.append(historyAdmission != nil); return { historyAdmission?() != false }
+    }
+    func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool, historyAdmission: (() -> Bool)?) -> (() -> Bool)? {
+        scopes.append(historyAdmission != nil); return stillConsented() ? { historyAdmission?() != false } : nil
+    }
+    func deferCallUntilProxyPolicyLoads(context: AccountContext, historyAdmission: (() -> Bool)?, _ action: @escaping () -> Void) -> Bool { scopes.append(historyAdmission != nil); return false }
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult { scopes.append(historyAdmission != nil); return .requested }
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
+    func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult { .success }
+    func joinConferenceCall(accountContext: AccountContext, initialCall: EngineGroupCallDescription, reference: InternalGroupCallReference, beginWithVideo: Bool, invitePeerIds: [EnginePeer.Id], endCurrentIfAny: Bool, unmuteByDefault: Bool, historyAdmission: (() -> Bool)?, onAdmitted: (() -> Void)?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
+}
+var checks=0
+func check(_ value: @autoclosure () -> Bool, _ label: String) {
+    precondition(value(), label); checks += 1
+}
+func drain(_ condition: () -> Bool) {
+    let expiry=Date().addingTimeInterval(4)
+    while !condition() && Date() < expiry { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(condition(), "timed out")
+}
+let owner=AccountContext(), manager=Manager()
+owner.sharedContext.callManager=manager
+owner.sharedContext.owner.set(Accounts(primary:owner))
+let api: PresentationCallManager = manager
+_ = api.replacementConsent(context: owner)
+_ = api.claimConferenceCreation(context:owner,stillConsented:{true})
+_ = api.deferCallUntilProxyPolicyLoads(context:owner,{})
+_ = api.requestCall(context:owner,peerId:1,isVideo:false,endCurrentIfAny:false)
+_ = api.joinGroupCall(context:owner,peerId:1,invite:nil,requestJoinAsPeerId:nil,initialCall:2,endCurrentIfAny:false)
+_ = api.joinConferenceCall(accountContext:owner,initialCall:1,reference:2,beginWithVideo:false,invitePeerIds:[],endCurrentIfAny:false,unmuteByDefault:false)
+_ = api.joinConferenceCall(accountContext:owner,initialCall:1,reference:2,beginWithVideo:false,invitePeerIds:[],endCurrentIfAny:false,unmuteByDefault:false,onAdmitted:nil)
+check(manager.scopes == Array(repeating:false,count:7),"all old API wrappers dispatch with nil history")
+_ = api.requestCall(context:owner,peerId:1,isVideo:false,endCurrentIfAny:false,historyAdmission:{true})
+_ = api.joinGroupCall(context:owner,peerId:1,invite:nil,requestJoinAsPeerId:nil,initialCall:2,endCurrentIfAny:false,historyAdmission:{true})
+_ = api.joinConferenceCall(accountContext:owner,initialCall:1,reference:2,beginWithVideo:false,invitePeerIds:[],endCurrentIfAny:false,unmuteByDefault:false,historyAdmission:{true},onAdmitted:nil)
+check(manager.scopes.suffix(3).allSatisfy{$0},"all scoped forms dispatch to actual requirements")
+let ordinary=CallHistoryAdmissionLease(nil)
+check(!ordinary.isScoped && ordinary.terminalPredicate==nil && ordinary.permits(),"ordinary no gate")
+var allowed=true, reads=0
+let lease=CallHistoryAdmissionLease({ precondition(Thread.isMainThread); reads += 1; return allowed })
+private let intent=ForegroundGroupCallIntent(context:owner,manager:manager,historyAdmission:lease)
+drain { intent.isCurrent() }
+check(intent.terminalHistoryAdmission?()==true,"exact live foreground intent")
+var confirmation:Bool?
+let d=intent.confirmed().start(next:{confirmation=$0})
+drain { confirmation != nil }
+check(confirmation==true,"actual confirmation gate")
+let scopedAuth=CallKitOutgoingAuthorization(historyAdmission:lease.terminalPredicate,check:{_ in intent.isCurrent()},invalidate:{intent.cancel()})
+check(scopedAuth.permits() && scopedAuth.historyAdmission?()==true,"private authorization carries same lease")
+allowed=false; check(!intent.isCurrent() && !scopedAuth.permits() && scopedAuth.historyAdmission?()==false,"revoked row blocks intent and provider")
+allowed=true; check(!intent.isCurrent() && !scopedAuth.permits() && scopedAuth.historyAdmission?()==false,"denial is terminal even if later predicate returns true")
+d.dispose()
+private let independent=ForegroundGroupCallIntent(context:owner,manager:manager)
+drain { independent.isCurrent() }
+check(independent.terminalHistoryAdmission==nil,"ordinary intent not contaminated")
+let before=reads
+let background=DispatchSemaphore(value:0)
+let safe=CallHistoryAdmissionLease({ precondition(Thread.isMainThread); reads+=1;return true})
+DispatchQueue.global().async { precondition(!safe.permits()); background.signal() }
+precondition(background.wait(timeout:.now()+2) == .success)
+check(reads==before && safe.permits(),"off-main origin never evaluated, fresh main check works")
+var ordinaryEffects=0
+let ordinaryOperation: Signal<Int,NoError> = callHistoryAuthorizedEffect(admission:nil,denied:.single(-1),operation:{ordinaryEffects+=1;return .single(1)})
+check(ordinaryEffects==1,"ordinary original eager construction retained")
+var ordinaryResult:Int?
+let od=ordinaryOperation.start(next:{ordinaryResult=$0})
+check(ordinaryResult==1,"ordinary operation succeeds");od.dispose()
+var permission=true, effects=0, scheduledReads=0
+let finalLease=CallHistoryAdmissionLease({precondition(Thread.isMainThread); scheduledReads+=1;return permission})
+let prepared: Signal<Int,NoError>=callHistoryAuthorizedEffect(admission:finalLease.terminalPredicate,denied:.single(-1),operation:{precondition(Thread.isMainThread);effects+=1;return .single(1)})
+check(effects==0 && scheduledReads==0,"scoped RPC constructed lazily")
+let result=Atomic<Int?>(value:nil)
+let completed=Atomic<Bool>(value:false)
+DispatchQueue.global().async { _=prepared.startStandalone(next:{ _=result.swap($0) },completed:{_=completed.swap(true)}) }
+drain { completed.with{$0} }
+check(result.with{$0}==1 && effects==1 && scheduledReads==1,"real Signal queue hop rechecks on main then dispatches")
+let blocked=CallHistoryAdmissionLease({precondition(Thread.isMainThread);return permission})
+let queueWait=DispatchSemaphore(value:0)
+let finished=Atomic<Bool>(value:false), networkValue=Atomic<Int?>(value:nil)
+let deferred=Signal<Int,NoError>{ subscriber in
+    DispatchQueue.global().async { queueWait.wait(); subscriber.putNext(1); subscriber.putCompletion() }
+    return EmptyDisposable
+} |> mapToSignal { _ in
+    callHistoryAuthorizedEffect(admission:blocked.terminalPredicate,denied:.single(-1),operation:{effects+=1;return .single(2)})
+}
+let pd=deferred.start(next:{_=networkValue.swap($0)},completed:{_=finished.swap(true)})
+permission=false; queueWait.signal()
+drain { finished.with{$0} }
+check(networkValue.with{$0} == -1 && effects==1,"Postbox/DH wait revoked before true effect; no dispatch")
+permission=true
+let retry=callHistoryAuthorizedEffect(admission:blocked.terminalPredicate,denied:Signal<Int,NoError>.single(-1),operation:{effects+=1;return .single(3)})
+var retryValue:Int?; let rd=retry.start(next:{retryValue=$0});drain{retryValue != nil}
+check(retryValue == -1 && effects==1,"same denied receipt cannot replay")
+pd.dispose();rd.dispose()
+var sendAllowed=true, dispatched:[Int]=[]
+let inviteLease=CallHistoryAdmissionLease({sendAllowed})
+func invite(_ id:Int)->Signal<Int,NoError> { callHistoryAuthorizedEffect(admission:inviteLease.terminalPredicate,denied:.single(-id),operation:{dispatched.append(id);if id==1{sendAllowed=false};return .single(id)}) }
+var inviteResults:[Int]=[];var allDone=false
+let ids=(invite(1) |> then(invite(2))).start(next:{inviteResults.append($0)},completed:{allDone=true})
+drain{allDone}
+check(dispatched == [1] && inviteResults == [1,-2],"only originally admitted invite dispatched; later invite independently checked")
+ids.dispose()
+print("PASS \(checks) exact production lease/foreground/protocol/terminal-Signal checks; synthetic owner/transport, no live call")

@@ -20,9 +20,11 @@ final class CallKitOutgoingAuthorization {
     private var invalidated = false
     private var systemCallId: UUID?
     let isUIIntent: Bool
+    let historyAdmission: (() -> Bool)?
 
-    init(isUIIntent: Bool = true, check: @escaping (UUID?) -> Bool, invalidate: @escaping () -> Void) {
+    init(isUIIntent: Bool = true, historyAdmission: (() -> Bool)? = nil, check: @escaping (UUID?) -> Bool, invalidate: @escaping () -> Void) {
         self.isUIIntent = isUIIntent
+        self.historyAdmission = historyAdmission
         self.check = check
         self.invalidateImpl = invalidate
     }
@@ -128,7 +130,7 @@ public final class CallKitIntegration {
         guard authorization?.permits() ?? true,
               sharedProviderDelegate?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, isVideo: isVideo, displayTitle: displayTitle, authorization: authorization, failed: failed) == true else { return }
         // A hidden account's calls must not turn up in Siri suggestions.
-        if HiddenAccountsSession.shared.state.owners[context.account.id.int64] == nil {
+        if authorization?.historyAdmission?() != false, HiddenAccountsSession.shared.state.owners[context.account.id.int64] == nil {
             self.donateIntent(accountId: context.account.id.int64, peerId: peerId, displayTitle: displayTitle, localContactId: localContactId)
         }
     }

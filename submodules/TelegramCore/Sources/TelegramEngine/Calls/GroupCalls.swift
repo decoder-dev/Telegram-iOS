@@ -652,7 +652,7 @@ public class JoinGroupCallE2E {
     }
 }
 
-func _internal_joinGroupCall(account: Account, peerId: PeerId?, joinAs: PeerId?, callId: Int64, reference: InternalGroupCallReference, isStream: Bool, streamPeerId: PeerId?, preferMuted: Bool, joinPayload: String, peerAdminIds: Signal<[PeerId], NoError>, inviteHash: String? = nil, generateE2E: ((Data?) -> JoinGroupCallE2E?)?) -> Signal<JoinGroupCallResult, JoinGroupCallError> {
+func _internal_joinGroupCall(account: Account, peerId: PeerId?, joinAs: PeerId?, callId: Int64, reference: InternalGroupCallReference, isStream: Bool, streamPeerId: PeerId?, preferMuted: Bool, joinPayload: String, peerAdminIds: Signal<[PeerId], NoError>, inviteHash: String? = nil, generateE2E: ((Data?) -> JoinGroupCallE2E?)?, historyAdmission: (() -> Bool)? = nil) -> Signal<JoinGroupCallResult, JoinGroupCallError> {
     enum InternalJoinError {
         case error(JoinGroupCallError)
         case restart
@@ -700,53 +700,55 @@ func _internal_joinGroupCall(account: Account, peerId: PeerId?, joinAs: PeerId?,
                 flags |= (1 << 3)
             }
             
-            let joinRequest = account.network.request(Api.functions.phone.joinGroupCall(flags: flags, call: reference.apiInputGroupCall, joinAs: inputJoinAs, inviteHash: inviteHash, publicKey: e2eData?.publicKey.value, block: (e2eData?.block).flatMap({ Buffer.init(data: $0) }), params: .dataJSON(.init(data: joinPayload))))
-            |> `catch` { error -> Signal<Api.Updates, InternalJoinError> in
-                if error.errorDescription == "GROUPCALL_ANONYMOUS_FORBIDDEN" {
-                    return .fail(.error(.anonymousNotAllowed))
-                } else if error.errorDescription == "GROUPCALL_PARTICIPANTS_TOO_MUCH" {
-                    return .fail(.error(.tooManyParticipants))
-                } else if error.errorDescription == "JOIN_AS_PEER_INVALID" {
-                    if let peerId {
-                        let _ = (account.postbox.transaction { transaction -> Void in
-                            transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-                                if let current = current as? CachedChannelData {
-                                    return current.withUpdatedCallJoinPeerId(nil)
-                                } else if let current = current as? CachedGroupData {
-                                    return current.withUpdatedCallJoinPeerId(nil)
-                                } else {
-                                    return current
-                                }
-                            })
-                        }).start()
-                    }
-                    
-                    return .fail(.error(.invalidJoinAsPeer))
-                } else if error.errorDescription == "GROUPCALL_INVALID" {
-                    return account.postbox.transaction { transaction -> Signal<Api.Updates, InternalJoinError> in
+            let joinRequest: Signal<Api.Updates, InternalJoinError> = callHistoryAuthorizedEffect(admission: historyAdmission, denied: .fail(.error(.generic))) {
+                return account.network.request(Api.functions.phone.joinGroupCall(flags: flags, call: reference.apiInputGroupCall, joinAs: inputJoinAs, inviteHash: inviteHash, publicKey: e2eData?.publicKey.value, block: (e2eData?.block).flatMap({ Buffer.init(data: $0) }), params: .dataJSON(.init(data: joinPayload))))
+                |> `catch` { error -> Signal<Api.Updates, InternalJoinError> in
+                    if error.errorDescription == "GROUPCALL_ANONYMOUS_FORBIDDEN" {
+                        return .fail(.error(.anonymousNotAllowed))
+                    } else if error.errorDescription == "GROUPCALL_PARTICIPANTS_TOO_MUCH" {
+                        return .fail(.error(.tooManyParticipants))
+                    } else if error.errorDescription == "JOIN_AS_PEER_INVALID" {
                         if let peerId {
-                            transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-                                if let current = current as? CachedGroupData {
-                                    if current.activeCall?.id == callId {
-                                        return current.withUpdatedActiveCall(nil)
+                            let _ = (account.postbox.transaction { transaction -> Void in
+                                transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+                                    if let current = current as? CachedChannelData {
+                                        return current.withUpdatedCallJoinPeerId(nil)
+                                    } else if let current = current as? CachedGroupData {
+                                        return current.withUpdatedCallJoinPeerId(nil)
+                                    } else {
+                                        return current
                                     }
-                                } else if let current = current as? CachedChannelData {
-                                    if current.activeCall?.id == callId {
-                                        return current.withUpdatedActiveCall(nil)
-                                    }
-                                }
-                                return current
-                            })
+                                })
+                            }).start()
                         }
+
+                        return .fail(.error(.invalidJoinAsPeer))
+                    } else if error.errorDescription == "GROUPCALL_INVALID" {
+                        return account.postbox.transaction { transaction -> Signal<Api.Updates, InternalJoinError> in
+                            if let peerId {
+                                transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+                                    if let current = current as? CachedGroupData {
+                                        if current.activeCall?.id == callId {
+                                            return current.withUpdatedActiveCall(nil)
+                                        }
+                                    } else if let current = current as? CachedChannelData {
+                                        if current.activeCall?.id == callId {
+                                            return current.withUpdatedActiveCall(nil)
+                                        }
+                                    }
+                                    return current
+                                })
+                            }
                         
+                            return .fail(.error(.generic))
+                        }
+                        |> castError(InternalJoinError.self)
+                        |> switchToLatest
+                    } else if error.errorDescription.hasPrefix("CONF_WRITE_CHAIN_INVALID") {
+                        return .fail(.restart)
+                    } else {
                         return .fail(.error(.generic))
                     }
-                    |> castError(InternalJoinError.self)
-                    |> switchToLatest
-                } else if error.errorDescription.hasPrefix("CONF_WRITE_CHAIN_INVALID") {
-                    return .fail(.restart)
-                } else {
-                    return .fail(.error(.generic))
                 }
             }
             
@@ -975,7 +977,7 @@ public enum InviteConferenceCallParticipantError {
     case privacy(peer: EnginePeer?)
 }
 
-func _internal_inviteConferenceCallParticipant(account: Account, reference: InternalGroupCallReference, peerId: EnginePeer.Id, isVideo: Bool) -> Signal<MessageId, InviteConferenceCallParticipantError> {
+func _internal_inviteConferenceCallParticipant(account: Account, reference: InternalGroupCallReference, peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: (() -> Bool)? = nil) -> Signal<MessageId, InviteConferenceCallParticipantError> {
     return account.postbox.transaction { transaction -> Api.InputUser? in
         return transaction.getPeer(peerId).flatMap(apiInputUser)
     }
@@ -989,28 +991,30 @@ func _internal_inviteConferenceCallParticipant(account: Account, reference: Inte
         if isVideo {
             flags |= 1 << 0
         }
-        return account.network.request(Api.functions.phone.inviteConferenceCallParticipant(flags: flags, call: reference.apiInputGroupCall, userId: inputPeer))
-        |> map(Optional.init)
-        |> `catch` { error -> Signal<Api.Updates?, InviteConferenceCallParticipantError> in
-            if error.errorDescription == "USER_PRIVACY_RESTRICTED" {
-                return account.postbox.transaction { transaction -> InviteConferenceCallParticipantError in
-                    return .privacy(peer: transaction.getPeer(peerId).flatMap(EnginePeer.init))
+        return callHistoryAuthorizedEffect(admission: historyAdmission, denied: .fail(.generic)) {
+            return account.network.request(Api.functions.phone.inviteConferenceCallParticipant(flags: flags, call: reference.apiInputGroupCall, userId: inputPeer))
+            |> map(Optional.init)
+            |> `catch` { error -> Signal<Api.Updates?, InviteConferenceCallParticipantError> in
+                if error.errorDescription == "USER_PRIVACY_RESTRICTED" {
+                    return account.postbox.transaction { transaction -> InviteConferenceCallParticipantError in
+                        return .privacy(peer: transaction.getPeer(peerId).flatMap(EnginePeer.init))
+                    }
+                    |> castError(InviteConferenceCallParticipantError.self)
+                    |> mapToSignal { error -> Signal<Api.Updates?, InviteConferenceCallParticipantError> in
+                        return .fail(error)
+                    }
                 }
-                |> castError(InviteConferenceCallParticipantError.self)
-                |> mapToSignal { error -> Signal<Api.Updates?, InviteConferenceCallParticipantError> in
-                    return .fail(error)
-                }
+                return .fail(.generic)
             }
-            return .fail(.generic)
-        }
-        |> mapToSignal { result -> Signal<MessageId, InviteConferenceCallParticipantError> in
-            if let result {
-                account.stateManager.addUpdates(result)
-                if let message = result.messageIds.first {
-                    return .single(message)
+            |> mapToSignal { result -> Signal<MessageId, InviteConferenceCallParticipantError> in
+                if let result {
+                    account.stateManager.addUpdates(result)
+                    if let message = result.messageIds.first {
+                        return .single(message)
+                    }
                 }
+                return .fail(.generic)
             }
-            return .fail(.generic)
         }
     }
 }

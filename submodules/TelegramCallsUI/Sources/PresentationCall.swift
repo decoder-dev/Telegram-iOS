@@ -61,6 +61,10 @@ public final class PresentationCallImpl: PresentationCall {
     private var didDropCall = false
     private var userEndedCall = false
     private var receivedAnswerSubmitted = false
+    var mayBeginHistoryDial: Bool {
+        return self.isOutgoing && !self.userEndedCall && !self.isMovedToConference
+    }
+
     var mayAcknowledgeSystemAnswer: Bool {
         guard isIntegratedWithCallKit, !isOutgoing, !isMovedToConference, !userEndedCall, let sessionState else { return false }
         switch sessionState.state {

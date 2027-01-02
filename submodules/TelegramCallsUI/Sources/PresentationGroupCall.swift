@@ -231,9 +231,9 @@ private final class PendingConferenceInvitationContext {
     private var hadMessage: Bool = false
     private var didNotifyEnded: Bool = false
     
-    init(engine: TelegramEngine, reference: InternalGroupCallReference, peerId: PeerId, isVideo: Bool, onStateUpdated: @escaping (State) -> Void, onEnded: @escaping (Bool) -> Void, onError: @escaping (InvitationError) -> Void) {
+    init(engine: TelegramEngine, reference: InternalGroupCallReference, peerId: PeerId, isVideo: Bool, historyAdmission: (() -> Bool)?, onStateUpdated: @escaping (State) -> Void, onEnded: @escaping (Bool) -> Void, onError: @escaping (InvitationError) -> Void) {
         self.engine = engine
-        self.requestDisposable = ((engine.calls.inviteConferenceCallParticipant(reference: reference, peerId: peerId, isVideo: isVideo) |> deliverOnMainQueue).startStrict(next: { [weak self] messageId in
+        self.requestDisposable = ((engine.calls.inviteConferenceCallParticipant(reference: reference, peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission) |> deliverOnMainQueue).startStrict(next: { [weak self] messageId in
             guard let self else {
                 return
             }
@@ -319,7 +319,7 @@ private final class PendingConferenceInvitationContext {
             default:
                 mappedError = .generic
             }
-            onError(mappedError)
+            if historyAdmission?() != false { onError(mappedError) }
         }))
     }
     
@@ -851,6 +851,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private let sharedAudioContext: SharedCallAudioContext?
     
     public let isConference: Bool
+    // Only the initial join retains a history-row receipt; established calls
+    // reconnect normally regardless of later history rendering or navigation.
+    private var initialHistoryAdmission: (() -> Bool)?
     private let beginWithVideo: Bool
     
     private let conferenceSourceId: CallSessionInternalId?
@@ -905,8 +908,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         sharedAudioContext: SharedCallAudioContext?,
         unmuteByDefault: Bool? = nil,
         isRtmpStream: Bool = false,
-        admittedRoute: CallMediaProxyRoute? = nil
+        admittedRoute: CallMediaProxyRoute? = nil,
+        historyAdmission: (() -> Bool)? = nil
     ) {
+        guard historyAdmission?() != false else { return nil }
+        self.initialHistoryAdmission = historyAdmission
         let route = accountContext.sharedContext.callManager?.resolvedCallProxyRoute() ?? .unavailable
         guard case let .allowed(callProxy) = route, admittedRoute == nil || admittedRoute == route,
               !(isRtmpStream && callProxy != nil) else {
@@ -2166,7 +2172,13 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 }
 
                 self.currentLocalSsrc = ssrc
-                
+                let terminalHistoryAdmission: (() -> Bool)? = self.initialHistoryAdmission.map { _ in
+                    return { [weak self] in
+                        guard let self else { return false }
+                        return self.initialHistoryAdmission?() != false
+                            && self.accountContext.sharedContext.callManager?.resolvedCallProxyRoute() == self.callProxyRoute
+                    }
+                }
                 self.requestDisposable.set((self.accountContext.engine.calls.joinGroupCall(
                     peerId: self.peerId,
                     joinAs: self.joinAsPeerId,
@@ -2178,7 +2190,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     joinPayload: joinPayload,
                     peerAdminIds: peerAdminIds,
                     inviteHash: self.invite,
-                    generateE2E: generateE2EData
+                    generateE2E: generateE2EData, historyAdmission: terminalHistoryAdmission
                 )
                 |> deliverOnMainQueue).start(next: { [weak self] joinCallResult in
                     guard let self else {
@@ -2186,6 +2198,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
                     
                     guard self.admitOriginalMediaRoute() else { return }
+                    // This operation was already admitted at its RPC subscription.
+                    self.initialHistoryAdmission = nil
                     // A normal voice chat may negotiate a listener/broadcast mode after
                     // joining. Its parts are fetched by TelegramEngine, not the call socket
                     // factory. It must not become an alternate path for protected media.
@@ -4134,6 +4148,17 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func invitePeer(_ peerId: PeerId, isVideo: Bool) -> Bool {
+        return self.invitePeer(peerId, isVideo: isVideo, historyAdmission: nil)
+    }
+
+    func invitePeer(_ peerId: PeerId, isVideo: Bool, historyAdmission: (() -> Bool)?) -> Bool {
+        guard historyAdmission?() != false else { return false }
+        let terminalHistoryAdmission: (() -> Bool)? = historyAdmission.map { admission in
+            return { [weak self] in
+                guard let self else { return false }
+                return admission() && self.accountContext.sharedContext.callManager?.resolvedCallProxyRoute() == self.callProxyRoute
+            }
+        }
         if self.isConference {
             guard let initialCall = self.initialCall else {
                 return false
@@ -4150,6 +4175,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 reference: initialCall.reference,
                 peerId: peerId,
                 isVideo: isVideo,
+                historyAdmission: terminalHistoryAdmission,
                 onStateUpdated: { state in
                     onStateUpdated?(state)
                 },
