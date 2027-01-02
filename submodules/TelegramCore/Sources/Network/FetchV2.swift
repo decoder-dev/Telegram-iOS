@@ -43,6 +43,78 @@ final class FetchV2FileReferenceCache {
     }
 }
 
+/// Account-scoped admission for repeated server-rejected photo references. A fresh
+/// reference, different origin, or explicit elevated demand is never held by an
+/// earlier failure. Only idle backoff state is retained; no media or message objects.
+final class FetchV2PhotoReferenceRetry {
+    enum Origin: Hashable {
+        case message(MessageId)
+        case story(PeerReference, Int32)
+        case webPage(WebpageReference)
+        case avatar(PeerReference)
+        case avatarList(PeerReference)
+        case messageAuthorAvatar(MessageId)
+    }
+
+    struct Key: Hashable {
+        let resourceId: String
+        let origin: Origin
+        let accessHash: Int64
+        let reference: Data?
+    }
+
+    struct AttemptBudget {
+        private var attemptedKeys = Set<Key>()
+        private var count = 0
+
+        mutating func begin(_ key: Key?) -> Bool {
+            guard self.count < 3 else { return false }
+            if let key, !self.attemptedKeys.insert(key).inserted { return false }
+            self.count += 1
+            return true
+        }
+    }
+
+    private struct Entry {
+        let failures: Int
+        let retryAt: TimeInterval
+        let lastFailure: TimeInterval
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+    private static let capacity = 128
+    private static let resetAfter: TimeInterval = 5 * 60
+
+    func delay(for key: Key, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return max(0, (self.entries[key]?.retryAt ?? now) - now)
+    }
+
+    func failed(_ key: Key, resourceMissing: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        let previous = self.entries[key]
+        // Rapid concurrent failures of the same attempt do not multiply its backoff.
+        if let previous, now < previous.retryAt {
+            return
+        }
+        let count = min(4, (previous.flatMap { now - $0.lastFailure < Self.resetAfter ? $0.failures : nil } ?? 0) + 1)
+        let interval: TimeInterval = resourceMissing ? 15.0 * Double(1 << (count - 1)) : min(8.0, Double(1 << count))
+        if previous == nil, self.entries.count >= Self.capacity, let oldest = self.entries.min(by: { $0.value.lastFailure < $1.value.lastFailure })?.key {
+            self.entries.removeValue(forKey: oldest)
+        }
+        self.entries[key] = Entry(failures: count, retryAt: now + interval, lastFailure: now)
+    }
+
+    func succeeded(_ key: Key) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        self.entries.removeValue(forKey: key)
+    }
+}
+
 /// Whether to log one line per fetched part, on top of the per-fetch lifecycle lines.
 ///
 /// A tester's log came back 38 MB across nineteen rotated files, and 16.5 MB of that — 43% of
@@ -429,7 +501,8 @@ private final class FetchImpl {
         let completedRanges: RangeSet<Int64>
         let downloadedUpperBound: Int64
         var disposable: Disposable?
-        
+        var retryDelay: MetaDisposable?
+
         init(fetchingState: FetchingState) {
             self.fetchLocation = fetchingState.fetchLocation
             self.completedRanges = fetchingState.completedRanges
@@ -437,10 +510,11 @@ private final class FetchImpl {
         }
         
         deinit {
+            self.retryDelay?.dispose()
             self.disposable?.dispose()
         }
     }
-    
+
     private enum State {
         case fetching(FetchingState)
         case reuploadingToCdn(ReuploadingToCdnState)
@@ -501,6 +575,8 @@ private final class FetchImpl {
         private var cdnReuploadGenerations: [Int64: Int] = [:]
         private var state: State?
         private var reportedFailure = false
+        private var checkedInitialPhotoReference = false
+        private var photoRefreshBudget = FetchV2PhotoReferenceRetry.AttemptBudget()
         
         private let loggingIdentifier: String
         private static let loggingIdentifierPrefix = "telegram-cloud-"
@@ -611,6 +687,31 @@ private final class FetchImpl {
             self.requiredRangesDisposable?.dispose()
         }
         
+        private func photoReferenceRetryKey(_ info: TelegramCloudMediaResourceFetchInfo) -> FetchV2PhotoReferenceRetry.Key? {
+            guard let photo = self.resource as? CloudPhotoSizeMediaResource else {
+                return nil
+            }
+            let origin: FetchV2PhotoReferenceRetry.Origin
+            switch info.reference {
+            case let .media(media, _):
+                switch media {
+                case let .message(message, _):
+                    guard let id = message.id else { return nil }
+                    origin = .message(id)
+                case let .story(peer, id, _): origin = .story(peer, id)
+                case let .webPage(page, _): origin = .webPage(page)
+                default: return nil
+                }
+            case let .avatar(peer, _): origin = .avatar(peer)
+            case let .avatarList(peer, _): origin = .avatarList(peer)
+            case let .messageAuthorAvatar(message, _):
+                guard let id = message.id else { return nil }
+                origin = .messageAuthorAvatar(id)
+            default: return nil
+            }
+            return FetchV2PhotoReferenceRetry.Key(resourceId: self.resource.id.stringRepresentation, origin: origin, accessHash: photo.accessHash, reference: self.updatedFileReference ?? info.reference.apiFileReference)
+        }
+
         private func update() {
             if self.state == nil {
                 Logger.shared.log("FetchV2", "\(self.loggingIdentifier): initializing to .datacenter(\(self.datacenterId))")
@@ -638,6 +739,19 @@ private final class FetchImpl {
             
             switch state {
             case let .fetching(state):
+                // Before sending the first part, reuse knowledge that this exact photo
+                // reference is rejected. Do not send another doomed upload.getFile.
+                if !self.checkedInitialPhotoReference && !self.requiredRanges.isEmpty {
+                    self.checkedInitialPhotoReference = true
+                    if let info = self.parameters?.info as? TelegramCloudMediaResourceFetchInfo,
+                       let key = self.photoReferenceRetryKey(info),
+                       let retry = self.mediaReferenceRevalidationContext?.photoReferenceRetry,
+                       retry.delay(for: key) > 0 {
+                        self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchingState: state))
+                        self.update()
+                        return
+                    }
+                }
                 if let knownSize = self.knownSize, !self.didReportKnownSize {
                     self.didReportKnownSize = true
                     self.onNext(.resourceSizeUpdated(knownSize))
@@ -880,6 +994,40 @@ private final class FetchImpl {
                 }
             case let .refreshingFileReference(state):
                 if state.disposable == nil {
+                    let info = self.parameters?.info as? TelegramCloudMediaResourceFetchInfo
+                    let retryKey = info.flatMap { self.photoReferenceRetryKey($0) }
+                    let retry = self.mediaReferenceRevalidationContext?.photoReferenceRetry
+                    let elevated = self.requiredRanges.contains(where: { $0.priority != .default })
+                    if elevated {
+                        // A user-visible priority upgrade must not wait behind prefetch delay.
+                        state.retryDelay?.dispose()
+                        state.retryDelay = nil
+                    } else if let retryKey, let retry {
+                        if state.retryDelay != nil { return }
+                        let wait = retry.delay(for: retryKey)
+                        if wait > 0 {
+                            let timer = MetaDisposable()
+                            state.retryDelay = timer
+                            Logger.shared.log("FetchV2", "\(self.loggingIdentifier): deferring repeated photo reference refresh")
+                            timer.set((Signal<Never, NoError>.complete()
+                            |> delay(wait, queue: self.queue)).start(completed: { [weak self, weak state, weak timer] in
+                                guard let self, let state, let timer,
+                                      case let .refreshingFileReference(current) = self.state, current === state,
+                                      state.retryDelay === timer else { return }
+                                state.retryDelay = nil
+                                self.update()
+                            }))
+                            return
+                        }
+                    }
+                    // Never cycle across alternating rejected credentials in one fetch.
+                    if self.resource is CloudPhotoSizeMediaResource, !self.photoRefreshBudget.begin(retryKey) {
+                        if let retryKey { retry?.failed(retryKey, resourceMissing: true) }
+                        Logger.shared.log("FetchV2", "\(self.loggingIdentifier): photo reference recovery budget exhausted")
+                        self.state = .failed
+                        self.update()
+                        return
+                    }
                     // Each fetch of a file starts from its caller's reference, so a second refresh of one in a process is a
                     // later fetch that began with the stale reference again (a long video's segment loads, say).
                     let resourceId = self.resource.id.stringRepresentation
@@ -892,7 +1040,7 @@ private final class FetchImpl {
                     }
                     Logger.shared.log("FetchV2", "\(self.loggingIdentifier): refreshing file reference\(isRepeat ? " again in this process" : "")")
                     
-                    if let info = self.parameters?.info as? TelegramCloudMediaResourceFetchInfo, let mediaReferenceRevalidationContext = self.mediaReferenceRevalidationContext {
+                    if let info, let mediaReferenceRevalidationContext = self.mediaReferenceRevalidationContext {
                         state.disposable = (revalidateMediaResourceReference(
                             accountPeerId: self.accountPeerId,
                             postbox: self.postbox,
@@ -902,12 +1050,25 @@ private final class FetchImpl {
                             resource: self.resource
                         )
                         |> deliverOn(self.queue)).startStrict(next: { [weak self, weak state] validationResult in
-                            guard let self, let state else {
+                            guard let self, let state, case let .refreshingFileReference(current) = self.state, current === state else {
                                 return
                             }
 
                             let isSameResource = self.resource.id == validationResult.updatedResource.id
                             let updatedReference = (validationResult.updatedResource as? TelegramCloudMediaResourceWithFileReference)?.fileReference
+                            if let oldPhoto = self.resource as? CloudPhotoSizeMediaResource,
+                               let newPhoto = validationResult.updatedResource as? CloudPhotoSizeMediaResource,
+                               isSameResource, oldPhoto.accessHash == newPhoto.accessHash,
+                               (updatedReference ?? info.reference.apiFileReference) == (self.updatedFileReference ?? info.reference.apiFileReference) {
+                                // The server rejected this input location; refreshing without
+                                // changing its credentials cannot make forward progress.
+                                if let retryKey { retry?.failed(retryKey, resourceMissing: true) }
+                                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): photo reference unchanged after refresh")
+                                self.state = .failed
+                                self.update()
+                                return
+                            }
+                            if let retryKey { retry?.succeeded(retryKey) }
                             self.updatedFileReference = updatedReference
                             if isSameResource, let updatedReference {
                                 self.mediaReferenceRevalidationContext?.fetchFileReferenceCache.store(resource: validationResult.updatedResource, reference: updatedReference, originalReference: info.reference.apiFileReference)
@@ -937,9 +1098,18 @@ private final class FetchImpl {
                             self.state = .fetching(resumedState)
                             
                             self.update()
-                        }, error: { [weak self] _ in
-                            guard let `self` = self else {
+                        }, error: { [weak self, weak state] error in
+                            guard let self, let state, case let .refreshingFileReference(current) = self.state, current === state else {
                                 return
+                            }
+                            if let retryKey {
+                                let missing: Bool
+                                switch error {
+                                case .resourceMissing: missing = true
+                                case .generic: missing = false
+                                }
+                                retry?.failed(retryKey, resourceMissing: missing)
+                                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): photo reference refresh failed (\(missing ? "resource unavailable" : "transient or unspecified"))")
                             }
                             self.state = .failed
                             self.update()

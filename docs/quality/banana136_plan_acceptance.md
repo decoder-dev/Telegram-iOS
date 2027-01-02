@@ -18,6 +18,12 @@ Candidate follow-up (2 January): [Client regression 53293248511](https://github.
 
 All artifact inspections above used the exact published digest rather than trusting a checksum contained only in the archive. Failure artifacts are evidence of failure/attempted compilation, not a passing receipt. No new workflow was dispatched by this audit.
 
+### Photo reference recovery follow-up
+
+An anonymized device-log aggregate on 2 January identified 465 terminal photo/document fetch failures over just 13 resources, with 341 failures of one photo. 463 failures followed the same resource's reference refresh. The old diagnostic did not identify whether the source was changed, the resource absent, or the network request failed; a server-side root cause is not established by this aggregate. No device log or identifier is included in the repository.
+
+The candidate now has an account-local, bounded photo-reference recovery policy keyed by exact resource, origin, access hash and rejected reference. It avoids resending a known rejected file location during an active cooldown, defers ordinary priority reference refresh on the existing cancellable signal, and immediately admits elevated priority demand. A confirmed missing photo from a successfully fetched exact source message and a refresh that makes no credential progress use bounded 15–120 second retry intervals; unspecified/transient failures use 2–8 second delays. Successful refresh clears the key; fresh origins/credentials are unaffected. A single photo fetch cannot cycle across the same rejected credentials and can start no more than three refreshes. The portable production-policy fixture simulates 341 concurrent failure reports, monotonic expiry, capped recovery, origin/account/token/hash isolation, bounded storage, and cycling credentials; expected source wiring is checked separately. Neither simulated policy tests nor the historical log establish real-device media recovery. Validate on a disposable account with expired photo references, a missing representation, a new credential, intermittent network and an elevated-priority request; retain placeholder rendering and retries rather than hiding a failure. No CDN verification or right/access checks were weakened.
+
 ## 2. Source screen registry and runtime coverage
 
 [Source candidate registry](banana136_screen_candidates.tsv) enumerates syntactic screen/controller/modal candidates in tracked Swift source, with path and line. It is an initial registry, **not a count of navigable screens or completed screen audits**. Candidate extraction:
