@@ -279,6 +279,10 @@ assert "ArchiveProtectionPresentationFence.markDurablyCommitted(ticket)" in setu
 keychain_setup = read("submodules/TelegramUIPreferences/Sources/ArchivePasswordKeychain.swift")
 new_password = keychain_setup[keychain_setup.index("public static func installPreparedCredentialVerifier("):keychain_setup.index("public static func store(password:")]
 assert "errSecItemNotFound" in new_password and "SecItemAdd" in new_password and "SecItemUpdate" not in new_password
+receipt_match = helpers[helpers.index("private func lockedArchivePresentationRevisionMatches("):helpers.index("/// Create a new opaque *presentation only* receipt")]
+assert "settings.pendingCredentialRevision == nil && settings.protectionPresentationRevision == expectedRevision" in receipt_match
+receipt_writer = helpers[helpers.index("private func persistLockedArchivePresentationRevision("):helpers.index("/// Main-root privacy gate")]
+assert receipt_writer.index("lockedArchivePresentationRevisionMatches(settings, expectedRevision: expectedRevision)") < receipt_writer.index("transaction.updatePreferencesEntry(")
 assert "ArchiveProtectionPresentationFence.rollbackFailedWrite(ticket)" in setup
 finalize = helpers[helpers.index("private func completedArchiveCredentialSettings("):helpers.index("private func invalidateCommittedArchiveCredentialPolicy(")]
 assert "updated.protectionPresentationRevision = plan.revision" in finalize

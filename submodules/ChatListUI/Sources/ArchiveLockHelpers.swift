@@ -1489,6 +1489,13 @@ private func readConfirmedArchiveClosePolicy(context: AccountContext, expectedRe
     let _ = confirmedArchiveClosePolicy(context: context, expectedRevision: expectedRevision, allowRemoved: allowRemoved).startStandalone(next: answer, completed: { answer(nil) })
 }
 
+private func lockedArchivePresentationRevisionMatches(_ settings: ChatArchiveSettings, expectedRevision: String?) -> Bool {
+    // The credential writer owns its pending revision until exact durable
+    // completion. A concurrent presentation-only refresh must not alter the
+    // old receipt under that CAS and strand its new Keychain verifier.
+    return settings.pendingCredentialRevision == nil && settings.protectionPresentationRevision == expectedRevision
+}
+
 /// Create a new opaque *presentation only* receipt after the session is
 /// locked. All decoded policy and credential fields are preserved except
 /// for this UUID; no password/target changes, no default on corruption.
@@ -1512,7 +1519,7 @@ private func persistLockedArchivePresentationRevision(context: AccountContext, g
         guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == peerId,
               let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings),
               var settings = entry.get(ChatArchiveSettings.self),
-              settings.protectionPresentationRevision == expectedRevision else { return false }
+              lockedArchivePresentationRevisionMatches(settings, expectedRevision: expectedRevision) else { return false }
         if !settings.isPasswordConfigured {
             guard allowRemoved, settings.passwordVerifier == nil, settings.legacyLockPasswordHash == nil,
                   ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId) else { return false }

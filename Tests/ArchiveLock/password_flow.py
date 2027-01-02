@@ -501,6 +501,7 @@ struct ChatArchiveSettings: Equatable {
     var individuallyLockedPeers: Set<Int64> = []
     var protectionPresentationRevision: String? = nil
     var pendingCredential: String? = nil
+    var pendingCredentialRevision: String? { pendingCredential }
     static let `default` = ChatArchiveSettings()
 }
 var events: [String] = []
@@ -568,10 +569,19 @@ context2.account.postbox.tx.value = EnginePreferencesEntry(nil)
 let malformed = writeArchiveCredentialMirror(context: context2, confirmed: .default) { _ in .default }
 precondition(!malformed.value && events == ["begin", "commit"])
 print("Exact CAS Share invalidation precedes mutate and follows commit, independent of held main callback; stale/wrong/malformed writer denied")
+var lockedReceipt = ChatArchiveSettings.default
+lockedReceipt.protectionPresentationRevision = "old"
+precondition(lockedArchivePresentationRevisionMatches(lockedReceipt, expectedRevision: "old"))
+precondition(!lockedArchivePresentationRevisionMatches(lockedReceipt, expectedRevision: "stale"))
+lockedReceipt.pendingCredential = "new-reservation"
+precondition(!lockedArchivePresentationRevisionMatches(lockedReceipt, expectedRevision: "old"))
+print("Presentation-only receipt CAS refuses intervening durable credential reservation")
 '''
 with tempfile.TemporaryDirectory(prefix="archive-pending-boundary-") as directory:
     path = pathlib.Path(directory) / "main.swift"
-    path.write_text(boundary_fixtures + source[writer_start:writer_end] + boundary_tests)
+    locked_match_start = source.index("private func lockedArchivePresentationRevisionMatches(")
+    locked_match_end = source.index("/// Create a new opaque *presentation only* receipt", locked_match_start)
+    path.write_text(boundary_fixtures + source[writer_start:writer_end] + source[locked_match_start:locked_match_end] + boundary_tests)
     subprocess.run(["swift", str(path)], check=True)
 
 # Execute the exact root storage gate with controllable preference observation,

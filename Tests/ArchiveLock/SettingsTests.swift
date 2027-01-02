@@ -104,13 +104,18 @@ final class ArchiveSettingsTests: XCTestCase {
         }
         let malformed = Data(#"{"isHiddenByDefault":0,"pendingCredential":"not-a-marker"}"#.utf8)
         XCTAssertThrowsError(try JSONDecoder().decode(ChatArchiveSettings.self, from: malformed))
-        for (key, invalid) in [("verifierFingerprint", "not-hex" as Any), ("firstLockedPeerId", Int64(bitPattern: UInt64(7) << 32 | 1) as Any)] {
+        for (key, invalid) in [("verifierFingerprint", "not-hex" as Any), ("firstLockedPeerId", Int64(bitPattern: UInt64(7) << 32 | 1) as Any),
+                               ("firstLockedPeerId", Int64(bitPattern: UInt64(1) << 61 | UInt64(2) << 32 | 1) as Any)] {
             var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
             var marker = try XCTUnwrap(object["pendingCredential"] as? [String: Any])
             marker[key] = invalid
             object["pendingCredential"] = marker
             XCTAssertThrowsError(try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONSerialization.data(withJSONObject: object)))
         }
+
+        var older = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ChatArchiveSettings.default)) as? [String: Any])
+        older["individuallyLockedPeers"] = [Int64(bitPattern: UInt64(1) << 61 | UInt64(2) << 32 | 1)]
+        XCTAssertThrowsError(try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONSerialization.data(withJSONObject: older)))
 
     }
 

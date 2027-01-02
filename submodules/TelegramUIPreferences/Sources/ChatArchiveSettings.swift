@@ -26,6 +26,15 @@ public struct ArchivePendingCredential: Codable, Equatable {
     }
 }
 
+/// Validate packed IDs before constructing PeerId (which asserts a 56-bit
+/// positive cloud ID). Empty/unused namespaces are never protected peers.
+private func archiveIsRepresentableProtectedPeer(_ packed: Int64) -> Bool {
+    let bits = UInt64(bitPattern: packed)
+    let namespace = (bits >> 32) & 7
+    let idBits = bits & ~(UInt64(7) << 32)
+    return namespace <= 3 && idBits != 0 && (namespace == 3 ? bits >> 35 == 0 : bits >> 59 == 0)
+}
+
 public struct ChatArchiveSettings: Equatable, Codable {
     public var isHiddenByDefault: Bool
     public var hiddenPsaPeerId: EnginePeer.Id?
@@ -123,7 +132,11 @@ public struct ChatArchiveSettings: Equatable, Codable {
         let locksSavedMessages = ((try container.decodeIfPresent(Int32.self, forKey: "locksSavedMessages")) ?? 1) != 0
         let locksArchive = ((try container.decodeIfPresent(Int32.self, forKey: "locksArchive")) ?? 1) != 0
         self.locksSavedMessages = locksSavedMessages
-        self.individuallyLockedPeers = Set((try container.decodeIfPresent([Int64].self, forKey: "individuallyLockedPeers") ?? []).map(EnginePeer.Id.init))
+        let rawProtectedPeers = try container.decodeIfPresent([Int64].self, forKey: "individuallyLockedPeers") ?? []
+        guard rawProtectedPeers.allSatisfy(archiveIsRepresentableProtectedPeer) else {
+            throw DecodingError.dataCorruptedError(forKey: "individuallyLockedPeers", in: container, debugDescription: "Invalid protected peer id")
+        }
+        self.individuallyLockedPeers = Set(rawProtectedPeers.map(EnginePeer.Id.init))
         self.locksArchive = locksArchive
         self.protectionPresentationRevision = try container.decodeIfPresent(String.self, forKey: "protectionPresentationRevision")
         self.pendingCredential = try container.decodeIfPresent(ArchivePendingCredential.self, forKey: "pendingCredential")
@@ -131,18 +144,10 @@ public struct ChatArchiveSettings: Equatable, Codable {
             func isFingerprint(_ value: String) -> Bool {
                 return value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
             }
-            func isRepresentablePeer(_ packed: Int64) -> Bool {
-                // PeerId's wire form is 29 high ID bits, 3 namespace bits,
-                // and 32 low ID bits. Reject the empty/sentinel namespace
-                // and invalid secret-chat high bits before constructing PeerId.
-                let bits = UInt64(bitPattern: packed)
-                let namespace = (bits >> 32) & 7
-                let idBits = bits & ~(UInt64(7) << 32)
-                return namespace <= 3 && idBits != 0 && (namespace != 3 || bits >> 35 == 0)
-            }
+
             guard UUID(uuidString: pending.revision) != nil, isFingerprint(pending.verifierFingerprint),
                   pending.previousVerifierFingerprint.map(isFingerprint) ?? true,
-                  pending.firstLockedPeerId.map(isRepresentablePeer) ?? true,
+                  pending.firstLockedPeerId.map(archiveIsRepresentableProtectedPeer) ?? true,
                   pending.firstLockedPeerId == nil || pending.initialEnrollment,
                   !(pending.previousKeychainAbsent && pending.previousVerifierFingerprint != nil),
                   !pending.initialEnrollment || pending.previousKeychainAbsent else {
