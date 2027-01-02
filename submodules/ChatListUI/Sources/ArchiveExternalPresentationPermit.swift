@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import Display
-import Postbox
 import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
@@ -16,7 +15,10 @@ private struct ExternalArchivePolicy: Equatable {
 private func externalArchivePolicyForScope(settings: ChatArchiveSettings?, accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id, inArchive: Bool, credentialDefinitelyAbsent: Bool) -> ExternalArchivePolicy? {
     guard let settings, settings.pendingCredentialRevision == nil else { return nil }
     let hasCredential = settings.isPasswordConfigured || settings.passwordVerifier != nil || settings.legacyLockPasswordHash != nil
-    if !hasCredential && !credentialDefinitelyAbsent { return nil }
+    if !hasCredential {
+        guard credentialDefinitelyAbsent, settings.individuallyLockedPeers.isEmpty,
+              !settings.useBiometrics, settings.biometricsDomainState == nil else { return nil }
+    }
     let covered = settings.individuallyLockedPeers.contains(peerId)
         || (peerId == accountPeerId ? settings.locksSavedMessages : (settings.locksArchive && inArchive))
     return ExternalArchivePolicy(protected: covered && hasCredential, revision: settings.protectionPresentationRevision, covered: covered)
@@ -27,20 +29,12 @@ private func externalArchivePolicyForScope(settings: ChatArchiveSettings?, accou
 private func externalArchivePolicy(context: AccountContext, peerId: EnginePeer.Id) -> Signal<ExternalArchivePolicy?, NoError> {
     let accountId = context.account.id.int64
     let accountPeerId = context.account.peerId
-    return context.account.postbox.transaction { transaction -> ExternalArchivePolicy? in
-        guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == accountPeerId else { return nil }
-        let settings: ChatArchiveSettings
-        if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
-            guard let decoded = entry.get(ChatArchiveSettings.self) else { return nil }
-            settings = decoded
-        } else {
-            settings = .default
-        }
+    return context.engine.preferences.readAuthorizedArchivePeerPreference(id: ApplicationSpecificPreferencesKeys.chatArchiveSettings, accountId: accountId, accountPeerId: accountPeerId, peerId: peerId, as: ChatArchiveSettings.self, evaluate: { value, inArchive -> ExternalArchivePolicy? in
+        let settings = value ?? .default // Only a genuinely absent entry reaches this branch.
         let hasCredential = settings.isPasswordConfigured || settings.passwordVerifier != nil || settings.legacyLockPasswordHash != nil
         let definitelyAbsent = !hasCredential && ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: accountPeerId)
-        let inArchive = transaction.getPeerChatListIndex(peerId)?.0 == Namespaces.PeerGroup.archive
         return externalArchivePolicyForScope(settings: settings, accountPeerId: accountPeerId, peerId: peerId, inArchive: inArchive, credentialDefinitelyAbsent: definitelyAbsent)
-    }
+    })
     |> deliverOnMainQueue
     |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
     |> mapToSignal { policy -> Signal<ExternalArchivePolicy?, NoError> in

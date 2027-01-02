@@ -20,7 +20,6 @@ submodules/ActionSheetPeerItem/Sources/ActionSheetPeerItem.swift
 submodules/AvatarNode/Sources/PeerAvatar.swift
 submodules/AvatarVideoNode/Sources/AvatarVideoNode.swift
 submodules/BrowserUI/Sources/BrowserWebContent.swift
-submodules/CallListUI/Sources/CallListControllerNode.swift
 submodules/ChatImportUI/Sources/ChatImportActivityScreen.swift
 submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift
 submodules/ChatListUI/Sources/ArchiveLockHelpers.swift
@@ -33,7 +32,6 @@ submodules/ChatListUI/Sources/Node/ChatListItem.swift
 submodules/ChatListUI/Sources/Node/ChatListNode.swift
 submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
 submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
-submodules/ContactListUI/Sources/ContactListNode.swift
 submodules/DebugSettingsUI/Sources/DebugController.swift
 submodules/DirectMediaImageCache/Sources/DirectMediaImageCache.swift
 submodules/DrawingUI/Sources/DrawingLocationEntityView.swift

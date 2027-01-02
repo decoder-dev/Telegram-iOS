@@ -277,7 +277,19 @@ final class UnreadMessagesScanTests: XCTestCase {
             XCTAssertEqual(reader.first(siriMessagesForPublication(postbox: reader.postbox, accountPeerId: self.me.id, ids: [id], requireUnread: true))?.count, visible ? 1 : 0, file: file, line: line)
             XCTAssertEqual(reader.transaction { widgetArchiveShouldRedact(transaction: $0, peerId: self.alice.id) }, !visible, file: file, line: line)
         }
+        // Exercise the same raw transaction boundary used by the UI engine wrapper
+        // against the already-open independent connection, with no real account.
+        func externalPolicy(_ peerId: PeerId) -> String? {
+            reader.transaction { tx -> String in
+                _internal_readAuthorizedArchivePeerPreference(transaction: tx, id: ApplicationSpecificPreferencesKeys.chatArchiveSettings, accountPeerId: self.me.id, peerId: peerId, as: ChatArchiveSettings.self, evaluate: { value, rawArchive -> String? in
+                    if value?.pendingCredentialRevision != nil { return "pending" }
+                    let kind = value?.isPasswordConfigured == true ? "configured" : (value == nil ? "absent" : "ordinary")
+                    return kind + (rawArchive ? "-archive" : "-root")
+                }) ?? "denied"
+            }
+        }
         assertVisible(true) // caches the absent policy
+        XCTAssertEqual(externalPolicy(self.alice.id), "absent-root")
         // The owner commits its opaque pending reservation BEFORE any Keychain
         // operation. Neither this cached extension nor a newly opened
         // extension may treat the old unconfigured record as permission.
@@ -287,6 +299,7 @@ final class UnreadMessagesScanTests: XCTestCase {
             previousKeychainAbsent: true, initialEnrollment: true, firstLockedPeerId: self.alice.id.toInt64(), biometricsDomainState: nil)
         self.putProtection(reserved)
         assertVisible(false)
+        XCTAssertEqual(externalPolicy(self.alice.id), "pending")
         do {
             let cold = try TestPostbox(name: "unread-pending-cold", sharedBasePath: self.store.basePath, isMainProcess: false)
             defer { cold.close() }
@@ -297,6 +310,7 @@ final class UnreadMessagesScanTests: XCTestCase {
         }
         self.putProtection(.default) // exact owner proved no credential write (fixture)
         assertVisible(true)
+        XCTAssertEqual(externalPolicy(self.alice.id), "ordinary-root")
         self.putProtection(reserved) // reservation before the successful mirror
         assertVisible(false)
         var settings = ChatArchiveSettings.default
@@ -306,12 +320,22 @@ final class UnreadMessagesScanTests: XCTestCase {
         settings.individuallyLockedPeers = [self.alice.id]
         self.putProtection(settings) // owner commits while extension is alive
         assertVisible(false)
+        XCTAssertEqual(externalPolicy(self.alice.id), "configured-root")
+        // A known peer can belong to Archive before any indexed message exists.
+        self.transaction { transaction in
+            transaction.updatePeersInternal([self.bob], update: { _, updated in updated })
+            transaction.updatePeerChatListInclusion(self.bob.id, inclusion: .ifHasMessagesOrOneOf(groupId: Namespaces.PeerGroup.archive, pinningIndex: nil, minTimestamp: nil))
+            XCTAssertNil(transaction.getPeerChatListIndex(self.bob.id))
+        }
+        XCTAssertEqual(externalPolicy(self.bob.id), "configured-archive")
         self.transaction { transaction in
             transaction.setPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, value: nil)
         }
         assertVisible(true) // invalidates the cached protected hit too
+        XCTAssertEqual(externalPolicy(self.alice.id), "absent-root")
         self.putProtection(settings)
         assertVisible(false)
+        XCTAssertEqual(externalPolicy(self.alice.id), "configured-root")
     }
 
     /// The store as the scan would see it, for failure messages.
