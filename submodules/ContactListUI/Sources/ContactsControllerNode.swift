@@ -157,7 +157,7 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         
         contextAction = { [weak self] peer, node, gesture, location, isStories in
-            self?.contextAction(peer: peer, node: node, gesture: gesture, location: location, isStories: isStories)
+            self?.contextAction(peer: peer, node: node, gesture: gesture, location: location, isStories: isStories, fromSearch: false)
         }
         
         self.contactListNode.contentOffsetChanged = { [weak self] offset in
@@ -313,18 +313,27 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return false
     }
     
+    func refreshSelectionNavigation(layout: ContainerViewLayout) {
+        let _ = self.updateNavigationBar(layout: layout, transition: .immediate)
+        if let bar = self.navigationBarView.view as? ChatListNavigationBar.View {
+            bar.deferScrollApplication = false
+            bar.applyCurrentScroll(transition: .immediate)
+        }
+    }
+
     func updateNavigationBar(layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) -> (navigationHeight: CGFloat, storiesInset: CGFloat) {
         let tabsNode: ASDisplayNode? = nil
         let tabsNodeIsSearch = false
         
         let title: String
-        if let selectionState = self.contactListNode.selectionState {
+        let selection = self.contactListNode.archiveSelectionValidation() == nil ? nil : self.contactListNode.selectionState
+        if let selectionState = selection {
             title = self.presentationData.strings.Contacts_SelectedContacts(Int32(selectionState.selectedPeerIndices.count))
         } else {
             title = self.presentationData.strings.Contacts_Title
         }
         
-        let buttons = contactsNavigationButtons(mode: self.controller?.mode ?? .tab, isSelecting: self.contactListNode.selectionState != nil, hasContacts: self.contactListNode.hasContacts)
+        let buttons = contactsNavigationButtons(mode: self.controller?.mode ?? .tab, isSelecting: selection != nil, hasContacts: self.contactListNode.hasContacts)
         let strings = self.presentationData.strings
         let makeButton: (ContactsNavigationButton) -> NavigationBarComponent.Button = { [self] button in
             switch button {
@@ -492,20 +501,22 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
     
-    private func contextAction(peer: EnginePeer, node: ASDisplayNode?, gesture: ContextGesture?, location: CGPoint?, isStories: Bool) {
-        guard let contactsController = self.controller else {
+    private func contextAction(peer: EnginePeer, node: ASDisplayNode?, gesture: ContextGesture?, location: CGPoint?, isStories: Bool, fromSearch: Bool) {
+        guard let contactsController = self.controller, let valid = self.archiveActionValidation(for: .peer(peer: peer, isGlobal: fromSearch, participantCount: nil), fromSearch: fromSearch) else {
             return
         }
         
-        let items = contactContextMenuItems(context: self.context, peerId: peer.id, contactsController: contactsController, isStories: isStories) |> map { ContextController.Items(content: .list($0)) }
+        let items = contactContextMenuItems(context: self.context, peerId: peer.id, contactsController: contactsController, isStories: isStories, valid: valid) |> map { ContextController.Items(content: .list($0)) }
         
         if isStories, let node = node?.subnodes?.first(where: { $0 is ContextExtractedContentContainingNode }) as? ContextExtractedContentContainingNode {
             let controller = makeContextController(presentationData: self.presentationData, source: .extracted(ContactContextExtractedContentSource(sourceNode: node, shouldBeDismissed: .single(false))), items: items, recognizer: nil, gesture: gesture)
+            contactsController.trackArchiveTransient(controller, valid: valid)
             contactsController.presentInGlobalOverlay(controller)
         } else {
             let chatController = self.context.sharedContext.makeChatController(context: self.context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.previewing), params: nil)
             chatController.canReadHistory.set(false)
             let contextController = makeContextController(presentationData: self.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatController, sourceNode: node)), items: items, gesture: gesture)
+            contactsController.trackArchiveTransient(contextController, valid: valid)
             contactsController.presentInGlobalOverlay(contextController)
         }
     }
@@ -531,13 +542,16 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 requestOpenDisabledPeerFromSearch(peer, reason)
             }
         }, contextAction: { [weak self] peer, node, gesture, location in
-            self?.contextAction(peer: peer, node: node, gesture: gesture, location: location, isStories: false)
+            self?.contextAction(peer: peer, node: node, gesture: gesture, location: location, isStories: false, fromSearch: true)
         }), cancel: { [weak self] in
             if let requestDeactivateSearch = self?.requestDeactivateSearch {
                 requestDeactivateSearch()
             }
         }, fieldStyle: placeholderNode?.fieldStyle ?? .modern)
         
+        if let search = self.searchDisplayController?.contentNode as? ContactsSearchContainerNode {
+            search.archivePresentationCoveredChanged = { [weak self] _ in self?.controller?.retireInvalidArchiveTransients() }
+        }
         self.searchDisplayController?.containerLayoutUpdated(containerLayout, navigationBarHeight: navigationBarHeight, transition: .immediate)
         self.searchDisplayController?.activate(insertSubnode: { [weak self] subnode, isSearchBar in
             if let strongSelf = self {
@@ -575,6 +589,7 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return nil
         }
         self.searchDisplayController = nil
+        self.controller?.retireInvalidArchiveTransients()
         return { [weak placeholderNode] in
             searchDisplayController.deactivate(placeholder: placeholderNode, animated: animated)
         }

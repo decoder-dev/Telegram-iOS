@@ -12,7 +12,7 @@ import LocalizedPeerData
 import UndoUI
 import TooltipUI
 
-func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, contactsController: ContactsController?, isStories: Bool) -> Signal<[ContextMenuItem], NoError> {
+func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, contactsController: ContactsController?, isStories: Bool, valid: @escaping () -> Bool) -> Signal<[ContextMenuItem], NoError> {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
     
     return context.engine.data.get(
@@ -23,8 +23,9 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         TelegramEngine.EngineData.Item.NotificationSettings.Global(),
         TelegramEngine.EngineData.Item.Contacts.Top()
     )
+    |> deliverOnMainQueue
     |> map { [weak contactsController] peer, areVoiceCallsAvailable, areVideoCallsAvailable, notificationSettings, globalSettings, topSearchPeers -> [ContextMenuItem] in
-        guard let peer else {
+        guard valid(), let peer else {
             return []
         }
         
@@ -33,18 +34,22 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         if isStories {
             items.append(.action(ContextMenuActionItem(text: strings.StoryFeed_ContextOpenProfile, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: theme.contextMenu.primaryColor)
-            }, action: { c, _ in
+            }, action: { c, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 c?.dismiss(completion: {
+                    guard valid() else { return }
                     let _ = (context.engine.data.get(
                         TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                     )
                     |> deliverOnMainQueue).start(next: { peer in
-                        guard let peer = peer else {
+                        guard valid(), let peer = peer else {
                             return
                         }
                         // A free function, not on the main actor.
                         Task { @MainActor in
+                            guard valid() else { return }
                             context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: contactsController, push: { controller in
+                                guard valid() else { return }
                                 (contactsController?.navigationController as? NavigationController)?.pushViewController(controller)
                             })
                         }
@@ -57,6 +62,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
             items.append(.action(ContextMenuActionItem(text: isMuted ? strings.StoryFeed_ContextNotifyOn : strings.StoryFeed_ContextNotifyOff, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: isMuted ? "Chat/Context Menu/Unmute" : "Chat/Context Menu/Muted"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 f(.default)
                 
                 let _ = context.engine.peers.togglePeerStoriesMuted(peerId: peerId).start()
@@ -65,7 +71,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                     let iconColor = UIColor.white
                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     if isMuted {
-                        contactsController?.present(UndoOverlayController(
+                        let overlay = UndoOverlayController(
                             presentationData: presentationData,
                             content: .universal(animation: "anim_profileunmute", scale: 0.075, colors: [
                                 "Middle.Group 1.Fill 1": iconColor,
@@ -77,9 +83,11 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                             elevatedLayout: false,
                             animateInAsReplacement: false,
                             action: { _ in return false }
-                        ), in: .current)
+                        )
+                        contactsController?.trackArchiveTransient(overlay, valid: valid)
+                        contactsController?.present(overlay, in: .current)
                     } else {
-                        contactsController?.present(UndoOverlayController(
+                        let overlay = UndoOverlayController(
                             presentationData: presentationData,
                             content: .universal(animation: "anim_profilemute", scale: 0.075, colors: [
                                 "Middle.Group 1.Fill 1": iconColor,
@@ -91,7 +99,9 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                             elevatedLayout: false,
                             animateInAsReplacement: false,
                             action: { _ in return false }
-                        ), in: .current)
+                        )
+                        contactsController?.trackArchiveTransient(overlay, valid: valid)
+                        contactsController?.present(overlay, in: .current)
                     }
                 }
             })))
@@ -99,6 +109,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
             items.append(.action(ContextMenuActionItem(text: strings.StoryFeed_ContextUnarchive, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MoveToChats"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 f(.dismissWithoutContent)
 
                 context.engine.peers.updatePeerStoriesHidden(id: peerId, isHidden: false)
@@ -108,11 +119,12 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         }
         
         items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_SendMessage, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Message"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
             let _ = (context.engine.data.get(
                 TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
             )
             |> deliverOnMainQueue).start(next: { peer in
-                guard let peer = peer else {
+                guard valid(), let peer = peer else {
                     return
                 }
                 if let contactsController = contactsController, let navigationController = contactsController.navigationController as? NavigationController {
@@ -129,14 +141,16 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         
         if canStartSecretChat {
             items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_StartSecretChat, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Timer"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 let _ = (context.engine.peers.mostRecentSecretChat(id: peerId)
                 |> deliverOnMainQueue).start(next: { [weak contactsController] currentPeerId in
+                    guard valid() else { return }
                     if let currentPeerId = currentPeerId {
                         let _ = (context.engine.data.get(
                             TelegramEngine.EngineData.Item.Peer.Peer(id: currentPeerId)
                         )
                         |> deliverOnMainQueue).start(next: { peer in
-                            guard let peer = peer else {
+                            guard valid(), let peer = peer else {
                                 return
                             }
                             
@@ -152,6 +166,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
                                 cancelImpl?()
                             }))
+                            guard valid() else { return EmptyDisposable }
                             contactsController?.present(controller, in: .window(.root))
                             return ActionDisposable { [weak controller] in
                                 Queue.mainQueue().async() {
@@ -176,11 +191,12 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                         
                         createSecretChatDisposable.set((createSignal
                         |> deliverOnMainQueue).start(next: { peerId in
+                            guard valid() else { return }
                             let _ = (context.engine.data.get(
                                 TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                             )
                             |> deliverOnMainQueue).start(next: { peer in
-                                guard let peer = peer else {
+                                guard valid(), let peer = peer else {
                                     return
                                 }
                                 
@@ -189,7 +205,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                                 }
                             })
                         }, error: { error in
-                            if let contactsController = contactsController {
+                            if valid(), let contactsController = contactsController {
                                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                                 let text: String
                                 switch error {
@@ -200,7 +216,9 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
                                 default:
                                     text = presentationData.strings.Login_UnknownError
                                 }
-                                contactsController.present(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                                let alert = textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                                contactsController.trackArchiveTransient(alert, valid: valid)
+                                contactsController.present(alert, in: .window(.root))
                             }
                         }))
                     }
@@ -224,6 +242,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
             items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_Call, icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 context.requestCall(peerId: peerId, isVideo: false, completion: {})
                 f(.default)
             })))
@@ -231,6 +250,7 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         if canVideoCall {
             items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_VideoCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VideoCall"), color: theme.contextMenu.primaryColor)
             }, action: { _, f in
+                guard valid() else { f(.dismissWithoutContent); return }
                 context.requestCall(peerId: peerId, isVideo: true, completion: {})
                 f(.default)
             })))
@@ -238,8 +258,9 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         
         items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
         }, action: { [weak contactsController] _, f in
+            guard valid() else { f(.dismissWithoutContent); return }
             if let contactsController {
-                contactsController.requestDeleteContacts(peerIds: [peerId])
+                contactsController.requestDeleteContacts(peerIds: [peerId], validateSelection: { true }, validatePeers: valid)
             }
             f(.dismissWithoutContent)
         })))
@@ -248,8 +269,9 @@ func contactContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, con
         
         items.append(.action(ContextMenuActionItem(text: strings.ContactList_Context_Select, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.contextMenu.primaryColor)
         }, action: { [weak contactsController] _, f in
+            guard valid() else { f(.dismissWithoutContent); return }
             if let contactsController {
-                contactsController.beginSelection(peerId: peerId)
+                contactsController.beginValidatedSelection(peerId: peerId)
             }
             f(.default)
         })))

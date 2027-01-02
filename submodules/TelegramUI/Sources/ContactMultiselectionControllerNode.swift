@@ -5,6 +5,7 @@ import TelegramCore
 import TelegramStringFormatting
 import SwiftSignalKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import MergeLists
 import AccountContext
 import ContactListUI
@@ -74,6 +75,103 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
     
     var editableTokens: [EditableTokenListToken] = []
     
+    var searchPrivacyChanged: (() -> Void)?
+    var selectionPrivacyChanged: ((Bool) -> Void)?
+    private var chatArchiveGate: ArchiveCandidateListGate?
+    private let chatDecisions = MetaDisposable()
+    private var chatInputs: (ids: Set<EnginePeer.Id>, categories: Set<Int>, revision: UUID)?
+    private var chatReceiptToPaint: ArchiveCandidateListGate.Receipt?
+    private var chatPaintedRevision: UUID?
+    var requestSelectionChromeLayout: (() -> Void)?
+
+    // A chat list's raw preset can contain offscreen peers, including IDs removed from
+    // its rows. Its optional categories are not peers and must not be lost.
+    func selectionValidation() -> (() -> Bool)? {
+        switch self.contentNode {
+        case let .contacts(list): return list.archiveSelectionValidation()
+        case let .chats(list):
+            guard let inputs = self.chatInputs, self.chatPaintedRevision == inputs.revision,
+                  list.currentState.selectedPeerIds == inputs.ids, list.currentState.selectedAdditionalCategoryIds == inputs.categories,
+                  let validate = self.chatArchiveGate?.renderedActionValidation() else { return nil }
+            return { [weak self, weak list] in
+                guard let self, let list, self.chatPaintedRevision == inputs.revision,
+                      list.currentState.selectedPeerIds == inputs.ids, list.currentState.selectedAdditionalCategoryIds == inputs.categories else { return false }
+                return validate()
+            }
+        }
+    }
+
+    var isSelectionCovered: Bool { return self.selectionValidation() == nil }
+
+    private func tokensForChats(ids: Set<EnginePeer.Id>, categories: Set<Int>) -> [EditableTokenListToken] {
+        self.editableTokens.filter { token in
+            switch token.subject {
+            case let .peer(peer): return (token.id as? EnginePeer.Id) == peer.id && ids.contains(peer.id)
+            case .category: return (token.id as? Int).map { categories.contains($0) } ?? false
+            }
+        }
+    }
+
+    var visibleEditableTokens: [EditableTokenListToken] {
+        guard self.selectionValidation() != nil else { return [] }
+        switch self.contentNode {
+        case let .contacts(list):
+            guard let state = list.selectionState else { return [] }
+            return self.editableTokens.filter { token in
+                guard case let .peer(peer) = token.subject, let id = token.id as? EnginePeer.Id, id == peer.id else { return false }
+                return state.selectedPeerIndices[.peer(id)] != nil
+            }
+        case let .chats(list):
+            return self.tokensForChats(ids: list.currentState.selectedPeerIds, categories: list.currentState.selectedAdditionalCategoryIds)
+        }
+    }
+
+    private func updateChatSelection(_ list: ChatListNode) {
+        guard let gate = self.chatArchiveGate else { return }
+        let ids = list.currentState.selectedPeerIds
+        let categories = list.currentState.selectedAdditionalCategoryIds
+        if let current = self.chatInputs, current.ids == ids && current.categories == categories { return }
+        let revision = UUID()
+        self.chatInputs = (ids, categories, revision)
+        self.chatPaintedRevision = nil
+        self.chatReceiptToPaint = nil
+        self.selectionCoverChanged(true)
+
+        // The first receipt and a projected updateState may both be synchronous.
+        // Install this outer owner first so neither can displace a newer subscription.
+        let owner = MetaDisposable()
+        self.chatDecisions.set(owner)
+        owner.set(gate.decisions(for: ids).start(next: { [weak self, weak list] receipt in
+            guard let self, let list, self.chatInputs?.revision == revision,
+                  list.currentState.selectedPeerIds == ids, list.currentState.selectedAdditionalCategoryIds == categories else { return }
+            if !receipt.hidden.isDisjoint(with: ids) {
+                list.updateState { state in
+                    var state = state
+                    state.selectedPeerIds.subtract(receipt.hidden)
+                    state.selectedPeerMap = state.selectedPeerMap.filter { !receipt.hidden.contains($0.key) && !receipt.hidden.contains($0.value.id) }
+                    return state
+                }
+                return
+            }
+            self.chatReceiptToPaint = receipt
+            self.requestSelectionChromeLayout?()
+        }))
+    }
+
+    private func selectionCoverChanged(_ covered: Bool) {
+        if covered {
+            self.tokenListNode.isHidden = true
+            self.tokenListNode.accessibilityElementsHidden = true
+            self.tokenListNode.isUserInteractionEnabled = false
+            self.tokenListNode.retireSelectionTokens()
+            self.footerPanelNode?.isHidden = true
+            self.footerPanelNode?.accessibilityElementsHidden = true
+            self.footerPanelNode?.retireSelectionButton()
+        }
+        // Re-enable only after layout has actually rebuilt the safe tokens and footer.
+        self.selectionPrivacyChanged?(covered)
+    }
+
     private let searchResultsReadyDisposable = MetaDisposable()
     var dismiss: (() -> Void)?
     
@@ -301,6 +399,8 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
         
         switch self.contentNode {
         case let .contacts(contactsNode):
+            contactsNode.archiveSelectionPrivacyChanged = { [weak self] in self?.selectionCoverChanged($0) }
+            self.selectionCoverChanged(contactsNode.archiveSelectionCovered)
             contactsNode.openPeer = { [weak self] peer, action, sourceNode, gesture in
                 if case .more = action {
                     self?.openPeerMore?(peer, sourceNode, gesture)
@@ -322,6 +422,19 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                 }
             }
         case let .chats(chatsNode):
+            let archiveGate = ArchiveCandidateListGate(engine: context.engine)
+            self.chatArchiveGate = archiveGate
+            archiveGate.setCovered = { [weak self] covered in
+                guard covered, let self else { return }
+                self.chatPaintedRevision = nil
+                self.chatReceiptToPaint = nil
+                self.selectionCoverChanged(true)
+            }
+            archiveGate.start()
+            chatsNode.selectionCountChanged = { [weak self, weak chatsNode] _ in
+                if let chatsNode { self?.updateChatSelection(chatsNode) }
+            }
+            self.updateChatSelection(chatsNode)
             chatsNode.peerSelected = { [weak self] peer, _, _, _, _ in
                 self?.openPeer?(.peer(peer: peer, isGlobal: false, participantCount: nil))
             }
@@ -336,10 +449,12 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
         let searchText = ValuePromise<String>()
         
         self.tokenListNode.deleteToken = { [weak self] id in
+            guard let self, !self.isSelectionCovered else { return }
             if let id = id as? EnginePeer.Id {
-                self?.removeSelectedPeer?(ContactListPeerId.peer(id))
+                if case let .contacts(list) = self.contentNode, list.selectionState?.selectedPeerIndices[.peer(id)] == nil { return }
+                self.removeSelectedPeer?(ContactListPeerId.peer(id))
             } else if let id = id as? Int {
-                self?.removeSelectedCategory?(id)
+                self.removeSelectedCategory?(id)
             }
         }
         
@@ -350,6 +465,7 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                     if let searchResultsNode = strongSelf.searchResultsNode {
                         searchResultsNode.removeFromSupernode()
                         strongSelf.searchResultsNode = nil
+                        strongSelf.searchPrivacyChanged?()
                     }
                     // VoiceOver: the list under the search results is read again once they are gone.
                     strongSelf.contentNode.node.accessibilityElementsHidden = false
@@ -407,9 +523,10 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                                 globalSearch: globalSearch,
                                 displaySavedMessages: displaySavedMessages
                         ))), filters: filters, onlyWriteable: strongSelf.onlyWriteable, isGroupInvitation: strongSelf.isGroupInvitation, isPeerEnabled: strongSelf.isPeerEnabled, selectionState: selectionState, isSearch: true)
-                        searchResultsNode.openPeer = { peer, _, _, _ in
-                            self?.tokenListNode.setText("")
-                            self?.openPeer?(peer)
+                        searchResultsNode.openPeer = { [weak self, weak searchResultsNode] peer, _, _, _ in
+                            guard let self, let searchResultsNode, self.searchResultsNode === searchResultsNode, !self.isSelectionCovered else { return }
+                            self.openPeer?(peer)
+                            self.tokenListNode.setText("")
                         }
                         searchResultsNode.openDisabledPeer = { peer, reason in
                             guard let self else {
@@ -418,6 +535,7 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                             self.openDisabledPeer?(peer, reason)
                         }
                         strongSelf.searchResultsNode = searchResultsNode
+                        searchResultsNode.archiveSelectionPrivacyChanged = { [weak self] _ in self?.searchPrivacyChanged?() }
                         searchResultsNode.enableUpdates = true
                         searchResultsNode.backgroundColor = strongSelf.presentationData.theme.chatList.backgroundColor
                         if let (layout, navigationBarHeight, actualNavigationBarHeight) = strongSelf.containerLayout {
@@ -457,6 +575,7 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
     }
     
     deinit {
+        self.chatDecisions.dispose()
         self.searchResultsReadyDisposable.dispose()
     }
     
@@ -488,8 +607,28 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                 
         // Per side: on iPhone Duo the right inset is the side strip, beside the status corner.
         let tokenListWidth = layout.size.width - 16.0 * 2.0 - layout.safeInsets.left - layout.safeInsets.right
-        let tokenListHeight = self.tokenListNode.updateLayout(tokens: self.editableTokens, width: tokenListWidth, leftInset: 0.0, rightInset: 0.0, transition: transition)
+        let pending = self.chatReceiptToPaint
+        let inputs = self.chatInputs
+        var tokens = self.visibleEditableTokens
+        if let pending, let inputs, case let .chats(list) = self.contentNode,
+           list.currentState.selectedPeerIds == inputs.ids, list.currentState.selectedAdditionalCategoryIds == inputs.categories,
+           pending.hidden.isDisjoint(with: inputs.ids) {
+            tokens = self.tokensForChats(ids: inputs.ids, categories: inputs.categories)
+        }
+        let tokenListHeight = self.tokenListNode.updateLayout(tokens: tokens, width: tokenListWidth, leftInset: 0.0, rightInset: 0.0, transition: pending == nil ? transition : .immediate)
+        if let pending, let inputs, self.chatInputs?.revision == inputs.revision,
+           case let .chats(list) = self.contentNode, list.currentState.selectedPeerIds == inputs.ids,
+           list.currentState.selectedAdditionalCategoryIds == inputs.categories,
+           pending.hidden.isDisjoint(with: inputs.ids), self.chatArchiveGate?.didPaint(pending) == true {
+            self.chatReceiptToPaint = nil
+            self.chatPaintedRevision = inputs.revision
+            self.selectionPrivacyChanged?(false)
+        }
+        let covered = self.isSelectionCovered
         
+        self.tokenListNode.isHidden = covered
+        self.tokenListNode.accessibilityElementsHidden = covered
+        self.tokenListNode.isUserInteractionEnabled = !covered
         transition.updateFrame(node: self.tokenListNode, frame: CGRect(origin: CGPoint(x: 16.0 + layout.safeInsets.left, y: insets.top), size: CGSize(width: tokenListWidth, height: tokenListHeight)))
         
         var headerInsets = layout.insets(options: [.input])
@@ -500,12 +639,12 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
         
         if let footerPanelNode = self.footerPanelNode {
             var count = 0
-            if case let .contacts(contactListNode) = self.contentNode {
+            if !covered, case let .contacts(contactListNode) = self.contentNode {
                 count = contactListNode.selectionState?.selectedPeerIndices.count ?? 0
             }
             if case let .groupCreation(isCall) = self.mode, isCall {
                 if count == 0 {
-                    // Don't set anything to prevent state update
+                    footerPanelNode.content = FooterPanelNode.Content(title: self.presentationData.strings.NewCall_ActionCallMultiple, badge: 0)
                 } else if count <= 1 {
                     let callTitle: String
                     if case let .contacts(contactListNode) = self.contentNode, let peer = contactListNode.selectedPeers.first, case let .peer(peer, _, _) = peer {
@@ -525,6 +664,9 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
             // `panelHeight` (the button, the check option row and the bottom inset) is added to the list's inset.
             let bottomInsets = layout.bottomEdgeSideInsets()
             let (panelHeight, panelFrameHeight) = footerPanelNode.updateLayout(width: layout.size.width, leftInset: bottomInsets.left, rightInset: bottomInsets.right, bottomInset: headerInsets.bottom, transition: transition)
+            footerPanelNode.isHidden = covered || count == 0
+            footerPanelNode.accessibilityElementsHidden = covered || count == 0
+            footerPanelNode.isUserInteractionEnabled = !covered && count != 0
             if count == 0 {
                 transition.updateFrame(node: footerPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: layout.size.width, height: panelFrameHeight)))
             } else {
@@ -594,7 +736,14 @@ private final class FooterPanelNode: ASDisplayNode {
     /// Under the edge effect when it is raised above the check option row: the row's height, filled solid (as the share
     /// sheet's `bottomEdgeEffectExtension` does).
     private let edgeEffectFillView: UIView
-    private let button = ComponentView<Empty>()
+    private var button = ComponentView<Empty>()
+
+    func retireSelectionButton() {
+        // ButtonComponent keeps the previous identity while animating a new title.
+        self.button.view?.removeFromSuperview()
+        self.button = ComponentView<Empty>()
+        self.content = Content(title: self.strings.Premium_Gift_ContactSelection_Proceed, badge: 0)
+    }
 
     private(set) var isCheckOptionSelected: Bool = false
     

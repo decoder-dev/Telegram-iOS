@@ -22,14 +22,57 @@ import ChatMessageNotificationItem
 import FaceScanScreen
 import TelegramUIPreferences
 
-public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
-    navigateToChatControllerImpl(params, skipArchiveUnlock: false)
+private func explainScopedChatRequirement(_ params: NavigateToChatControllerParams, lease: DeviceContactPresentationLease, age: Bool) {
+    guard lease.isCurrent, let presenter = params.navigationController.viewControllers.last, presenter.viewIfLoaded?.window != nil else { return }
+    let strings = params.context.sharedContext.currentPresentationData.with { $0 }.strings
+    let message: String
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru": message = age ? "Откройте чат из списка чатов, чтобы пройти проверку возраста." : "Сначала снимите блокировку в списке чатов, затем откройте ссылку ещё раз."
+    case "uk": message = age ? "Відкрийте чат зі списку чатів, щоб пройти перевірку віку." : "Спершу зніміть блокування у списку чатів, а потім відкрийте посилання ще раз."
+    default: message = age ? "Open the chat from Chats to complete age verification." : "Unlock it from Chats first, then open this link again."
+    }
+    let notice = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+    notice.addAction(UIAlertAction(title: strings.Common_OK, style: .default))
+    guard lease.ownPresented(notice) else { return }
+    presenter.present(notice, animated: false)
 }
 
-private func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams, skipArchiveUnlock: Bool, requireArchiveSessionUnlocked: Bool = false, archiveAuthorizationGeneration: UInt64? = nil) {
+public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
+    if let origin = params.deviceContactPresentationLease {
+        // The card can link to another peer. Its painted permission isn't permission
+        // for this destination. Check just the exact targets, retain their live proof,
+        // and cancel pending lookups if the issuing card is revoked/replaced.
+        guard origin.isCurrent, case let .peer(peer) = params.chatLocation else { return }
+        let account = params.context.account
+        guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: account.id.int64, accountPeerId: account.peerId) else { return }
+        var candidates: Set<EnginePeer.Id> = [peer.id]
+        if case let .secretChat(secret) = peer { candidates.insert(secret.regularPeerId) }
+        let gate = ArchiveCandidateListGate(engine: params.context.engine)
+        let owner = MetaDisposable()
+        guard let ticket = origin.replacePendingNavigation(cancel: { owner.dispose() }) else { return }
+        gate.start()
+        owner.set((gate.decisions(for: candidates) |> take(1)).start(next: { [weak origin] receipt in
+            guard let origin, origin.finishPendingNavigation(ticket),
+                  ArchiveLockSession.shared.authorizationGeneration(accountId: account.id.int64, accountPeerId: account.peerId) == generation else { return }
+            guard let destination = gate.confirmedAction(receipt, peers: candidates) else {
+                if !receipt.hidden.isDisjoint(with: candidates) { explainScopedChatRequirement(params, lease: origin, age: false) }
+                return
+            }
+            guard let child = origin.derived(alsoValid: destination) else { return }
+            gate.setCovered = { [weak child] covered in if covered { child?.revoke() } }
+            let unlocked = ArchiveLockSession.shared.isUnlocked(accountId: account.id.int64, accountPeerId: account.peerId)
+            navigateToChatControllerImpl(params, skipArchiveUnlock: true, requireArchiveSessionUnlocked: unlocked, archiveAuthorizationGeneration: generation, scopedLease: child)
+        }))
+    } else {
+        navigateToChatControllerImpl(params, skipArchiveUnlock: false)
+    }
+}
+
+private func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams, skipArchiveUnlock: Bool, requireArchiveSessionUnlocked: Bool = false, archiveAuthorizationGeneration: UInt64? = nil, scopedLease: DeviceContactPresentationLease? = nil) {
     let accountId = params.context.account.id.int64
     let accountPeerId = params.context.account.peerId
     func archiveNavigationIsCurrent() -> Bool {
+        guard scopedLease?.isCurrent != false else { return false }
         if let archiveAuthorizationGeneration, ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) != archiveAuthorizationGeneration {
             return false
         }
@@ -140,6 +183,12 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
         if !archiveNavigationIsCurrent() || !isCoverageAllowed(coverage) {
             return
         }
+        if requiresAgeVerification, let scopedLease {
+            // Verification may start a global bot or camera session; it cannot inherit a
+            // contact's lifetime. Never bypass it and never start it from a stale card.
+            explainScopedChatRequirement(params, lease: scopedLease, age: true)
+            return
+        }
         if requiresAgeVerification, let parentController = params.navigationController.viewControllers.last as? ViewController {
             presentAgeVerification(context: params.context, parentController: parentController, completion: {
                 if !archiveNavigationIsCurrent() {
@@ -169,7 +218,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
                         matches = true
                     }
                     
-                    if matches {
+                    if matches && scopedLease == nil {
                         let _ = params.navigationController.popToViewController(controller, animated: params.animated)
                         if let activateMessageSearch = params.activateMessageSearch {
                             chatListController.activateSearch(query: activateMessageSearch.1)
@@ -196,8 +245,9 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
             if !archiveNavigationIsCurrent() {
                 return
             }
-            params.navigationController.pushViewController(controller, completion: { [weak controller] in
-                guard let controller else {
+            guard scopedLease?.ownPushed(controller, navigation: params.navigationController) != false else { return }
+            params.navigationController.pushViewController(controller, animated: scopedLease == nil, completion: { [weak controller] in
+                guard scopedLease?.isCurrent != false, let controller else {
                     return
                 }
                 if let activateMessageSearch {
@@ -212,7 +262,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
         
         // With the chat side list, Saved Messages opens its own chat and lists its sub-chats in the side list.
         let opensSavedMessagesAsChat = params.context.usesChatSideList && params.navigationController.traitCollection.horizontalSizeClass != .regular
-        if !params.forceOpenChat, !viewForumAsMessages, !opensSavedMessagesAsChat, params.subject == nil, case let .peer(peer) = params.chatLocation, peer.id == params.context.account.peerId, params.context.sharedContext.peerHasInfoController(peer) {
+        if scopedLease == nil, !params.forceOpenChat, !viewForumAsMessages, !opensSavedMessagesAsChat, params.subject == nil, case let .peer(peer) = params.chatLocation, peer.id == params.context.account.peerId, params.context.sharedContext.peerHasInfoController(peer) {
             // Decided here, at once: the profile opens instead of the chat. The push follows its local data.
             let context = params.context
             let navigationController = params.navigationController
@@ -244,7 +294,7 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
         
         var found = false
         var isFirst = true
-        if params.useExisting {
+        if scopedLease == nil && params.useExisting {
             for controller in params.navigationController.viewControllers.reversed() {
                 guard let controller = controller as? ChatControllerImpl else {
                     isFirst = false
@@ -440,7 +490,13 @@ private func navigateToChatControllerImpl(_ params: NavigateToChatControllerPara
             case .never:
                 resolvedKeepStack = false
             }
-            if resolvedKeepStack {
+            if let scopedLease {
+                guard archiveNavigationIsCurrent(), scopedLease.ownPushed(controller, navigation: params.navigationController) else { return }
+                params.navigationController.pushViewController(controller, animated: false, completion: {
+                    guard scopedLease.isCurrent else { return }
+                    params.completion(controller)
+                })
+            } else if resolvedKeepStack {
                 if !archiveNavigationIsCurrent() {
                     return
                 }

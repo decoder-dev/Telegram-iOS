@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
 import MessageUI
+import SafariServices
 import TelegramPresentationData
 import ItemListUI
 import PresentationDataUtils
@@ -25,6 +26,38 @@ import GalleryUI
 import PeerAvatarGalleryUI
 import ContextUI
 import AlertComponent
+
+// The general Telegram URL resolver can push a proxy preview or present a global
+// controller after an async lookup; neither belongs to this card. A scoped card
+// only hands well-formed web/email destinations to the system after confirmation.
+// Other schemes stay visible and explicitly copyable, never auto-dispatched.
+private enum DeviceContactLinkDestination: Equatable {
+    case web(URL)
+    case email(URL)
+    case telegramUsername(String)
+    static func parse(_ text: String) -> Self? {
+        guard !text.isEmpty, text.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              !text.contains("\\"), let initial = URLComponents(string: text) else { return nil }
+        let value = initial.scheme == nil ? "https://" + text : text
+        guard let parts = URLComponents(string: value), let scheme = parts.scheme?.lowercased(),
+              parts.user == nil, parts.password == nil, let url = parts.url else { return nil }
+        switch scheme {
+        case "tg":
+            guard parts.host?.lowercased() == "resolve", parts.port == nil, parts.path.isEmpty, parts.fragment == nil,
+                  let items = parts.queryItems, items.count == 1, items[0].name == "domain", let username = items[0].value,
+                  !username.isEmpty, username.utf8.count <= 32, username.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return nil }
+            return .telegramUsername(username)
+        case "http", "https":
+            guard let host = parts.host, !host.isEmpty else { return nil }
+            return .web(url)
+        case "mailto":
+            guard parts.host == nil, parts.query == nil, parts.fragment == nil, parts.path.contains("@"),
+                  parts.path.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { return nil }
+            return .email(url)
+        default: return nil
+        }
+    }
+}
 
 private enum DeviceContactInfoAction {
     case sendMessage
@@ -814,7 +847,7 @@ private func deviceContactInfoEntries(context: ShareControllerAccountContext, pr
 
 private final class DeviceContactInfoController: ItemListController, MFMessageComposeViewControllerDelegate, UINavigationControllerDelegate {
     private var composer: MFMessageComposeViewController?
-    func inviteContact(presentationData: PresentationData, numbers: [String]) {
+    func inviteContact(presentationData: PresentationData, numbers: [String], lease: DeviceContactPresentationLease?) {
         if MFMessageComposeViewController.canSendText() {
             let composer = MFMessageComposeViewController()
             composer.messageComposeDelegate = self
@@ -823,8 +856,8 @@ private final class DeviceContactInfoController: ItemListController, MFMessageCo
             let body = presentationData.strings.InviteText_SingleContact(url).string
             composer.body = body
             self.composer = composer
-            if let window = self.view.window {
-                window.rootViewController?.present(composer, animated: true)
+            if let window = self.view.window, lease?.ownPresented(composer) != false {
+                window.rootViewController?.present(composer, animated: lease == nil)
             }
         }
     }
@@ -841,6 +874,8 @@ private final class DeviceContactInfoController: ItemListController, MFMessageCo
 }
 
 public func deviceContactInfoController(context: ShareControllerAccountContext, environment: ShareControllerEnvironment, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, subject: DeviceContactInfoSubject, completed: (() -> Void)?, cancelled: (() -> Void)?) -> ViewController {
+    let lease = (context as? ShareControllerAppAccountContext)?.deviceContactPresentationLease
+    let current = { lease?.isCurrent != false }
     var initialState = DeviceContactInfoState()
     if case let .create(peer, contactData, _, _, _) = subject {
         var peerPhoneNumber: String?
@@ -867,6 +902,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     let statePromise = ValuePromise(initialState, ignoreRepeated: true)
     let stateValue = Atomic(value: initialState)
     let updateState: ((DeviceContactInfoState) -> DeviceContactInfoState) -> Void = { f in
+        guard current() else { return }
         statePromise.set(stateValue.modify { f($0) })
     }
     
@@ -892,6 +928,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     
     let presentationData = environment.presentationData
     let callImpl: (String) -> Void = { number in
+        guard current() else { return }
         guard let context = (context as? ShareControllerAppAccountContext)?.context else {
             return
         }
@@ -911,11 +948,14 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         
         let _ = (user
         |> deliverOnMainQueue).start(next: { user in
+            guard current() else { return }
             if let user = user, let phone = user.phone, formatPhoneNumber(phone) == formatPhoneNumber(number) {
                 let telegramCall: () -> Void = {
+                    guard current() else { return }
                     context.requestCall(peerId: user.id, isVideo: false, completion: {})
                 }
                 let phoneCall: () -> Void = {
+                    guard current() else { return }
                     context.sharedContext.applicationBindings.openUrl("tel:\(formatPhoneNumber(number).replacingOccurrences(of: " ", with: ""))")
                 }
                 
@@ -1043,6 +1083,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
             return state
         }
     }, performAction: { action in
+        guard current() else { return }
         switch action {
             case .invite:
                 let inviteAction: (String) -> Void = { number in
@@ -1160,6 +1201,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         } else if case let .filter(_, _, _, completion) = subject {
             let filteredData = filteredContactData(contactData: peerAndContactData.2, excludedComponents: state.excludedComponents)
             rightNavigationButton = ItemListNavigationButton(content: .text(presentationData.strings.ShareMenu_Send), style: .bold, enabled: !filteredData.basicData.phoneNumbers.isEmpty, action: {
+                guard current() else { return }
                 completion(peerAndContactData.0, filteredData)
                 dismissImpl?(true)
             })
@@ -1196,6 +1238,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
             }
             
             rightNavigationButton = ItemListNavigationButton(content: isShare ? .icon(.done) : .text(presentationData.strings.Compose_Create), style: .bold, enabled: (isShare || !filteredPhoneNumbers.isEmpty) && composedContactData != nil, action: {
+                guard current() else { return }
                 if let composedContactData = composedContactData {
                     guard let context = (context as? ShareControllerAppAccountContext)?.context else {
                         return
@@ -1215,6 +1258,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                                     |> deliverOnMainQueue).start(error: { _ in
                                         presentControllerImpl?(textAlertController(context: context, updatedPresentationData: (environment.presentationData, updatedPresentationData), title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                                     }, completed: {
+                                        guard current() else { return }
                                         let _ = (contactDataManager.createContactWithData(composedContactData)
                                         |> deliverOnMainQueue).start(next: { contactIdAndData in
                                             updateState { state in
@@ -1222,6 +1266,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                                                 state.savingData = false
                                                 return state
                                             }
+                                            guard current() else { return }
                                             if let contactIdAndData = contactIdAndData {
                                                 completion(peer, contactIdAndData.0, contactIdAndData.1)
                                             }
@@ -1237,8 +1282,9 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                         
                         let _ = (contactDataManager.createContactWithData(composedContactData)
                         |> castError(AddContactError.self)
+                        |> deliverOnMainQueue
                         |> mapToSignal { contactIdAndData -> Signal<(DeviceContactStableId, DeviceContactExtendedData, EnginePeer?)?, AddContactError> in
-                            guard let (id, data) = contactIdAndData else {
+                            guard current(), let (id, data) = contactIdAndData else {
                                 return .single(nil)
                             }
                             if filteredPhoneNumbers.count <= 1 {
@@ -1283,6 +1329,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                                 state.savingData = false
                                 return state
                             }
+                            guard current() else { return }
                             if let contactIdAndData = contactIdAndData {
                                 completion(contactIdAndData.2, contactIdAndData.0, contactIdAndData.1)
                             }
@@ -1348,7 +1395,8 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         guard let controller, let accountContext = (context as? ShareControllerAppAccountContext)?.context else {
             return
         }
-        addContactToExisting(context: accountContext, parentController: controller, contactData: subject.contactData, completion: { peer, contactId, contactData in
+        guard current() else { return }
+        addContactToExisting(context: accountContext, parentController: controller, contactData: subject.contactData, lease: lease, completion: { peer, contactId, contactData in
             replaceControllerImpl?(deviceContactInfoController(context: context, environment: environment, subject: .vcard(peer, contactId, contactData), completed: nil, cancelled: nil))
         })
     }
@@ -1358,25 +1406,37 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         }
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
         |> deliverOnMainQueue).start(next: { [weak controller] peer in
-            guard let peer, let controller else {
+            guard current(), let peer, let controller else {
                 return
             }
             
             if let navigationController = (controller.navigationController as? NavigationController) {
-                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                if let lease {
+                    // Retain the regular chat navigation checks. Never take ownership of an
+                    // already-open independent chat, or allow a deferred push after revocation.
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .always, useExisting: false, animated: false, forceOpenChat: true, deviceContactPresentationLease: lease))
+                } else {
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                }
             }
         })
     }
     replaceControllerImpl = { [weak controller] value in
-        (controller?.navigationController as? NavigationController)?.replaceTopController(value, animated: true)
+        guard let navigation = controller?.navigationController as? NavigationController,
+              lease?.ownPushed(value, navigation: navigation) != false else { return }
+        navigation.replaceTopController(value, animated: lease == nil)
     }
     pushControllerImpl = { [weak controller] c in
-        (controller?.navigationController as? NavigationController)?.pushViewController(c)
+        guard let navigation = controller?.navigationController as? NavigationController,
+              lease?.ownPushed(c, navigation: navigation) != false else { return }
+        navigation.pushViewController(c, animated: lease == nil, completion: {})
     }
     presentControllerImpl = { [weak controller] value, presentationArguments in
+        guard lease?.ownPresented(value) != false else { return }
         controller?.present(value, in: .window(.root), with: presentationArguments)
     }
     presentInGlobalOverlayImpl = { [weak controller] value in
+        guard lease?.ownPresented(value) != false else { return }
         controller?.presentInGlobalOverlay(value)
     }
     findItemNodeImpl = { [weak controller] predicate in
@@ -1399,13 +1459,14 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         }
         controller.view.endEditing(true)
         if let navigationController = controller.navigationController as? NavigationController {
-            navigationController.filterController(controller, animated: animated)
+            navigationController.filterController(controller, animated: animated && lease == nil)
         } else {
             controller.dismiss()
         }
     }
     inviteImpl = { [weak controller] numbers in
-        controller?.inviteContact(presentationData: environment.presentationData, numbers: numbers)
+        guard current() else { return }
+        controller?.inviteContact(presentationData: environment.presentationData, numbers: numbers, lease: lease)
     }
     openAddressImpl = { [weak controller] address in
         guard let _ = controller else {
@@ -1413,7 +1474,52 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         }
     }
     openUrlImpl = { [weak controller] url in
+        guard current() else { return }
         guard let controller, let context = (context as? ShareControllerAppAccountContext)?.context else {
+            return
+        }
+        if let lease {
+            let strings = environment.presentationData.strings
+            let destination = DeviceContactLinkDestination.parse(url)
+            let target: String
+            switch destination {
+            case let .web(address): target = address.absoluteString
+            case let .email(address): target = address.absoluteString
+            case let .telegramUsername(name): target = "https://t.me/" + name
+            case nil: target = url
+            }
+            let prompt = UIAlertController(title: nil, message: target, preferredStyle: .alert)
+            if let destination {
+                prompt.addAction(UIAlertAction(title: strings.Conversation_LinkDialogOpen, style: .default, handler: { [weak prompt, weak controller] _ in
+                    guard lease.isCurrent else { return }
+                    switch destination {
+                    case let .telegramUsername(name):
+                        // Keep ordinary Telegram username links in app, using the same protected
+                        // chat navigation as the card's Message button, not the generic URL router.
+                        let _ = (context.engine.peers.resolvePeerByName(name: name, referrer: nil)
+                        |> deliverOnMainQueue).start(next: { result in
+                            guard lease.isCurrent, case let .result(peer?) = result else { return }
+                            openChatImpl?(peer.id)
+                        })
+                    case let .email(address):
+                        context.sharedContext.applicationBindings.openUrl(address.absoluteString)
+                    case let .web(address):
+                        prompt?.dismiss(animated: false, completion: { [weak controller] in
+                            guard lease.isCurrent, let presenter = controller as UIViewController?, presenter.viewIfLoaded?.window != nil else { return }
+                            let safari = SFSafariViewController(url: address)
+                            guard lease.ownPresented(safari) else { return }
+                            presenter.present(safari, animated: false)
+                        })
+                    }
+                }))
+            }
+            prompt.addAction(UIAlertAction(title: strings.Conversation_ContextMenuCopy, style: .default, handler: { _ in
+                guard lease.isCurrent else { return }
+                UIPasteboard.general.string = url
+            }))
+            prompt.addAction(UIAlertAction(title: strings.Common_Cancel, style: .cancel))
+            guard lease.ownPresented(prompt) else { return }
+            (controller as UIViewController).present(prompt, animated: false)
             return
         }
         context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: { [weak controller] in
@@ -1422,6 +1528,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     }
     
     displayCopyContextMenuImpl = { [weak controller] tag, value in
+        guard current() else { return }
         if let strongController = controller {
             let presentationData = environment.presentationData
             var resultItemNode: ListViewItemNode?
@@ -1438,13 +1545,15 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
             })
             if let resultItemNode = resultItemNode {
                 let contextMenuController = makeContextMenuController(actions: [ContextMenuAction(content: .text(title: presentationData.strings.Conversation_ContextMenuCopy, accessibilityLabel: presentationData.strings.Conversation_ContextMenuCopy), action: {
+                    guard current() else { return }
                     UIPasteboard.general.string = value
                     
                     let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
                     presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
                 })])
+                guard lease?.ownPresented(contextMenuController) != false else { return }
                 strongController.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak resultItemNode] in
-                    if let strongController = controller, let resultItemNode = resultItemNode {
+                    if current(), let strongController = controller, let resultItemNode = resultItemNode {
                         return (resultItemNode, resultItemNode.contentBounds.insetBy(dx: 0.0, dy: -2.0), strongController.displayNode, strongController.view.bounds)
                     } else {
                         return nil
@@ -1454,6 +1563,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         }
     }
     openAvatarImpl = { [weak controller] peer in
+        guard current() else { return }
         guard let context = (context as? ShareControllerAppAccountContext)?.context else {
             return
         }
@@ -1466,6 +1576,8 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
             }
         )
         presentControllerImpl?(avatarController, AvatarGalleryControllerPresentationArguments(transitionArguments: { [weak controller] entry in
+            // A detached avatar transition snapshot cannot be redacted by hiding the card.
+            guard lease == nil else { return nil }
             var transitionNode: ((ASDisplayNode, CGRect, () -> (UIView?, UIView?)), CGRect)?
             controller?.forEachItemNode({ itemNode in
                 if let itemNode = itemNode as? ItemListAvatarAndNameInfoItemNode {
@@ -1486,13 +1598,15 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     return controller
 }
 
-private func addContactToExisting(context: AccountContext, parentController: ViewController, contactData: DeviceContactExtendedData, completion: @escaping (EnginePeer?, DeviceContactStableId, DeviceContactExtendedData) -> Void) {
+private func addContactToExisting(context: AccountContext, parentController: ViewController, contactData: DeviceContactExtendedData, lease: DeviceContactPresentationLease? = nil, completion: @escaping (EnginePeer?, DeviceContactStableId, DeviceContactExtendedData) -> Void) {
     let contactsController = context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(context: context, title: { $0.Contacts_Title }, displayDeviceContacts: true))
     contactsController.navigationPresentation = .modal
-    (parentController.navigationController as? NavigationController)?.pushViewController(contactsController)
+    guard let navigation = parentController.navigationController as? NavigationController,
+          lease?.ownPushed(contactsController, navigation: navigation) != false else { return }
+    navigation.pushViewController(contactsController, animated: lease == nil, completion: {})
     let _ = (contactsController.result
     |> deliverOnMainQueue).start(next: { result in
-        if let (peers, _, _, _, _, _) = result, let peer = peers.first {
+        if lease?.isCurrent != false, let (peers, _, _, _, _, _) = result, let peer = peers.first {
             let dataSignal: Signal<(EnginePeer?, DeviceContactStableId?), NoError>
             switch peer {
                 case let .peer(contact, _, _):
@@ -1519,21 +1633,25 @@ private func addContactToExisting(context: AccountContext, parentController: Vie
             }
             let _ = (dataSignal
             |> deliverOnMainQueue).start(next: { peer, stableId in
+                guard lease?.isCurrent != false else { return }
                 guard let stableId = stableId else {
-                    parentController.present(context.sharedContext.makeNewContactScreen(context: context, peer: peer, firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: contactData.basicData.phoneNumbers.first?.value, shareViaException: false, contactData: contactData, completion: { _, _, _ in
-                    }), in: .window(.root))
+                    let screen = context.sharedContext.makeNewContactScreen(context: context, peer: peer, firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: contactData.basicData.phoneNumbers.first?.value, shareViaException: false, contactData: contactData, completion: { _, _, _ in
+                    })
+                    guard lease?.ownPresented(screen) != false else { return }
+                    parentController.present(screen, in: .window(.root))
                     return
                 }
                 if let contactDataManager = context.sharedContext.contactDataManager {
                     let _ = (contactDataManager.appendContactData(contactData, to: stableId)
                     |> deliverOnMainQueue).start(next: { contactData in
-                        guard let contactData = contactData else {
+                        guard lease?.isCurrent != false, let contactData = contactData else {
                             return
                         }
                         let _ = (context.engine.data.get(
                             TelegramEngine.EngineData.Item.Contacts.List(includePresences: false)
                         )
                         |> deliverOnMainQueue).start(next: { view in
+                            guard lease?.isCurrent != false else { return }
                             let phones = Set<String>(contactData.basicData.phoneNumbers.map {
                                 return formatPhoneNumber($0.value)
                             })

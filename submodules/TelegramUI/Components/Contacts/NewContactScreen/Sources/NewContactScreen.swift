@@ -238,8 +238,9 @@ final class NewContactScreenComponent: Component {
             let body = environment.strings.InviteText_SingleContact(url).string
             composer.body = body
             self.composer = composer
-            if let window = self.window {
-                window.rootViewController?.present(composer, animated: true)
+            let lease = (environment.controller() as? NewContactScreen)?.deviceContactPresentationLease
+            if let window = self.window, lease?.ownPresented(composer) != false {
+                window.rootViewController?.present(composer, animated: lease == nil)
             }
         }
         
@@ -487,15 +488,19 @@ final class NewContactScreenComponent: Component {
                                     return
                                 }
                                 let countryController = AuthorizationSequenceCountrySelectionController(strings: strings, theme: environment.theme, glass: true)
+                                let countryLease = (controller as? NewContactScreen)?.deviceContactPresentationLease
                                 countryController.completeWithCountryCode = { [weak self] code, name in
-                                    guard let self else {
+                                    guard let self, countryLease?.isCurrent != false else {
                                         return
                                     }
                                     self.updateCountryCode(code: Int32(code), name: name, phoneNumber: nil)
                                     self.activateInput(tag: self.phoneTag)
                                 }
                                 self.deactivateInput()
-                                controller.push(countryController)
+                                if let lease = countryLease {
+                                    guard let navigation = controller.navigationController as? NavigationController, lease.ownPushed(countryController, navigation: navigation) else { return }
+                                    navigation.pushViewController(countryController, animated: false, completion: {})
+                                } else { controller.push(countryController) }
                             },
                             updated: { [weak self] number, mask in
                                 guard let self, let component = self.component else {
@@ -519,11 +524,15 @@ final class NewContactScreenComponent: Component {
                                     scheduleResolve = true
                                 }
                                 
-                                if scheduleResolve {
+                                let lease = (self.environment?.controller() as? NewContactScreen)?.deviceContactPresentationLease
+                                if scheduleResolve, lease?.isCurrent != false {
                                     self.resolvedPeerDisposable.set(
                                         ((Signal.complete() |> delay(resolveDelay, queue: Queue.mainQueue()))
                                          |> then(
-                                            component.context.engine.peers.resolvePeerByPhone(phone: number)
+                                            deferred {
+                                                guard lease?.isCurrent != false else { return Signal<EnginePeer?, NoError>.complete() }
+                                                return component.context.engine.peers.resolvePeerByPhone(phone: number)
+                                            }
                                             |> beforeStarted({ [weak self] in
                                                 guard let self else {
                                                     return
@@ -535,12 +544,12 @@ final class NewContactScreenComponent: Component {
                                             })
                                          )
                                          |> deliverOnMainQueue).start(next: { [weak self] peer in
-                                             guard let self, let component = self.component else {
+                                             guard let self, let component = self.component, lease?.isCurrent != false else {
                                                  return
                                              }
                                              if let peer {
                                                  self.resolvedPeerDisposable.set((component.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.IsContact(id: peer.id)) |> deliverOnMainQueue).start(next: { [weak self] isContact in
-                                                     guard let self else {
+                                                     guard let self, lease?.isCurrent != false else {
                                                          return
                                                      }
                                                      self.resolvedPeer = .peer(peer: peer, isContact: isContact)
@@ -604,9 +613,12 @@ final class NewContactScreenComponent: Component {
                             }
                             if case let .peer(peer, _) = self.resolvedPeer {
                                 let context = component.context
+                                let lease = (self.environment?.controller() as? NewContactScreen)?.deviceContactPresentationLease
+                                guard lease?.isCurrent != false else { return }
                                 context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: self.environment?.controller(), push: { infoController in
                                     if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                                        navigationController.pushViewController(infoController)
+                                        guard lease?.ownPushed(infoController, navigation: navigationController) != false else { return }
+                                        navigationController.pushViewController(infoController, animated: lease == nil, completion: {})
                                     }
                                 })
                             } else {
@@ -815,7 +827,10 @@ final class NewContactScreenComponent: Component {
                                 return
                             }
                             let scanController = QrCodeScanScreen(context: component.context, subject: .peer)
-                            controller.push(scanController)
+                            if let lease = (controller as? NewContactScreen)?.deviceContactPresentationLease {
+                                guard let navigation = controller.navigationController as? NavigationController, lease.ownPushed(scanController, navigation: navigation) else { return }
+                                navigation.pushViewController(scanController, animated: false, completion: {})
+                            } else { controller.push(scanController) }
                         }
                     )))
                 ]
@@ -1005,7 +1020,8 @@ final class NewContactScreenComponent: Component {
     }
 }
 
-public class NewContactScreen: ViewControllerComponentContainer {
+public class NewContactScreen: ViewControllerComponentContainer, DeviceContactPresentationLeaseOwner {
+    public var deviceContactPresentationLease: DeviceContactPresentationLease?
     public final class InitialData {
         fileprivate let peer: EnginePeer?
         fileprivate let firstName: String?
@@ -1103,6 +1119,7 @@ public class NewContactScreen: ViewControllerComponentContainer {
     }
     
     fileprivate func complete(result: NewContactScreenComponent.Result) {
+        guard self.deviceContactPresentationLease?.isCurrent != false else { return }
         let entities = generateChatInputTextEntities(result.note)
         if let peer = result.peer {
             let _ = (self.context.engine.contacts.addContactInteractively(
@@ -1114,7 +1131,7 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 noteEntities: entities,
                 addToPrivacyExceptions: result.addToPrivacyExceptions
             ) |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
-                if !result.syncContactToPhone {
+                if self?.deviceContactPresentationLease?.isCurrent != false, !result.syncContactToPhone {
                     self?.completion(result.peer, nil, nil)
                 }
             })
@@ -1185,7 +1202,7 @@ public class NewContactScreen: ViewControllerComponentContainer {
             )
             let _ = (contactDataManager.createContactWithData(composedContactData)
             |> deliverOnMainQueue).start(next: { [weak self] contactIdAndData in
-                if let self, let contactIdAndData {
+                if let self, self.deviceContactPresentationLease?.isCurrent != false, let contactIdAndData {
                     self.completion(result.peer, contactIdAndData.0, contactIdAndData.1)
                 }
             })

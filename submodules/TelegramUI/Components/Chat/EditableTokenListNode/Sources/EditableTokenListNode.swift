@@ -309,6 +309,19 @@ public final class EditableTokenListNode: ASDisplayNode, UITextFieldDelegate {
         self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
     }
     
+    /// Remove both live pills and pills animating out (which are no longer in tokenNodes).
+    /// Keep the text field/query; the parent owns the projected selection and rebuilds it.
+    public func retireSelectionTokens() {
+        self.selectedTokenId = nil
+        self.tokenNodes.removeAll()
+        for case let node as TokenNode in self.scrollNode.subnodes ?? [] {
+            node.isHidden = true
+            node.accessibilityElementsHidden = true
+            node.view.accessibilityCustomActions = nil
+            node.removeFromSupernode()
+        }
+    }
+
     public func updateLayout(tokens: [EditableTokenListToken], width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGFloat {
         let validTokens = Set<AnyHashable>(tokens.map { $0.id })
         
@@ -366,7 +379,7 @@ public final class EditableTokenListNode: ASDisplayNode, UITextFieldDelegate {
                 // one step through the same `deleteToken` the second tap calls. Built once per token.
                 let deleteTitle = self.context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Delete
                 tokenNode.view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: deleteTitle, actionHandler: { [weak self, weak tokenNode] _ in
-                    guard let self, let tokenNode, let deleteToken = self.deleteToken else {
+                    guard let self, let tokenNode, tokenNode.supernode === self.scrollNode, self.tokenNodes.contains(where: { $0 === tokenNode }), let deleteToken = self.deleteToken else {
                         return false
                     }
                     if self.selectedTokenId == tokenNode.token.id {

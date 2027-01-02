@@ -72,7 +72,34 @@ public class ContactsController: ViewController {
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
     private var authorizationDisposable: Disposable?
-    private var selectionDisposable: Disposable?
+    // Overlay content lives outside the list's protected subtree. Keep presentation
+    // weak; instance/nonce validation revokes it synchronously on the main queue.
+    private var archiveCardLeases: [DeviceContactPresentationLease] = []
+    private var archiveTransientViews: [(Weak<ViewController>, () -> Bool, () -> Void)] = []
+
+    func trackArchiveTransient(_ controller: ViewController, valid: @escaping () -> Bool, revoked: @escaping () -> Void = {}) {
+        self.archiveTransientViews.removeAll { $0.0.value == nil }
+        self.archiveTransientViews.append((Weak(controller), valid, revoked))
+    }
+
+    func retireInvalidArchiveTransients() {
+        let leases = self.archiveCardLeases
+        self.archiveCardLeases.removeAll()
+        for lease in leases {
+            lease.revokeIfNeeded()
+            if lease.isCurrent && lease.hasLiveMembers { self.archiveCardLeases.append(lease) }
+        }
+        let previous = self.archiveTransientViews
+        self.archiveTransientViews.removeAll()
+        for (ref, valid, revoked) in previous {
+            guard let controller = ref.value else { continue }
+            if valid() { self.archiveTransientViews.append((ref, valid, revoked)); continue }
+            controller.view.isHidden = true
+            controller.view.accessibilityElementsHidden = true
+            revoked()
+            controller.dismiss()
+        }
+    }
     private var actionDisposable = MetaDisposable()
     private let sortOrderPromise = Promise<ContactsSortOrder>()
     private let isInVoiceOver = ValuePromise<Bool>(false)
@@ -189,10 +216,12 @@ public class ContactsController: ViewController {
     }
     
     deinit {
+        let leases = self.archiveCardLeases
+        if Thread.isMainThread { leases.forEach { $0.revoke() } }
+        else { DispatchQueue.main.async { leases.forEach { $0.revoke() } } }
         self.presentationDataDisposable?.dispose()
         self.authorizationDisposable?.dispose()
         self.actionDisposable.dispose()
-        self.selectionDisposable?.dispose()
     }
     
     private func updateThemeAndStrings() {
@@ -263,7 +292,14 @@ public class ContactsController: ViewController {
                             guard let strongSelf = self, let value = value, stillAllowed() else {
                                 return
                             }
-                            (strongSelf.navigationController as? NavigationController)?.pushViewController(strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .vcard(nil, id, value), completed: nil, cancelled: nil), completion: { [weak self] in
+                            guard let navigation = strongSelf.navigationController as? NavigationController else { return }
+                            let lease = DeviceContactPresentationLease(valid: stillAllowed)
+                            strongSelf.archiveCardLeases.removeAll { !$0.hasLiveMembers }
+                            strongSelf.archiveCardLeases.append(lease)
+                            let scopedContext = ShareControllerAppAccountContext(context: strongSelf.context, deviceContactPresentationLease: lease)
+                            let card = strongSelf.context.sharedContext.makeDeviceContactInfoController(context: scopedContext, environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .vcard(nil, id, value), completed: nil, cancelled: nil)
+                            guard lease.ownPushed(card, navigation: navigation) else { return }
+                            navigation.pushViewController(card, animated: false, completion: { [weak self] in
                                 if let strongSelf = self {
                                     strongSelf.contactsNode.contactListNode.listNode.clearHighlightAnimated(true)
                                 }
@@ -303,6 +339,7 @@ public class ContactsController: ViewController {
             guard let self else {
                 return
             }
+            guard self.contactsNode.contactListNode.archiveSelectionValidation() != nil else { return }
             if let _ = self.contactsNode.contactListNode.selectionState {
                 self.contactsNode.contactListNode.updateSelectionState({ current in
                     if let updatedState = current?.withToggledPeerId(peer.id), !updatedState.selectedPeerIndices.isEmpty {
@@ -407,46 +444,39 @@ public class ContactsController: ViewController {
             self?.presentSortMenu(sourceView: sourceNode.view, gesture: gesture)
         }
         
-        let previousToolbarValue = Atomic<Toolbar?>(value: nil)
-        self.selectionDisposable = (self.contactsNode.contactListNode.selectionStateSignal
-        |> deliverOnMainQueue).start(next: { [weak self] state in
-            guard let self, let layout = self.validLayout else {
-                return
-            }
-            
-            let toolbar: Toolbar?
-            if let state, state.selectedPeerIndices.count > 0 {
-                toolbar = Toolbar(leftAction: nil, rightAction: nil, middleAction: ToolbarAction(title: self.presentationData.strings.ContactList_DeleteConfirmation(Int32(state.selectedPeerIndices.count)), isEnabled: true, color: .custom(self.presentationData.theme.actionSheet.destructiveActionTextColor)))
-            } else {
-                toolbar = nil
-            }
-            
-            let _ = self.contactsNode.updateNavigationBar(layout: layout, transition: .animated(duration: 0.2, curve: .easeInOut))
-            
-            var transition: ContainedViewLayoutTransition = .immediate
-            let previousToolbar = previousToolbarValue.swap(toolbar)
-            if (previousToolbar == nil) != (toolbar == nil) {
-                transition = .animated(duration: 0.4, curve: .spring)
-            }
-            self.setToolbar(toolbar, transition: transition)
-        })
-        
+        let list = self.contactsNode.contactListNode
+        list.archiveSelectionPrivacyChanged = { [weak self] _ in
+            self?.retireInvalidArchiveTransients()
+            self?.refreshArchiveSelectionChrome()
+        }
+        self.refreshArchiveSelectionChrome()
+
         self.displayNodeDidLoad()
     }
     
-    override public func toolbarActionSelected(action: ToolbarActionOption) {
-        guard case .middle = action, let selectionState = self.contactsNode.contactListNode.selectionState else {
-            return
+    private func refreshArchiveSelectionChrome() {
+        let list = self.contactsNode.contactListNode
+        let selection = list.archiveSelectionValidation() == nil ? nil : list.selectionState
+        let hasSelection = !(selection?.selectedPeerIndices.isEmpty ?? true)
+        let toolbar = hasSelection ? Toolbar(leftAction: nil, rightAction: nil, middleAction: ToolbarAction(title: self.presentationData.strings.Common_Delete, isEnabled: true, color: .custom(self.presentationData.theme.actionSheet.destructiveActionTextColor))) : nil
+        self.setToolbar(toolbar, transition: .immediate)
+        if let layout = self.validLayout {
+            self.contactsNode.refreshSelectionNavigation(layout: layout)
         }
-        var peerIds: [EnginePeer.Id] = []
-        for contactPeerId in selectionState.selectedPeerIndices.keys {
-            if case let .peer(peerId) = contactPeerId {
-                peerIds.append(peerId)
-            }
-        }
-        self.requestDeleteContacts(peerIds: peerIds)
     }
-    
+
+    override public func toolbarActionSelected(action: ToolbarActionOption) {
+        let list = self.contactsNode.contactListNode
+        guard case .middle = action, let selected = list.archiveSelectionValidation(), let state = list.selectionState else { return }
+        let ids = state.selectedPeerIndices.keys.compactMap { id -> EnginePeer.Id? in
+            if case let .peer(id) = id { return id }
+            return nil
+        }
+        let peers = ids.compactMap { list.archivePeerActionValidation(for: $0) }
+        guard !ids.isEmpty, peers.count == ids.count, selected() else { return }
+        self.requestDeleteContacts(peerIds: ids, validateSelection: selected, validatePeers: { peers.allSatisfy { $0() } })
+    }
+
     override public func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         
@@ -529,17 +559,28 @@ public class ContactsController: ViewController {
     }
     
     public func beginSelection(peerId: EnginePeer.Id) {
+        guard self.contactsNode.contactListNode.archivePeerActionValidation(for: peerId) != nil else { return }
+        self.beginValidatedSelection(peerId: peerId)
+    }
+
+    func beginValidatedSelection(peerId: EnginePeer.Id) {
         self.contactsNode.contactListNode.updateSelectionState { _ in
             return ContactListNodeGroupSelectionState().withToggledPeerId(.peer(peerId))
         }
     }
-    
+
     public func requestDeleteContacts(peerIds: [EnginePeer.Id]) {
-        guard !peerIds.isEmpty else {
+        let validations = peerIds.compactMap { self.contactsNode.contactListNode.archivePeerActionValidation(for: $0) }
+        guard validations.count == peerIds.count else { return }
+        self.requestDeleteContacts(peerIds: peerIds, validateSelection: { true }, validatePeers: { validations.allSatisfy { $0() } })
+    }
+
+    func requestDeleteContacts(peerIds: [EnginePeer.Id], validateSelection: @escaping () -> Bool, validatePeers: @escaping () -> Bool) {
+        guard !peerIds.isEmpty, validateSelection(), validatePeers() else {
             return
         }
         let commit: () -> Void = { [weak self] in
-            guard let self else {
+            guard let self, validateSelection(), validatePeers() else {
                 return
             }
             
@@ -557,11 +598,15 @@ public class ContactsController: ViewController {
             
             let text = self.presentationData.strings.ContactList_DeletedContacts(Int32(peerIds.count))
             
-            self.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: text), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
+            let restorePending: () -> Void = { [weak self] in
+                self?.contactsNode.contactListNode.updatePendingRemovalPeerIds { $0.subtracting(peerIds) }
+            }
+            let overlay = UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: text), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
                 guard let self else {
                     return false
                 }
                 if value == .commit {
+                    guard validatePeers() else { restorePending(); return true }
                     let deleteContactsFromDevice: Signal<Never, NoError>
                     if let contactDataManager = self.context.sharedContext.contactDataManager {
                         deleteContactsFromDevice = combineLatest(peerIds.map { contactDataManager.deleteContactWithAppSpecificReference(peerId: $0) }
@@ -578,31 +623,22 @@ public class ContactsController: ViewController {
                         deleteSendMessageIntents(peerId: peerId)
                     }
                     
-                    self.contactsNode.contactListNode.updatePendingRemovalPeerIds { state in
-                        var state = state
-                        for peerId in peerIds {
-                            state.remove(peerId)
-                        }
-                        return state
-                    }
+                    restorePending()
                     
                     let _ = deleteSignal.start()
                     
                     return true
                 } else if value == .undo {
-                    self.contactsNode.contactListNode.updatePendingRemovalPeerIds { state in
-                        var state = state
-                        for peerId in peerIds {
-                            state.remove(peerId)
-                        }
-                        return state
-                    }
+                    restorePending()
                     return true
                 }
                 return false
-            }), in: .current)
+            })
+            guard validatePeers() else { restorePending(); return }
+            self.trackArchiveTransient(overlay, valid: validatePeers, revoked: restorePending)
+            self.present(overlay, in: .current)
         }
-        
+
         let alertScreen = AlertScreen(
             context: self.context,
             title: self.presentationData.strings.ContactList_DeleteAlert_Title(Int32(peerIds.count)),
@@ -614,9 +650,10 @@ public class ContactsController: ViewController {
                 })
             ]
         )
+        self.trackArchiveTransient(alertScreen, valid: { validateSelection() && validatePeers() })
         self.present(alertScreen, in: .window(.root))
     }
-    
+
     @objc func addPressed() {
         let _ = (DeviceAccess.authorizationStatus(subject: .contacts)
         |> take(1)

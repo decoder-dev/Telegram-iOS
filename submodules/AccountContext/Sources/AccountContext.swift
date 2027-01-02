@@ -660,6 +660,7 @@ public final class NavigateToChatControllerParams {
     /// A channel opened from a recommended post: its reads carry the recommendation. Any other way into the chat
     /// (nil) ends a visit it had.
     public let feedRecommendationVisit: EngineFeedRecommendationVisit?
+    public let deviceContactPresentationLease: DeviceContactPresentationLease?
 
     public init(
         navigationController: NavigationController,
@@ -696,7 +697,8 @@ public final class NavigateToChatControllerParams {
         customChatNavigationStack: [EnginePeer.Id]? = nil,
         skipAgeVerification: Bool = false,
         showsUnreadChatsBackBadge: Bool = true,
-        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil
+        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil,
+        deviceContactPresentationLease: DeviceContactPresentationLease? = nil
     ) {
         self.navigationController = navigationController
         self.chatController = chatController
@@ -733,6 +735,7 @@ public final class NavigateToChatControllerParams {
         self.skipAgeVerification = skipAgeVerification
         self.showsUnreadChatsBackBadge = showsUnreadChatsBackBadge
         self.feedRecommendationVisit = feedRecommendationVisit
+        self.deviceContactPresentationLease = deviceContactPresentationLease
     }
     
     public func withSkipAgeVerification(_ skipAgeVerification: Bool) -> NavigateToChatControllerParams {
@@ -771,7 +774,8 @@ public final class NavigateToChatControllerParams {
             customChatNavigationStack: self.customChatNavigationStack,
             skipAgeVerification: skipAgeVerification,
             showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge,
-            feedRecommendationVisit: self.feedRecommendationVisit
+            feedRecommendationVisit: self.feedRecommendationVisit,
+            deviceContactPresentationLease: self.deviceContactPresentationLease
         )
     }
 }

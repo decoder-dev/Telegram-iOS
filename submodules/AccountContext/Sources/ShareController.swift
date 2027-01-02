@@ -50,6 +50,7 @@ public protocol ShareControllerEnvironment: AnyObject {
 
 public final class ShareControllerAppAccountContext: ShareControllerAccountContext {
     public let context: AccountContext
+    public let deviceContactPresentationLease: DeviceContactPresentationLease?
     
     public var accountId: AccountRecordId {
         return self.context.account.id
@@ -78,6 +79,12 @@ public final class ShareControllerAppAccountContext: ShareControllerAccountConte
     
     public init(context: AccountContext) {
         self.context = context
+        self.deviceContactPresentationLease = nil
+    }
+
+    public init(context: AccountContext, deviceContactPresentationLease: DeviceContactPresentationLease) {
+        self.context = context
+        self.deviceContactPresentationLease = deviceContactPresentationLease
     }
     
     public func resolveInlineStickers(fileIds: [Int64]) -> Signal<[Int64: TelegramMediaFile], NoError> {

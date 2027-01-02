@@ -36,7 +36,26 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
     private let isPeerEnabled: ((EnginePeer) -> Bool)?
     private let attemptDisabledItemSelection: ((EnginePeer, ChatListDisabledPeerReason) -> Void)?
     
-    private let titleView: CounterControllerTitleView
+    private var titleView: CounterControllerTitleView
+    private var lastTitleCovered = false
+    private var selectionTransients: [(Weak<ViewController>, () -> Bool)] = []
+
+    private func retainVisibleTransient(_ controller: ViewController, untilInvalid validation: @escaping () -> Bool) {
+        self.selectionTransients.removeAll { $0.0.value == nil }
+        self.selectionTransients.append((Weak(controller), validation))
+    }
+
+    private func retireInvalidTransients() {
+        let previous = self.selectionTransients
+        self.selectionTransients.removeAll()
+        for (ref, valid) in previous {
+            guard let controller = ref.value else { continue }
+            if valid() { self.selectionTransients.append((ref, valid)); continue }
+            controller.view.isHidden = true
+            controller.view.accessibilityElementsHidden = true
+            controller.dismiss()
+        }
+    }
     
     private var contactsNode: ContactMultiselectionControllerNode {
         return self.displayNode as! ContactMultiselectionControllerNode
@@ -236,6 +255,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
     
     private func updateTitle() {
         func updateTitleView(title: String, counter: String?) {
+            let counter = self.contactsNode.isSelectionCovered ? nil : counter
             self.titleView.title = CounterControllerTitle(title: title, counter: counter)
             self.titleView.isAccessibilityElement = true
             self.titleView.accessibilityLabel = title
@@ -243,15 +263,16 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
             self.titleView.accessibilityTraits = [.header]
         }
 
+        let covered = self.contactsNode.isSelectionCovered
         var updatedCount: Int = 0
         switch self.contactsNode.contentNode {
         case let .contacts(contactsNode):
-            if let selectionState = contactsNode.selectionState {
+            if !covered, let selectionState = contactsNode.selectionState {
                 updatedCount = selectionState.selectedPeerIndices.count
             }
         case let .chats(chatsNode):
             chatsNode.updateState { state in
-                updatedCount = state.selectedPeerIds.count
+                updatedCount = covered ? 0 : state.selectedPeerIds.count
                 return state
             }
             break
@@ -265,13 +286,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
             } else {
                 maxCount = self.limitsConfiguration?.maxSupergroupMemberCount ?? 5000
             }
-            let count: Int
-            switch self.contactsNode.contentNode {
-            case let .contacts(contactsNode):
-                count = contactsNode.selectionState?.selectedPeerIndices.count ?? 0
-            case let .chats(chatsNode):
-                count = chatsNode.currentState.selectedPeerIds.count
-            }
+            let count = updatedCount
             if isCall && count <= 1 {
                 updateTitleView(title: self.params.title ?? self.presentationData.strings.Compose_NewGroupTitle, counter: nil)
             } else {
@@ -288,17 +303,11 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
             }
         case let .premiumGifting(_, _, hasActions):
             let maxCount: Int32 = self.limit ?? 10
-            var count = 0
-            if case let .contacts(contactsNode) = self.contactsNode.contentNode {
-                count = contactsNode.selectionState?.selectedPeerIndices.count ?? 0
-            }
+            let count = updatedCount
             updateTitleView(title: self.params.title ?? (hasActions ? self.presentationData.strings.Premium_Gift_ContactSelection_Title : self.presentationData.strings.Stars_Purchase_GiftStars), counter: "\(count)/\(maxCount)")
         case .requestedUsersSelection:
             let maxCount: Int32 = self.limit ?? 10
-            var count = 0
-            if case let .contacts(contactsNode) = self.contactsNode.contentNode {
-                count = contactsNode.selectionState?.selectedPeerIndices.count ?? 0
-            }
+            let count = updatedCount
             updateTitleView(title: self.params.title ?? self.presentationData.strings.RequestPeer_SelectUsers, counter: "\(count)/\(maxCount)")
         case .channelCreation:
             updateTitleView(title: self.params.title ?? self.presentationData.strings.GroupInfo_AddParticipantTitle, counter: nil)
@@ -333,17 +342,37 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
         
         switch self.mode {
         case .peerSelection, .chatSelection:
-            let hasEditableTokens = !self.contactsNode.editableTokens.isEmpty
+            let hasEditableTokens = !self.contactsNode.visibleEditableTokens.isEmpty
             self.rightNavigationButton?.isEnabled = updatedCount != 0 || hasEditableTokens || self.params.alwaysEnabled
         case .groupCreation, .channelCreation, .premiumGifting, .requestedUsersSelection:
             self.rightNavigationButton?.isEnabled = true
         }
+        if covered { self.rightNavigationButton?.isEnabled = false }
     }
-    
+
     override func loadDisplayNode() {
         self.displayNode = ContactMultiselectionControllerNode(navigationBar: self.navigationBar, context: self.context, presentationData: self.presentationData, updatedPresentationData: self.params.updatedPresentationData, mode: self.mode, isPeerEnabled: self.isPeerEnabled, attemptDisabledItemSelection: self.attemptDisabledItemSelection, options: self.options, filters: self.filters, onlyWriteable: self.onlyWriteable, isGroupInvitation: self.isGroupInvitation, limit: self.limit, reachedSelectionLimit: self.params.reachedLimit, present: { [weak self] c, a in
             self?.present(c, in: .window(.root), with: a)
         })
+        self.contactsNode.searchPrivacyChanged = { [weak self] in self?.retireInvalidTransients() }
+        self.contactsNode.requestSelectionChromeLayout = { [weak self] in self?.requestLayout(transition: .immediate) }
+        self.contactsNode.selectionPrivacyChanged = { [weak self] covered in
+            guard let self else { return }
+            if covered {
+                self.retireInvalidTransients()
+                // Retire outstanding counter snapshots, not just the model value.
+                if !self.lastTitleCovered {
+                    self.titleView.isHidden = true
+                    self.titleView.accessibilityElementsHidden = true
+                    self.titleView = CounterControllerTitleView(theme: self.presentationData.theme, titleFontSize: self.presentationData.listsFontSize.baseDisplaySize)
+                    self.navigationItem.titleView = self.titleView
+                }
+            }
+            self.lastTitleCovered = covered
+            self.updateTitle()
+            if !covered, case .contacts = self.contactsNode.contentNode { self.requestLayout(transition: .immediate) }
+        }
+        self.contactsNode.selectionPrivacyChanged?(self.contactsNode.isSelectionCovered)
         switch self.contactsNode.contentNode {
         case let .contacts(contactsNode):
             self._listReady.set(contactsNode.ready)
@@ -492,15 +521,16 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
                 return
             }
             
+            guard case let .contacts(list) = self.contactsNode.contentNode, let stillAllowed = list.archivePeerActionValidation(for: peer.id) else { return }
             let presentationData = self.presentationData
-            
+
             var items: [ContextMenuItem] = []
             items.append(.action(ContextMenuActionItem(text: presentationData.strings.Premium_Gift_ContactSelection_SendMessage, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MessageBubble"), color: theme.contextMenu.primaryColor)
             }, iconPosition: .left, action: { [weak self] _, a in
                 a(.default)
               
-                if let self {
+                if let self, stillAllowed() {
                     self.params.sendMessage?(peer)
                 }
             })))
@@ -510,12 +540,13 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
             }, iconPosition: .left, action: { [weak self] _, a in
                 a(.default)
 
-                if let self {
+                if let self, stillAllowed() {
                     self.params.openProfile?(peer)
                 }
             })))
             
             let contextController = makeContextController(presentationData: presentationData, source: .reference(ContactContextReferenceContentSource(controller: self, sourceNode: node)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+            self.retainVisibleTransient(contextController, untilInvalid: stillAllowed)
             self.present(contextController, in: .window(.root))
         }
         
@@ -540,7 +571,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
                     hasAction = true
                 }
                 
-                self.present(UndoOverlayController(presentationData: presentationData, content: .premiumPaywall(title: nil, text: presentationData.strings.Chat_ToastMessagingRestrictedToPremium_Text(peer.compactDisplayTitle).string, customUndoText: hasAction ? self.presentationData.strings.Chat_ToastMessagingRestrictedToPremium_Action : nil, timeout: nil, linkAction: { _ in
+                let overlay = UndoOverlayController(presentationData: presentationData, content: .premiumPaywall(title: nil, text: presentationData.strings.Chat_ToastMessagingRestrictedToPremium_Text(peer.compactDisplayTitle).string, customUndoText: hasAction ? self.presentationData.strings.Chat_ToastMessagingRestrictedToPremium_Action : nil, timeout: nil, linkAction: { _ in
                 }), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] action in
                     guard let self else {
                         return false
@@ -550,10 +581,21 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
                         self.push(premiumController)
                     }
                     return false
-                }), in: .current)
+                })
+                if let search = self.contactsNode.searchResultsNode {
+                    guard let valid = search.archivePeerActionValidation(for: peer.id) else { return }
+                    self.retainVisibleTransient(overlay, untilInvalid: { [weak self, weak search] in
+                        guard let search, self?.contactsNode.searchResultsNode === search else { return false }
+                        return valid()
+                    })
+                } else if case let .contacts(list) = self.contactsNode.contentNode {
+                    guard let valid = list.archivePeerActionValidation(for: peer.id) else { return }
+                    self.retainVisibleTransient(overlay, untilInvalid: valid)
+                }
+                self.present(overlay, in: .current)
             }
         }
-        
+
         self.contactsNode.removeSelectedPeer = { [weak self] peerId in
             if let strongSelf = self {
                 var updatedCount: Int?
@@ -563,7 +605,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
                 switch strongSelf.contactsNode.contentNode {
                 case let .contacts(contactsNode):
                     contactsNode.updateSelectionState { state in
-                        if let state = state {
+                        if let state = state, state.selectedPeerIndices[peerId] != nil {
                             let updatedState = state.withToggledPeerId(peerId)
                             if updatedState.selectedPeerIndices[peerId] == nil {
                                 if case let .peer(peerId) = peerId {
@@ -574,7 +616,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
                             selectionState = updatedState
                             return updatedState
                         } else {
-                            return nil
+                            return state
                         }
                     }
                 case let .chats(chatsNode):
@@ -839,14 +881,11 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
     @objc func rightNavigationButtonPressed() {
         var peerIds: [ContactListPeerId] = []
         var additionalOptionIds: [Int] = []
+        guard let stillAllowed = self.contactsNode.selectionValidation() else { return }
         switch self.contactsNode.contentNode {
         case let .contacts(contactsNode):
-            contactsNode.updateSelectionState { state in
-                if let state = state {
-                    // In the order the peers were picked.
-                    peerIds = state.selectedPeerIndices.sorted(by: { $0.value < $1.value }).map(\.key)
-                }
-                return state
+            if let state = contactsNode.selectionState {
+                peerIds = state.selectedPeerIndices.sorted(by: { $0.value < $1.value }).map(\.key)
             }
         case let .chats(chatsNode):
             for peerId in chatsNode.currentState.selectedPeerIds {
@@ -857,6 +896,7 @@ class ContactMultiselectionControllerImpl: ViewController, ContactMultiselection
             }
             additionalOptionIds.sort()
         }
+        guard stillAllowed() else { return }
         self._result.set(.single(.result(peerIds: peerIds, additionalOptionIds: additionalOptionIds)))
     }
 }
