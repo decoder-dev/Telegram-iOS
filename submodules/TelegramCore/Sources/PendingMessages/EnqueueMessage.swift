@@ -1140,6 +1140,30 @@ private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages:
     }
 }
 
+/// Group of simple call-invitation texts for exactly the recipients and amounts
+/// confirmed by the caller. All-or-none privacy admission happens after any held
+/// queue, inside the transaction which writes the outgoing messages.
+public func enqueueConfirmedCallInviteLinks(account: Account, link: String, recipients: [PeerId: [MessageAttribute]], permit: @escaping (Transaction) -> Bool) -> Signal<Bool, NoError> {
+    guard !link.isEmpty, !recipients.isEmpty else { return .single(false) }
+    let ordered = recipients.keys.sorted { $0.toInt64() < $1.toInt64() }
+    let prepared = ordered.map { id -> Signal<[EnqueueMessage], NoError> in
+        let message = EnqueueMessage.message(text: link, attributes: recipients[id] ?? [], inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+        return forkApplyOutgoingTextRules(account: account, peerId: id, messages: [message])
+    }
+    return combineLatest(prepared) |> take(1) |> mapToSignal { groups in
+        guard groups.count == ordered.count, groups.allSatisfy({ $0.count == 1 }) else { return .single(false) }
+        return account.postbox.transaction { transaction -> Bool in
+            guard permit(transaction) else { return false }
+            var complete = true
+            for (id, messages) in zip(ordered, groups) {
+                let result = enqueueMessages(transaction: transaction, account: account, peerId: id, messages: messages.map { (false, $0) })
+                if result.count != 1 || result[0] == nil { complete = false }
+            }
+            return complete
+        }
+    }
+}
+
 public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
     if let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {

@@ -160,7 +160,7 @@ class CallListCallItem: ListViewItem {
     
     func selected(listView: ListView) {
         listView.clearHighlightAnimated(true)
-        self.interaction.call(self.topMessage)
+        self.interaction.call(self.topMessage, self.messages)
     }
     
     static func mergeType(item: CallListCallItem, neighbors: ListViewItemNeighbors) -> (first: Bool, last: Bool, firstWithHeader: Bool) {
@@ -280,7 +280,7 @@ class CallListCallItemNode: ItemListRevealOptionsItemNode {
             guard let item = self?.layoutParams?.0 else {
                 return false
             }
-            item.interaction.call(item.topMessage)
+            item.interaction.call(item.topMessage, item.messages)
             return true
         }
     }
@@ -845,7 +845,7 @@ class CallListCallItemNode: ItemListRevealOptionsItemNode {
     
     @objc func infoPressed() {
         if let item = self.layoutParams?.0, !item.editing {
-            item.interaction.openInfo(item.topMessage.id.peerId, item.messages)
+            item.interaction.openInfo(item.topMessage, item.messages)
         }
     }
     
@@ -935,13 +935,13 @@ class CallListCallItemNode: ItemListRevealOptionsItemNode {
         self.setRevealOptionsOpened(false, animated: true)
         self.revealOptionsInteractivelyClosed()
         if let item = self.layoutParams?.0 {
-            item.interaction.delete(item.messages.map { $0.id })
+            item.interaction.delete(item.topMessage, item.messages)
         }
     }
     
     @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {
         if let item = self.layoutParams?.0 {
-            item.interaction.delete(item.messages.map { $0.id })
+            item.interaction.delete(item.topMessage, item.messages)
         }
     }
 }

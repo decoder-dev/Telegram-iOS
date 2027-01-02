@@ -136,8 +136,52 @@ share_search = share[share.index("private func peersSignal("):share.index("priva
 assert "searchLocalPeers(" in share_search and "searchRemotePeers(" in share_search and "return self.presentable(peers)" in share_search, "Both Share search paths and the initial chat list must use the single gated projection"
 assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }" in helpers, "The shared filter must use the open-archive policy"
 assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"
-for path in ["submodules/ContactListUI/Sources/ContactListNode.swift", "submodules/CallListUI/Sources/CallListControllerNode.swift"]:
-    assert "if !configured || unlocked {" in read(path), path + " must show an open Archive's chats"
+# These lists use the mounted account's current render receipt, not the old password-only
+# boolean plus a sample of the top 100 archived messages.
+for path in ["submodules/ContactListUI/Sources/ContactListNode.swift",
+             "submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift",
+             "submodules/CallListUI/Sources/CallListControllerNode.swift"]:
+    surface = read(path)
+    assert "ArchiveCandidateListGate(engine: context.engine)" in surface and "archiveGate.decisions(for: ids" in surface, path
+    assert "archiveGate.didPaint(transition.receipt)" in surface and "retireArchiveCandidateArtifacts()" in surface, path
+    assert "archiveLockedPeerIdsSignal" not in surface and "chatList(group: .archive, count: 100)" not in surface, path
+assert "card.permits(hidden: hidden, protectedPolicy: receipt.protectedPolicy)" in read("submodules/ContactListUI/Sources/ContactListNode.swift")
+assert "card.permits(hidden: hidden, protectedPolicy: receipt.protectedPolicy)" in read("submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift")
+calls = read("submodules/CallListUI/Sources/CallListNodeEntries.swift")
+assert "!archiveCallRowPeers(top: topMessage, messages: messages).isDisjoint(with: lockedPeerIds)" in calls
+call_controller = read("submodules/CallListUI/Sources/CallListControllerNode.swift")
+assert "ids.formUnion(archiveCallRowPeers(top: message, messages: messages))" in call_controller and "row.isAllowed(in: self.archivePaintedRows" in call_controller
+assert "callDataEpoch.advance()" in call_controller and "decisions(for: ids, contentStamp: stamp)" in call_controller
+call_item = read("submodules/CallListUI/Sources/CallListCallItem.swift")
+assert call_item.count(".interaction.delete(item.topMessage, item.messages)") == 2 and ".interaction.openInfo(item.topMessage, item.messages)" in call_item
+assert ".interaction.call(item.topMessage, item.messages)" in call_item and ".interaction.call(self.topMessage, self.messages)" in call_item
+card_source = read("submodules/TelegramUI/Sources/DeviceContactDataManager.swift").split("func refresh(_ fetch: Bool) {", 1)[1]
+assert card_source.index("let stamp = version.advance()") < card_source.index("Queue.mainQueue().async") < card_source.index("subscriber.putNext(ArchiveCandidateCardEvidence(cards: nil, stamp: stamp))")
+assert "_ = disposed.swap(true)\n                version.advance()" in card_source
+assert "decoded.pendingCredentialRevision == nil" in session_source and "guard settings.pendingCredentialRevision == nil" in session_source
+for path in ("submodules/ContactListUI/Sources/ContactListNode.swift","submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift"):
+    raw = read(path)
+    assert "deliverOn(candidateQueue)\n                |> map { input in" not in raw and "deliverOn(candidateQueue)\n                    |> map { input in" not in raw
+    assert raw.index("phoneTracker.snapshot(rawPhones)") < raw.index("let hidden = receipt.hidden")
+    assert "rawPhones.add(peer" in raw and "phone.0.merging(nativeEvidence" in raw and "contentStamp: stamp" in raw
+phone_view = read("submodules/Postbox/Sources/DeviceContactImportInfoTable.swift").split("final class MutableDeviceContactImportInfoView",1)[1]
+assert "intersection(transaction.changedDeviceContactImportIdentifiers)" in phone_view and ".getIdentifiers(" not in phone_view and ".scan(" not in phone_view
+assert "self.setIndexedDeviceContactImportInfo(identifier, value: nil)" in read("submodules/Postbox/Sources/Postbox.swift")
+assert "self.postbox?.setIndexedDeviceContactImportInfo(identifier, value: value)" in read("submodules/Postbox/Sources/Postbox.swift")
+assert "TelegramDeviceContactImportIdentifier.phoneNumber(DeviceContactNormalizedPhoneNumber(rawValue: number)).key" in read("submodules/TelegramCore/Sources/TelegramEngine/Data/ContactsData.swift")
+acct = read("submodules/TelegramUI/Sources/AccountContext.swift")
+scoped = acct[acct.index("public func joinGroupCall(peerId:"):acct.index("private func presentHistoryCallAlert(")]
+assert scoped.count("historyAdmission: historyAdmission?.isCurrent") >= 15
+assert scoped.count("deferCallUntilProxyPolicyLoads(context: self, historyAdmission: historyAdmission?.isCurrent") == 3
+assert scoped.count("historyAdmission: historyAdmission?.isCurrent,\n") >= 4
+call_ui = read("submodules/CallListUI/Sources/CallListController.swift")
+assert "joinGroupCall(peerId: peerId, invite: nil, activeCall: activeCall, historyAdmission: self.historyAdmission(stillAllowed))" in call_ui
+assert "unmuteByDefault: value.isMicrophoneEnabledByDefault, historyAdmission: self.historyAdmission(stillAllowed)" in call_ui
+assert "visibleJoinIdentities(context: context, ids: Set(peers.map" in read("submodules/TelegramBaseController/Sources/TelegramBaseController.swift")
+assert 'UInt64(id) < (UInt64(1) << 56)' in read("submodules/AccountContext/Sources/DeviceContactData.swift")
+invite = read("submodules/TelegramUI/Components/SendInviteLinkScreen/Sources/SendInviteLinkScreen.swift")
+assert "ready.claimConferenceCreation(context: component.context, stillConsented: origin, historyAdmission: admission.isCurrent)" in invite
+assert "let scoped = admission.requiring(claim)" in invite and "scoped.mountInvite(controller)" in invite
 assert "accountPeerId: context.account.peerId, isPasswordConfigured:" in helpers, "The session must know its account to answer per-account unlock checks"
 
 # What the password locks (ChatArchiveSettings.locksArchive / locksSavedMessages).

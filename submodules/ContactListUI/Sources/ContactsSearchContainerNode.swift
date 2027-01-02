@@ -196,6 +196,7 @@ private enum ContactListSearchEntry: Comparable, Identifiable {
 }
 
 private struct ContactListSearchContainerTransition {
+    let receipt: ArchiveCandidateListGate.Receipt
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
@@ -212,14 +213,14 @@ private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
     return view.subviews.contains(where: { isAccessibilitySubtreeFocused(in: $0) })
 }
 
-private func contactListSearchContainerPreparedRecentTransition(from fromEntries: [ContactListSearchEntry], to toEntries: [ContactListSearchEntry], isSearching: Bool, emptyResults: Bool, query: String, context: AccountContext, presentationData: PresentationData, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, timeFormat: PresentationDateTimeFormat, isPeerEnabled: @escaping (ContactListPeer) -> Bool, addContact: ((String) -> Void)?, openPeer: @escaping (ContactListPeer, ContactsSearchContainerNode.OpenPeerAction) -> Void, openDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void, contextAction: ((EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?) -> ContactListSearchContainerTransition {
+private func contactListSearchContainerPreparedRecentTransition(receipt: ArchiveCandidateListGate.Receipt, from fromEntries: [ContactListSearchEntry], to toEntries: [ContactListSearchEntry], isSearching: Bool, emptyResults: Bool, query: String, context: AccountContext, presentationData: PresentationData, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, timeFormat: PresentationDateTimeFormat, isPeerEnabled: @escaping (ContactListPeer) -> Bool, addContact: ((String) -> Void)?, openPeer: @escaping (ContactListPeer, ContactsSearchContainerNode.OpenPeerAction) -> Void, openDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void, contextAction: ((EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?) -> ContactListSearchContainerTransition {
     let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, timeFormat: timeFormat, isPeerEnabled: isPeerEnabled, addContact: addContact, openPeer: openPeer, openDisabledPeer: openDisabledPeer, contextAction: contextAction), directionHint: nil) }
     let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, timeFormat: timeFormat, isPeerEnabled: isPeerEnabled, addContact: addContact, openPeer: openPeer, openDisabledPeer: openDisabledPeer, contextAction: contextAction), directionHint: nil) }
     
-    return ContactListSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, emptyResults: emptyResults, query: query, entries: toEntries)
+    return ContactListSearchContainerTransition(receipt: receipt, deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, emptyResults: emptyResults, query: query, entries: toEntries)
 }
 
 public struct ContactsSearchCategories: OptionSet {
@@ -242,6 +243,10 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         case videoCall
     }
 
+    private(set) var archivePresentationCovered = true
+    var archivePresentationCoveredChanged: ((Bool) -> Void)?
+    private let archiveGate: ArchiveCandidateListGate
+    private let archiveContent = PassthroughContainerNode()
     private let context: AccountContext
     private let glass: Bool
     private let externalSearchBar: Bool
@@ -292,6 +297,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         openDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void,
         contextAction: ((EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?
     ) {
+        self.archiveGate = ArchiveCandidateListGate(engine: context.engine)
         self.context = context
         self.glass = glass
         self.externalSearchBar = externalSearchBar
@@ -349,18 +355,36 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         
         self.addSubnode(self.dimNode)
         self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.listNode)
-        
-        self.addSubnode(self.emptyResultsAnimationNode)
-        self.addSubnode(self.emptyResultsTitleNode)
-        self.addSubnode(self.emptyResultsTextNode)
+        self.addSubnode(self.archiveContent)
+        self.archiveGate.setCovered = { [weak self] covered in
+            guard let self else { return }
+            if self.archivePresentationCovered != covered {
+                self.archivePresentationCovered = covered
+                self.archivePresentationCoveredChanged?(covered)
+            }
+            self.archiveContent.isHidden = covered
+            self.archiveContent.isUserInteractionEnabled = !covered
+            self.archiveContent.accessibilityElementsHidden = covered
+        }
+        self.archiveGate.start()
+        let archiveGate = self.archiveGate
+        let candidateQueue = Queue(name: "ArchiveListCandidates")
+        let deviceLookup = ArchiveDeviceCandidateLookup()
+        self.archiveContent.addSubnode(self.listNode)
+
+        self.archiveContent.addSubnode(self.emptyResultsAnimationNode)
+        self.archiveContent.addSubnode(self.emptyResultsTitleNode)
+        self.archiveContent.addSubnode(self.emptyResultsTextNode)
                 
         let themeAndStringsPromise = self.themeAndStringsPromise
         
-        let previousFoundRemoteContacts = Atomic<([FoundPeer], [FoundPeer])?>(value: nil)
+
         
+        let resultQueue = Queue(name: "ContactsSearchArchiveResults")
         let searchItems = self.searchQuery.get()
-        |> mapToSignal { query -> Signal<([ContactListSearchEntry]?, String), NoError> in
+        |> deliverOnMainQueue
+        |> mapToSignal { query -> Signal<([ContactListSearchEntry]?, String, ArchiveCandidateListGate.Receipt), NoError> in
+            archiveGate.beginReplacement()
             if let query = query, !query.isEmpty {
                 let highlightQuery: String? = highlightTitleMatches ? query : nil
                 let foundLocalContacts: Signal<([EnginePeer], [EnginePeer.Id: EnginePeer.Presence]), NoError>
@@ -371,7 +395,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                 }
                 let foundRemoteContacts: Signal<([FoundPeer], [FoundPeer])?, NoError>
                 if categories.contains(.global) {
-                    foundRemoteContacts = .single(previousFoundRemoteContacts.with({ $0 }))
+                    foundRemoteContacts = .single(nil)
                     |> then(
                         context.engine.contacts.searchRemotePeers(query: query)
                         |> map { ($0.0, $0.1) }
@@ -394,27 +418,9 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                     var foundRemoteContacts: ([FoundPeer], [FoundPeer])?
                 }
                 let foundPeers = Promise<FoundPeers>()
-                foundPeers.set(combineLatest(
-                    foundLocalContacts,
-                    foundRemoteContacts,
-                    archiveLockedPeerIdsSignal(context: context)
-                )
-                |> map { foundLocalContacts, foundRemoteContacts, lockedArchivePeerIds -> FoundPeers in
-                    let remote = foundRemoteContacts.map { local, global in
-                        return (
-                            local.filter { !lockedArchivePeerIds.contains($0.peer.id) },
-                            global.filter { !lockedArchivePeerIds.contains($0.peer.id) }
-                        )
-                    }
-                    return FoundPeers(
-                        foundLocalContacts: (
-                            foundLocalContacts.0.filter { !lockedArchivePeerIds.contains($0.id) },
-                            foundLocalContacts.1.filter { !lockedArchivePeerIds.contains($0.key) }
-                        ),
-                        foundRemoteContacts: remote
-                    )
-                })
-                
+                foundPeers.set(combineLatest(foundLocalContacts, foundRemoteContacts)
+                |> map { FoundPeers(foundLocalContacts: $0, foundRemoteContacts: $1) })
+
                 let peerRequiresPremiumForMessaging: Signal<[EnginePeer.Id: Bool], NoError>
                 if onlyWriteable {
                     peerRequiresPremiumForMessaging = foundPeers.get()
@@ -454,17 +460,57 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                     peerRequiresPremiumForMessaging = .single([:])
                 }
                 
+                let phoneTracker = ArchiveCandidateRawPhoneTracker()
                 return combineLatest(foundPeers.get(), peerRequiresPremiumForMessaging, foundDeviceContacts, themeAndStringsPromise.get())
-                |> delay(0.1, queue: Queue.concurrentDefaultQueue())
-                |> map { foundPeers, peerRequiresPremiumForMessaging, deviceContacts, themeAndStrings -> ([ContactListSearchEntry], String) in
-                    let localPeersAndPresences = foundPeers.foundLocalContacts
-                    let remotePeers = foundPeers.foundRemoteContacts
-                    
+                // Security snapshot is formed on the producer, before either queued renderer.
+                |> map { input in
+                    let (peers, _, devices, _) = input
+                    var ids = Set(peers.foundLocalContacts.0.map { $0.id })
+                    if let remote = peers.foundRemoteContacts {
+                        ids.formUnion(remote.0.map { $0.peer.id })
+                        ids.formUnion(remote.1.map { $0.peer.id })
+                    }
+                    let deviceIds = devices.map { Set($0.keys) } ?? []
+                    var rawPhones = ArchiveCandidateRawPhones()
+                    if !deviceIds.isEmpty {
+                        for peer in peers.foundLocalContacts.0 { rawPhones.add(peer) }
+                        if let remote = peers.foundRemoteContacts {
+                            for peer in remote.0 { rawPhones.add(peer.peer) }
+                            for peer in remote.1 { rawPhones.add(peer.peer) }
+                        }
+                        if let devices { for (id, value) in devices { rawPhones.add(id, value.0) } }
+                    }
+                    return (input, ids, deviceIds, phoneTracker.snapshot(rawPhones))
+                }
+                |> deliverOnMainQueue
+                |> mapToSignal { input, ids, deviceIds, phone in
+                    deviceLookup.observe(context: context, ids: deviceIds) |> map { (input, ids, $0, phone) }
+                }
+                |> deliverOn(candidateQueue)
+                |> map { input, ids, nativeEvidence, phone in
+                    let evidence = phone.0.merging(nativeEvidence, normalize: { formatPhoneNumber($0) })
+                    var ids = ids
+                    if let links = evidence.cards { for card in links.values { ids.formUnion(card.peerIds) } }
+                    return (input, ids, evidence, phone.1)
+                }
+                |> deliverOnMainQueue
+                |> mapToSignal { input, ids, evidence, stamp in
+                    return archiveGate.decisions(for: ids, cardEvidence: evidence, contentStamp: stamp) |> map { (input, $0, evidence.cards) }
+                }
+                |> deliverOn(resultQueue)
+                |> map { input, receipt, links -> ([ContactListSearchEntry]?, String, ArchiveCandidateListGate.Receipt) in
+                    let (foundPeers, peerRequiresPremiumForMessaging, deviceContacts, themeAndStrings) = input
+                    let hidden = receipt.hidden
+                    let localPeersAndPresences = (foundPeers.foundLocalContacts.0.filter { !hidden.contains($0.id) }, foundPeers.foundLocalContacts.1)
+                    let remotePeers = foundPeers.foundRemoteContacts.map { local, global in
+                        (local.filter { !hidden.contains($0.peer.id) }, global.filter { !hidden.contains($0.peer.id) })
+                    }
+
                     if !peerRequiresPremiumForMessaging.isEmpty {
                         context.account.viewTracker.refreshCanSendMessagesForPeerIds(peerIds: Array(peerRequiresPremiumForMessaging.keys))
                     }
                     
-                    let _ = previousFoundRemoteContacts.swap(remotePeers)
+
                     
                     var entries: [ContactListSearchEntry] = []
                     var existingPeerIds = Set<EnginePeer.Id>()
@@ -607,11 +653,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                                     continue outer
                                 }
                             }
-                            if let peerId = contact.1 {
-                                if existingPeerIds.contains(peerId) {
-                                    continue outer
-                                }
-                            }
+                            guard let card = links?[stableId], card.permits(hidden: hidden, protectedPolicy: receipt.protectedPolicy), card.peerIds.isDisjoint(with: existingPeerIds) else { continue outer }
                             entries.append(.peer(index: index, theme: themeAndStrings.0, strings: themeAndStrings.1, peer: .deviceContact(stableId, contact.0), presence: nil, group: .deviceContacts, enabled: true, requiresPremiumForMessaging: false, displayCallIcons: displayCallIcons, highlightQuery: highlightQuery))
                             index += 1
                         }
@@ -621,18 +663,17 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                         entries.append(.addContact(theme: themeAndStrings.0, strings: themeAndStrings.1, phoneNumber: query))
                     }
                     
-                    return (entries, query)
+                    return (entries, query, receipt)
                 }
             } else {
-                let _ = previousFoundRemoteContacts.swap(nil)
-                return .single((nil, ""))
+                return archiveGate.decisions(for: []) |> map { (nil, "", $0) }
             }
         }
         
         let previousSearchItems = Atomic<[ContactListSearchEntry]>(value: [])
         
         self.searchDisposable.set((searchItems
-        |> deliverOnMainQueue).start(next: { [weak self] items, query in
+        |> deliverOnMainQueue).start(next: { [weak self] items, query, receipt in
             if let strongSelf = self {
                 let previousItems = previousSearchItems.swap(items ?? [])
                 
@@ -644,16 +685,25 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                     }
                 }
                 
-                let transition = contactListSearchContainerPreparedRecentTransition(from: previousItems, to: items ?? [], isSearching: items != nil, emptyResults: items?.isEmpty ?? false, query: query, context: context, presentationData: strongSelf.presentationData, nameSortOrder: strongSelf.presentationData.nameSortOrder, nameDisplayOrder: strongSelf.presentationData.nameDisplayOrder, timeFormat: strongSelf.presentationData.dateTimeFormat, isPeerEnabled: strongSelf.isPeerEnabled, addContact: addContact, openPeer: { peer, action in
+                let transition = contactListSearchContainerPreparedRecentTransition(receipt: receipt, from: previousItems, to: items ?? [], isSearching: items != nil, emptyResults: items?.isEmpty ?? false, query: query, context: context, presentationData: strongSelf.presentationData, nameSortOrder: strongSelf.presentationData.nameSortOrder, nameDisplayOrder: strongSelf.presentationData.nameDisplayOrder, timeFormat: strongSelf.presentationData.dateTimeFormat, isPeerEnabled: strongSelf.isPeerEnabled, addContact: addContact, openPeer: { peer, action in
                     self?.listNode.clearHighlightAnimated(true)
-                    self?.openPeer(peer, action)
+                    guard let self, self.archiveGate.acceptsRenderedActions,
+                          self.displayedEntries.contains(where: { $0.stableId == .peerId(peer.id) }) else { return }
+                    if case let .peer(id) = peer.id, !self.archiveGate.permits(id) { return }
+                    self.openPeer(peer, action)
                 }, openDisabledPeer: { peer, reason in
                     guard let self else {
                         return
                     }
                     self.listNode.clearHighlightAnimated(true)
+                    guard self.archiveGate.permits(peer.id) else { return }
                     self.openDisabledPeer(peer, reason)
-                }, contextAction: strongSelf.contextAction)
+                }, contextAction: strongSelf.contextAction.map { action in
+                    return { [weak self] peer, node, gesture, location in
+                        guard self?.archiveGate.permits(peer.id) == true else { return }
+                        action(peer, node, gesture, location)
+                    }
+                })
                 
                 strongSelf.enqueueTransition(transition)
             }
@@ -707,6 +757,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
     
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: transition)
+        self.archiveContent.frame = CGRect(origin: .zero, size: layout.size)
         
         let hadValidLayout = self.containerViewLayout != nil
         self.containerViewLayout = (layout, navigationBarHeight)
@@ -804,6 +855,12 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
     
+    func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
+        guard self.displayedEntries.contains(where: { $0.stableId == .peerId(contact.id) }) else { return nil }
+        if case let .peer(id) = contact.id, !self.archiveGate.permits(id) { return nil }
+        return self.archiveGate.renderedActionValidation()
+    }
+
     private func enqueueTransition(_ transition: ContactListSearchContainerTransition) {
         self.enqueuedTransitions.append(transition)
         
@@ -818,7 +875,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         if let transition = self.enqueuedTransitions.first {
             self.enqueuedTransitions.remove(at: 0)
             
-            var options = ListViewDeleteAndInsertOptions()
+            var options: ListViewDeleteAndInsertOptions = [.Synchronous, .LowLatency, .PreferSynchronousDrawing]
             options.insert(.PreferSynchronousDrawing)
             options.insert(.PreferSynchronousResourceLoading)
             
@@ -841,6 +898,8 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                 guard let strongSelf = self else {
                     return
                 }
+                if strongSelf.archiveContent.isHidden { strongSelf.listNode.retireArchiveCandidateArtifacts() }
+                guard strongSelf.archiveGate.didPaint(transition.receipt) else { return }
                 strongSelf.displayedEntries = transition.entries
                 if let focusedEntryId, let index = transition.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
                     for itemNode in strongSelf.listNode.visibleItemNodes() {

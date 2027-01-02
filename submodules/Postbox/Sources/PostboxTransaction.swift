@@ -21,6 +21,7 @@ final class PostboxTransaction {
     let currentOrderedItemListOperations: [Int32: [OrderedItemListOperation]]
     let currentItemCollectionItemsOperations: [ItemCollectionId: [ItemCollectionItemsOperation]]
     let currentItemCollectionInfosOperations: [ItemCollectionInfosOperation]
+    let changedDeviceContactImportIdentifiers: Set<ValueBoxKey>
     let currentUpdatedPeerChatStates: Set<PeerId>
     let currentGlobalTagsOperations: [GlobalMessageHistoryTagsOperation]
     let currentLocalTagsOperations: [IntermediateMessageHistoryLocalTagsOperation]
@@ -145,6 +146,7 @@ final class PostboxTransaction {
         if !currentItemCollectionInfosOperations.isEmpty {
             return false
         }
+        if !changedDeviceContactImportIdentifiers.isEmpty { return false }
         if !currentUpdatedPeerChatStates.isEmpty {
             return false
         }
@@ -260,6 +262,7 @@ final class PostboxTransaction {
         currentOrderedItemListOperations: [Int32: [OrderedItemListOperation]],
         currentItemCollectionItemsOperations: [ItemCollectionId: [ItemCollectionItemsOperation]],
         currentItemCollectionInfosOperations: [ItemCollectionInfosOperation],
+        changedDeviceContactImportIdentifiers: Set<ValueBoxKey>,
         currentUpdatedPeerChatStates: Set<PeerId>,
         currentGlobalTagsOperations: [GlobalMessageHistoryTagsOperation],
         currentLocalTagsOperations: [IntermediateMessageHistoryLocalTagsOperation],
@@ -317,6 +320,7 @@ final class PostboxTransaction {
         self.currentOrderedItemListOperations = currentOrderedItemListOperations
         self.currentItemCollectionItemsOperations = currentItemCollectionItemsOperations
         self.currentItemCollectionInfosOperations = currentItemCollectionInfosOperations
+        self.changedDeviceContactImportIdentifiers = changedDeviceContactImportIdentifiers
         self.currentUpdatedPeerChatStates = currentUpdatedPeerChatStates
         self.currentGlobalTagsOperations = currentGlobalTagsOperations
         self.currentLocalTagsOperations = currentLocalTagsOperations

@@ -21,10 +21,15 @@ final class CallKitOutgoingAuthorization {
     private var systemCallId: UUID?
     let isUIIntent: Bool
     let historyAdmission: (() -> Bool)?
+    let claimHistoryEffect: (() -> Bool)?
+    let registerHistoryRevocation: ((@escaping () -> Void) -> Void)?
+    var boundSystemCallId: UUID? { return self.systemCallId }
 
-    init(isUIIntent: Bool = true, historyAdmission: (() -> Bool)? = nil, check: @escaping (UUID?) -> Bool, invalidate: @escaping () -> Void) {
+    init(isUIIntent: Bool = true, historyAdmission: (() -> Bool)? = nil, claimHistoryEffect: (() -> Bool)? = nil, registerHistoryRevocation: ((@escaping () -> Void) -> Void)? = nil, check: @escaping (UUID?) -> Bool, invalidate: @escaping () -> Void) {
         self.isUIIntent = isUIIntent
         self.historyAdmission = historyAdmission
+        self.claimHistoryEffect = claimHistoryEffect
+        self.registerHistoryRevocation = registerHistoryRevocation
         self.check = check
         self.invalidateImpl = invalidate
     }

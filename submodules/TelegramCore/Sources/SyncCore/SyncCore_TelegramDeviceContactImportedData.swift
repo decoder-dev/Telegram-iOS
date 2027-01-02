@@ -1,17 +1,31 @@
 import Postbox
 
+// A raw packed Postbox CloudUser ID has three zero namespace bits and at most
+// 56 user-ID bits. Reject malformed data before the asserting PeerId initializer.
+private func validImportedCloudUserId(_ packed: Int64) -> Bool {
+    guard packed > 0 else { return false }
+    let value = UInt64(packed)
+    return ((value >> 32) & 7) == 0 && (value >> 59) == 0
+}
+
 public enum TelegramDeviceContactImportedData: PostboxCoding {
     case imported(data: ImportableDeviceContactData, importedByCount: Int32, peerId: PeerId?)
     case retryLater
     
     public init(decoder: PostboxDecoder) {
-        switch decoder.decodeInt32ForKey("_t", orElse: 0) {
+        guard let tag = decoder.decodeOptionalInt32ForKey("_t") else { self = .retryLater; return }
+        switch tag {
             case 0:
-            self = .imported(data: decoder.decodeObjectForKey("d", decoder: { ImportableDeviceContactData(decoder: $0) }) as! ImportableDeviceContactData, importedByCount: decoder.decodeInt32ForKey("c", orElse: 0), peerId: decoder.decodeOptionalInt64ForKey("pid").flatMap(PeerId.init))
+            guard let data = decoder.decodeObjectForKey("d", decoder: { ImportableDeviceContactData(decoder: $0) }) as? ImportableDeviceContactData else {
+                self = .retryLater
+                return
+            }
+            let packed = decoder.decodeOptionalInt64ForKey("pid")
+            if let packed, !validImportedCloudUserId(packed) { self = .retryLater; return }
+            self = .imported(data: data, importedByCount: decoder.decodeInt32ForKey("c", orElse: 0), peerId: packed.map(PeerId.init))
             case 1:
                 self = .retryLater
             default:
-                assertionFailure()
                 self = .retryLater
         }
     }

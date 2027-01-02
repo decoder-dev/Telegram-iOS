@@ -1237,6 +1237,353 @@ public func protectedChatPeerIds(engine: TelegramEngine, candidates: Set<EngineP
     |> distinctUntilChanged
 }
 
+/// An actual, readable native vCard. Absence from a hydrated result means it
+/// was deleted, is unreadable, or its stable identifier no longer identifies this card.
+public struct ArchiveCandidateCardIdentity: Equatable, Hashable {
+    public let givenName: String
+    public let familyName: String
+    public let numbers: [String]
+    public let labels: [String]
+    public init(givenName: String, familyName: String, numbers: [String], labels: [String]) {
+        self.givenName = givenName; self.familyName = familyName; self.numbers = numbers; self.labels = labels
+    }
+}
+
+public struct ArchiveCandidateCard: Equatable {
+    public var peerIds: Set<EnginePeer.Id>
+    public var unresolvedTelegramURL: Bool
+    public var unresolvedPhone = false
+    public var identity: ArchiveCandidateCardIdentity?
+    public var ambiguousIdentity = false
+    public init(peerIds: Set<EnginePeer.Id> = [], unresolvedTelegramURL: Bool = false) {
+        self.peerIds = peerIds
+        self.unresolvedTelegramURL = unresolvedTelegramURL
+    }
+    public func permits(hidden: Set<EnginePeer.Id>, protectedPolicy: Bool) -> Bool {
+        return !self.ambiguousIdentity && self.peerIds.isDisjoint(with: hidden) && (!protectedPolicy || (!self.unresolvedTelegramURL && !self.unresolvedPhone))
+    }
+}
+
+/// The Contacts notification and Postbox delivery queues can change a security
+/// projection while its main-queue repaint is pending. Actions read this token
+/// directly; UIKit is never mutated from a source queue.
+public final class ArchiveCandidateSourceEpoch {
+    private let revision = Atomic<UInt64>(value: 0)
+    private let parents: [Stamp]
+    public struct Stamp: Equatable {
+        fileprivate let owner: ArchiveCandidateSourceEpoch
+        fileprivate let revision: UInt64
+        public var isCurrent: Bool { return self.owner.revision.with { $0 == self.revision } && self.owner.parents.allSatisfy { $0.isCurrent } }
+        public static func == (lhs: Stamp, rhs: Stamp) -> Bool {
+            return lhs.owner === rhs.owner && lhs.revision == rhs.revision
+        }
+    }
+    public init(boundTo parent: Stamp? = nil, also other: Stamp? = nil) { self.parents = [parent, other].compactMap { $0 } }
+    @discardableResult public func advance() -> Stamp {
+        return Stamp(owner: self, revision: self.revision.modify { $0 &+ 1 })
+    }
+}
+
+public struct ArchiveCandidateCardEvidence: Equatable {
+    public let cards: [String: ArchiveCandidateCard]?
+    public let stamp: ArchiveCandidateSourceEpoch.Stamp?
+    private init(_ cards: [String: ArchiveCandidateCard]?) { self.cards = cards; self.stamp = nil }
+    public static var noCandidates: Self { return Self([:]) }
+    public static var unavailable: Self { return Self(nil) }
+    public init(cards: [String: ArchiveCandidateCard]?, stamp: ArchiveCandidateSourceEpoch.Stamp) {
+        self.cards = cards; self.stamp = stamp
+    }
+}
+
+// Presentation boundary for a single Contacts, Contacts Search or Recent Calls list.
+// All state below is main-queue confined. A receipt is not an authentication token:
+// it is valid only for the exact mounted list, account record, generation and candidate set.
+public final class ArchiveCandidateListGate {
+    public struct Receipt: Equatable {
+        fileprivate let nonce: UUID
+        fileprivate let authorizationStamp: ArchiveCandidateSourceEpoch.Stamp
+        fileprivate let policyStamp: ArchiveCandidateSourceEpoch.Stamp
+        fileprivate let membershipStamp: ArchiveCandidateSourceEpoch.Stamp?
+        fileprivate let cardStamp: ArchiveCandidateSourceEpoch.Stamp?
+        fileprivate let contentStamp: ArchiveCandidateSourceEpoch.Stamp?
+        fileprivate let inputRevision: UInt64
+        fileprivate let generation: UInt64
+        fileprivate let unlocked: Bool
+        fileprivate let candidates: Set<EnginePeer.Id>
+        public let hidden: Set<EnginePeer.Id>
+        public let protectedPolicy: Bool
+    }
+
+    private struct Scope: Equatable {
+        let configured: Bool
+        let archive: Bool
+        let saved: Bool
+        let individual: Set<EnginePeer.Id>
+        let revision: String?
+    }
+    private let engine: TelegramEngine
+    private var candidates = Set<EnginePeer.Id>()
+    private var contentStamp: ArchiveCandidateSourceEpoch.Stamp?
+    private var cardEvidence: ArchiveCandidateCardEvidence = .noCandidates
+    private var inputRevision: UInt64 = 0
+    private let subscriptions = MetaDisposable()
+    private let groupSubscription = MetaDisposable()
+    private let output = ValuePromise<Receipt?>(nil, ignoreRepeated: true)
+    private let authorizationEpoch = ArchiveCandidateSourceEpoch()
+    private let activeNonce = Atomic<UUID?>(value: nil)
+    private var latest: Receipt?
+    private var painted: Receipt?
+    private var request = UUID()
+    private var watch: (() -> Void)?
+    private var replacing = false
+    public var setCovered: ((Bool) -> Void)?
+
+    public init(engine: TelegramEngine) {
+        self.engine = engine
+    }
+
+    deinit {
+        _ = self.activeNonce.swap(nil)
+        self.subscriptions.dispose()
+        self.groupSubscription.dispose()
+    }
+
+    private func invalidate() {
+        _ = self.activeNonce.swap(nil)
+        self.latest = nil
+        self.painted = nil
+        self.setCovered?(true)
+        if self.latest == nil { self.output.set(nil) }
+    }
+
+    public func start() {
+        precondition(Thread.isMainThread)
+        self.invalidate()
+        let accountId = self.engine.account.id.int64
+        let peerId = self.engine.account.peerId
+        let key = TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+        let policyEpoch = ArchiveCandidateSourceEpoch()
+        let policy = self.engine.data.subscribe(key)
+        |> map { entry -> Scope? in
+            let settings: ChatArchiveSettings
+            if let entry {
+                guard let decoded = entry.get(ChatArchiveSettings.self) else { return nil }
+                settings = decoded
+            } else {
+                settings = .default
+            }
+            guard settings.pendingCredentialRevision == nil else { return nil }
+            if !settings.isPasswordConfigured {
+                guard settings.individuallyLockedPeers.isEmpty, !settings.useBiometrics, settings.biometricsDomainState == nil, settings.legacyLockPasswordHash == nil, settings.passwordVerifier == nil else { return nil }
+            }
+            return Scope(configured: settings.isPasswordConfigured, archive: settings.locksArchive, saved: settings.locksSavedMessages, individual: settings.individuallyLockedPeers, revision: settings.protectionPresentationRevision)
+        }
+        |> distinctUntilChanged
+        |> map { ($0, policyEpoch.advance()) }
+        let session = ArchiveLockSession.shared
+        let authorizationEpoch = self.authorizationEpoch
+        self.subscriptions.set((combineLatest(policy, session.authorizationGenerationSignal, session.unlockedSignal, ArchiveProtectionPresentationFence.state(accountId: accountId, accountPeerId: peerId))
+        |> map { ($0, $1, $3, authorizationEpoch.advance()) }
+        |> deliverOnMainQueue).start(next: { [weak self] scope, generation, fence, authorizationStamp in
+            let (scope, policyStamp) = scope
+            guard let self, policyStamp.isCurrent else { return }
+            self.watch = nil
+            self.request = UUID()
+            self.groupSubscription.set(nil)
+            self.invalidate()
+            guard let scope, session.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+                  fence.revision == nil || (fence.committed && fence.revision == scope.revision) else { return }
+            guard scope.configured || ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: peerId) else { return }
+            let unlocked = session.isUnlocked(accountId: accountId, accountPeerId: peerId)
+            self.watch = { [weak self] in
+                guard let self, !self.replacing else { return }
+                let request = UUID()
+                self.request = request
+                self.groupSubscription.set(nil)
+                let candidates = self.candidates
+                let hidden = scope.configured && !unlocked ? candidates.intersection(scope.individual.union(scope.saved ? [peerId] : [])) : []
+                let cardStamp = self.cardEvidence.stamp
+                let contentStamp = self.contentStamp
+                let publish: (Set<EnginePeer.Id>, ArchiveCandidateSourceEpoch.Stamp?) -> Void = { [weak self] hidden, membershipStamp in
+                    guard policyStamp.isCurrent, cardStamp?.isCurrent != false, contentStamp?.isCurrent != false, membershipStamp?.isCurrent != false else { return }
+                    guard let self, self.request == request, session.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+                          session.isUnlocked(accountId: accountId, accountPeerId: peerId) == unlocked else { return }
+                    if let current = self.latest, current.candidates == candidates && current.hidden == hidden && self.current(current) && current.membershipStamp == membershipStamp { return }
+                    self.invalidate()
+                    // A parent selection/privacy callback may have synchronously changed the request.
+                    guard self.request == request, policyStamp.isCurrent, cardStamp?.isCurrent != false, contentStamp?.isCurrent != false,
+                          membershipStamp?.isCurrent != false,
+                          session.authorizationGeneration(accountId: accountId, accountPeerId: peerId) == generation,
+                          session.isUnlocked(accountId: accountId, accountPeerId: peerId) == unlocked else { return }
+                    let receipt = Receipt(nonce: UUID(), authorizationStamp: authorizationStamp, policyStamp: policyStamp, membershipStamp: membershipStamp, cardStamp: cardStamp, contentStamp: contentStamp, inputRevision: self.inputRevision, generation: generation, unlocked: unlocked, candidates: candidates, hidden: hidden, protectedPolicy: scope.configured && !unlocked)
+                    _ = self.activeNonce.swap(receipt.nonce)
+                    self.latest = receipt
+                    self.output.set(receipt)
+                }
+                let remaining = candidates.subtracting(hidden)
+                guard scope.configured && !unlocked && scope.archive && !remaining.isEmpty else { publish(hidden, nil); return }
+                let membershipEpoch = ArchiveCandidateSourceEpoch()
+                // Only candidate rows from this list, never the global folder or its first page.
+                self.groupSubscription.set((self.engine.data.subscribe(key, EngineDataMap(remaining.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)))
+                |> map { entry, groups -> Set<EnginePeer.Id>? in
+                    // Both values are extracted from one Postbox CombinedView. A preference from
+                    // a different transaction may not authorize these memberships.
+                    guard let decoded = entry?.get(ChatArchiveSettings.self), decoded.pendingCredentialRevision == nil, decoded.isPasswordConfigured,
+                          decoded.locksArchive == scope.archive, decoded.locksSavedMessages == scope.saved,
+                          decoded.individuallyLockedPeers == scope.individual, decoded.protectionPresentationRevision == scope.revision,
+                          groups.count == remaining.count, Set(groups.keys) == remaining else { return nil }
+                    var result = hidden
+                    for (id, group) in groups where group == .archive { result.insert(id) }
+                    return result
+                }
+                |> distinctUntilChanged
+                |> map { ($0, membershipEpoch.advance()) }
+                |> deliverOnMainQueue).start(next: { [weak self] result, stamp in
+                    guard let self, self.request == request, stamp.isCurrent else { return }
+                    guard let result else { self.invalidate(); return }
+                    publish(result, stamp)
+                }))
+            }
+            self.watch?()
+        }))
+    }
+
+    /// Blank retained results immediately; a different query can take arbitrarily long
+    /// to produce even its first local/device result. No timeout reopens it.
+    public func beginReplacement() {
+        precondition(Thread.isMainThread)
+        self.inputRevision &+= 1
+        self.replacing = true
+        self.request = UUID()
+        self.groupSubscription.set(nil)
+        self.invalidate()
+    }
+
+    // Call on main. Same candidate IDs keep their live subscription across typing,
+    // presentation-data changes, presence updates and scrolling.
+    public func decisions(for ids: Set<EnginePeer.Id>, cardEvidence: ArchiveCandidateCardEvidence = .noCandidates, contentStamp: ArchiveCandidateSourceEpoch.Stamp? = nil) -> Signal<Receipt, NoError> {
+        precondition(Thread.isMainThread)
+        if self.replacing || self.candidates != ids || self.cardEvidence != cardEvidence || self.contentStamp != contentStamp {
+            self.contentStamp = contentStamp
+            self.inputRevision &+= 1
+            self.cardEvidence = cardEvidence
+            self.replacing = false
+            self.candidates = ids
+            self.request = UUID()
+            self.invalidate()
+            self.watch?()
+        }
+        let inputRevision = self.inputRevision
+        return self.output.get() |> mapToSignal { value -> Signal<Receipt, NoError> in
+            guard let value, value.inputRevision == inputRevision, value.candidates == ids else { return .complete() }
+            return .single(value)
+        }
+    }
+
+    private func current(_ receipt: Receipt) -> Bool {
+        let account = self.engine.account
+        let session = ArchiveLockSession.shared
+        return self.latest?.nonce == receipt.nonce
+            && receipt.authorizationStamp.isCurrent && receipt.policyStamp.isCurrent && receipt.membershipStamp?.isCurrent != false && receipt.cardStamp?.isCurrent != false && receipt.contentStamp?.isCurrent != false
+            && session.authorizationGeneration(accountId: account.id.int64, accountPeerId: account.peerId) == receipt.generation
+            && session.isUnlocked(accountId: account.id.int64, accountPeerId: account.peerId) == receipt.unlocked
+    }
+
+    /// Acquire on main. The returned predicate is revoke-only and safe to evaluate on
+    /// an OS/database queue: it reads atomics and the account session lock, never UIKit.
+    /// Its caller must retain the gate and its live subscriptions for the transaction.
+    public func sourceValidation(_ receipt: Receipt) -> (() -> Bool)? {
+        guard Thread.isMainThread, self.current(receipt) else { return nil }
+        let nonce = self.activeNonce, record = self.engine.account.id.int64, owner = self.engine.account.peerId
+        return {
+            let session = ArchiveLockSession.shared
+            return nonce.with { $0 == receipt.nonce } && receipt.authorizationStamp.isCurrent && receipt.policyStamp.isCurrent && receipt.membershipStamp?.isCurrent != false
+                && receipt.cardStamp?.isCurrent != false && receipt.contentStamp?.isCurrent != false
+                && session.authorizationGeneration(accountId: record, accountPeerId: owner) == receipt.generation
+                && session.isUnlocked(accountId: record, accountPeerId: owner) == receipt.unlocked
+        }
+    }
+    /// The confirmed clear operation is account-wide, not tied to a list page of
+    /// message IDs. Normal server acknowledgments must not cancel its next batch.
+    public func unrestrictedSourceValidation() -> (() -> Bool)? {
+        guard Thread.isMainThread, let receipt = self.painted, !receipt.protectedPolicy, self.current(receipt) else { return nil }
+        let record = self.engine.account.id.int64, owner = self.engine.account.peerId
+        return {
+            receipt.authorizationStamp.isCurrent && receipt.policyStamp.isCurrent
+                && ArchiveLockSession.shared.authorizationGeneration(accountId: record, accountPeerId: owner) == receipt.generation
+                && ArchiveLockSession.shared.isUnlocked(accountId: record, accountPeerId: owner) == receipt.unlocked
+        }
+    }
+    public func renderedSourceValidation() -> (() -> Bool)? {
+        guard Thread.isMainThread, let painted = self.painted else { return nil }
+        return self.sourceValidation(painted)
+    }
+
+    @discardableResult public func didPaint(_ receipt: Receipt, beforeUncover: () -> Void = {}) -> Bool {
+        precondition(Thread.isMainThread)
+        guard self.current(receipt) else { return false }
+        beforeUncover()
+        guard self.current(receipt) else { return false }
+        self.painted = receipt
+        self.setCovered?(false)
+        return true
+    }
+
+    public func permits(_ peerId: EnginePeer.Id) -> Bool {
+        guard let painted = self.painted, self.current(painted) else { return false }
+        return painted.candidates.contains(peerId) && !painted.hidden.contains(peerId)
+    }
+
+    /// Transfer a user's already-confirmed, still-current picker selection to exactly
+    /// those IDs. This is not a paint acknowledgement. A future receipt may not regrant it.
+    public func confirmedAction(_ receipt: Receipt, peers: Set<EnginePeer.Id>) -> (() -> Bool)? {
+        guard !peers.isEmpty, peers == receipt.candidates, peers.isDisjoint(with: receipt.hidden), self.current(receipt) else { return nil }
+        return { self.current(receipt) }
+    }
+
+    public func confirmedDeviceAction(_ receipt: Receipt, cardId: String) -> (() -> Bool)? {
+        guard self.current(receipt), let stamp = receipt.cardStamp, self.cardEvidence.stamp == stamp,
+              let card = self.cardEvidence.cards?[cardId], card.identity != nil, card.peerIds.isSubset(of: receipt.candidates),
+              card.permits(hidden: receipt.hidden, protectedPolicy: receipt.protectedPolicy) else { return nil }
+        return { self.current(receipt) }
+    }
+
+    public func renderedCard(_ id: String) -> ArchiveCandidateCard? {
+        guard let painted = self.painted, self.confirmedDeviceAction(painted, cardId: id) != nil else { return nil }
+        return self.cardEvidence.cards?[id]
+    }
+
+    /// A chooser receives only its own redacted candidates, not authority for the hidden IDs.
+    public func visibleChooser(_ receipt: Receipt, candidates: Set<EnginePeer.Id>) -> (Set<EnginePeer.Id>, () -> Bool)? {
+        guard !candidates.isEmpty, candidates == receipt.candidates, self.current(receipt) else { return nil }
+        return (candidates.subtracting(receipt.hidden), { self.current(receipt) })
+    }
+
+    /// A server-global operation (e.g. clear call history) is not scoped to currently loaded rows.
+    public func unrestrictedActionValidation() -> (() -> Bool)? {
+        guard let painted = self.painted, !painted.protectedPolicy else { return nil }
+        return self.renderedActionValidation()
+    }
+
+    public func renderedActionValidation() -> (() -> Bool)? {
+        guard let painted = self.painted, self.current(painted) else { return nil }
+        let nonce = painted.nonce
+        return { [weak self] in self?.painted?.nonce == nonce && self?.acceptsRenderedActions == true }
+    }
+
+    /// For application callbacks that leave this queue for a database lookup or sheet.
+    /// A subsequent re-login/unlock cannot resume a tap from an older presentation.
+    public func actionValidation(for id: EnginePeer.Id) -> (() -> Bool)? {
+        guard self.permits(id), let nonce = self.painted?.nonce else { return nil }
+        return { [weak self] in self?.painted?.nonce == nonce && self?.permits(id) == true }
+    }
+
+    public var acceptsRenderedActions: Bool {
+        guard let painted = self.painted else { return false }
+        return self.current(painted)
+    }
+}
+
 /// Peer IDs currently sitting in a password-protected Archive. Empty when no password is set.
 public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id> {
     let settings = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)?.get(ChatArchiveSettings.self) ?? .default
@@ -1251,6 +1598,31 @@ public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id>
         peerIds.insert(peerId)
     }
     return peerIds
+}
+
+/// A guarded invitation checks the *actual write transaction*, not a previous list
+/// emission. Read only the submitted users' membership, on their original account.
+public func archiveCandidateAllowsCallEffect(transaction: Transaction, accountId: Int64, accountPeerId: EnginePeer.Id, recipients: Set<EnginePeer.Id>?) -> Bool {
+    guard recipients?.isEmpty != true, (transaction.getFreshState() as? AuthorizedAccountState)?.peerId == accountPeerId,
+          ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) != nil else { return false }
+    let key = ApplicationSpecificPreferencesKeys.chatArchiveSettings
+    let settings: ChatArchiveSettings
+    if let entry = transaction.getFreshPreferencesEntry(key: key) {
+        guard let value = entry.get(ChatArchiveSettings.self) else { return false }
+        settings = value
+    } else { settings = .default }
+    guard settings.pendingCredentialRevision == nil else { return false }
+    if let recipients, !recipients.allSatisfy({ id in transaction.getFreshPeer(id).map { !$0.isDeleted } == true }) { return false }
+    guard settings.isPasswordConfigured else {
+        return settings.individuallyLockedPeers.isEmpty && !settings.useBiometrics && settings.biometricsDomainState == nil && settings.legacyLockPasswordHash == nil && settings.passwordVerifier == nil
+            && ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: accountPeerId)
+    }
+    if ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId) { return true }
+    guard let recipients else { return false } // nil denotes a global destructive action
+    return recipients.allSatisfy { id in
+        !settings.individuallyLockedPeers.contains(id) && (id != accountPeerId || !settings.locksSavedMessages)
+            && (!settings.locksArchive || transaction.getPeerChatListInclusion(id, fresh: true).groupId != Namespaces.PeerGroup.archive)
+    }
 }
 
 /// Widget timelines and system widget configuration outlive the app's unlock session.

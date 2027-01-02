@@ -2805,14 +2805,22 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
     }
     
     public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController) {
+        self.openCreateGroupCallUI(context: context, peerIds: peerIds, parentController: parentController, historyAdmission: nil)
+    }
+
+    public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission?.isCurrent() != false else { return }
         let _ = (context.engine.data.get(
             EngineDataList(peerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
         )
         |> deliverOnMainQueue).startStandalone(next: { [weak parentController] peers in
-            guard let parentController else {
+            guard let parentController, historyAdmission?.isCurrent() != false else {
                 return
             }
             
+            if historyAdmission != nil {
+                guard peers.count == peerIds.count, zip(peers, peerIds).allSatisfy({ $0.0?.id == $0.1 }) else { return }
+            }
             let peers = peers.compactMap({ $0 })
             
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -2833,6 +2841,10 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                 sendMessage: nil,
                 initialSelectedPeers: peers
             ))
+            if historyAdmission != nil {
+                guard parentController.isNodeLoaded, parentController.displayNode.view.window != nil else { return }
+            }
+            guard historyAdmission?.mount(controller) != false else { return }
             controller.navigationPresentation = .modal
             if let navigationController = parentController.navigationController as? NavigationController {
                 navigationController.pushViewController(controller)
@@ -2843,7 +2855,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             let _ = (controller.result
             |> take(1)
             |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak parentController] result in
-                guard let parentController else {
+                guard let parentController, historyAdmission?.isCurrent() != false else {
                     return
                 }
                 guard case let .result(rawPeerIds, _) = result else {
@@ -2863,36 +2875,43 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
 
                 let isVideo = controller?.isCallVideoOptionSelected ?? false
 
-                if peerIds.count == 1 {
-                    controller?.dismiss()
-                    self.performCall(context: context, parentController: parentController, peerId: peerIds[0], isVideo: isVideo, began: {
-                        let _ = (context.sharedContext.hasOngoingCall.get()
-                        |> filter { $0 }
-                        |> timeout(1.0, queue: Queue.mainQueue(), alternate: .single(true))
-                        |> delay(0.5, queue: Queue.mainQueue())
-                        |> take(1)
-                        |> deliverOnMainQueue).startStandalone(next: { _ in
-                            if let controller, let navigationController = controller.navigationController as? NavigationController {
-                                if navigationController.viewControllers.last === controller {
-                                    let _ = navigationController.popViewController(animated: true)
-                                }
-                            }
-                        })
-                    })
-                } else {
-                    self.createGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, completion: {
+                let finish: (CallHistoryRouteAdmission?) -> Void = { selected in
+                    guard historyAdmission == nil || selected?.isCurrent() == true else { controller?.dismiss(); return }
+                    if peerIds.count == 1 {
                         controller?.dismiss()
-                    })
+                        self.performCall(context: context, parentController: parentController, peerId: peerIds[0], isVideo: isVideo, historyAdmission: selected, began: {
+                            let _ = (context.sharedContext.hasOngoingCall.get()
+                            |> filter { $0 }
+                            |> timeout(1.0, queue: Queue.mainQueue(), alternate: .single(true))
+                            |> delay(0.5, queue: Queue.mainQueue())
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { _ in
+                                if let controller, let navigationController = controller.navigationController as? NavigationController {
+                                    if navigationController.viewControllers.last === controller {
+                                        let _ = navigationController.popViewController(animated: true)
+                                    }
+                                }
+                            })
+                        })
+                    } else {
+                        self.createGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, historyAdmission: selected, completion: {
+                            controller?.dismiss()
+                        })
+                    }
                 }
+                if let historyAdmission {
+                    guard let provider = controller as? CallHistoryPickerSnapshot, let selection = provider.callHistorySelectionValidation() else { controller?.dismiss(); return }
+                    historyAdmission.confirmRecipients(context: context, ids: peerIds, pickerIsCurrent: selection, completed: finish)
+                } else { finish(nil) }
             })
         })
     }
     
-    private func performCall(context: AccountContext, parentController: ViewController, peerId: EnginePeer.Id, isVideo: Bool, began: (() -> Void)? = nil) {
+    private func performCall(context: AccountContext, parentController: ViewController, peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, began: (() -> Void)? = nil) {
         let _ = (context.account.viewTracker.peerView(peerId)
         |> take(1)
         |> deliverOnMainQueue).startStandalone(next: { [weak parentController] view in
-            guard let parentController else {
+            guard let parentController, historyAdmission?.isCurrent() != false else {
                 return
             }
             guard let peer = peerViewMainPeer(view) else {
@@ -2901,34 +2920,37 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                 
             if let cachedUserData = view.cachedData as? CachedUserData, cachedUserData.callsPrivate {
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                parentController.push(context.sharedContext.makeSendInviteLinkScreen(context: context, subject: .groupCall(.create), peers: [TelegramForbiddenInvitePeer(
+                let controller = context.sharedContext.makeSendInviteLinkScreen(context: context, subject: .groupCall(.create), peers: [TelegramForbiddenInvitePeer(
                     peer: EnginePeer(peer),
                     canInviteWithPremium: false,
                     premiumRequiredToContact: false
-                )], theme: presentationData.theme))
+                )], theme: presentationData.theme)
+                guard historyAdmission?.mountInvite(controller) != false else { return }
+                parentController.push(controller)
                 return
             }
             
-            context.requestCall(peerId: peerId, isVideo: isVideo, completion: {
+            context.requestCall(peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission, completion: {
                 began?()
             })
         })
     }
     
-    private func createGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, completion: (() -> Void)? = nil) {
+    private func createGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, completion: (() -> Void)? = nil) {
+        guard historyAdmission?.isCurrent() != false else { return }
         parentController.view.endEditing(true)
         
         guard let manager = context.sharedContext.callManager else { return }
-        let stillConsented = manager.replacementConsent(context: context)
+        let stillConsented = manager.replacementConsent(context: context, historyAdmission: historyAdmission?.isCurrent)
         manager.performWithReadyCallPolicy(context: context) { [weak self, weak context, weak parentController] manager in
-            guard let self, let context, let parentController, stillConsented(),
-                  let claimed = manager.claimConferenceCreation(context: context, stillConsented: stillConsented) else { return }
-            self.createAuthorizedGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, stillConsented: claimed, completion: completion)
+            guard let self, let context, let parentController, historyAdmission?.isCurrent() != false, stillConsented(),
+                  let claimed = manager.claimConferenceCreation(context: context, stillConsented: stillConsented, historyAdmission: historyAdmission?.isCurrent) else { return }
+            self.createAuthorizedGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, historyAdmission: historyAdmission, stillConsented: claimed, completion: completion)
         }
     }
 
-    private func createAuthorizedGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, stillConsented: @escaping () -> Bool, completion: (() -> Void)?) {
-        guard stillConsented() else { return }
+    private func createAuthorizedGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, stillConsented: @escaping () -> Bool, completion: (() -> Void)?) {
+        guard historyAdmission?.isCurrent() != false, stillConsented() else { return }
         var cancelImpl: (() -> Void)?
         var signal = context.engine.calls.createConferenceCall()
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -2936,6 +2958,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
                 cancelImpl?()
             }))
+            guard historyAdmission?.mount(controller) != false else { return EmptyDisposable }
             parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
             return ActionDisposable { [weak controller] in
                 Queue.mainQueue().async() {
@@ -2954,16 +2977,16 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
             }
         }
         
-        guard stillConsented() else { progressDisposable.dispose(); return }
+        guard historyAdmission?.isCurrent() != false, stillConsented() else { progressDisposable.dispose(); return }
         let disposable = (signal
         |> deliverOnMainQueue).startStandalone(next: { [weak parentController] call in
-            guard let parentController, stillConsented() else { return }
+            guard let parentController, historyAdmission?.isCurrent() != false, stillConsented() else { return }
             
             let openCall: () -> Void = { [weak context, weak parentController] in
                 guard let context, parentController != nil else { return }
                 context.sharedContext.callManager?.performWithReadyCallPolicy(context: context) { [weak context, weak parentController] manager in
                     guard let context, parentController != nil else { return }
-                    guard stillConsented() else { return }
+                    guard historyAdmission?.isCurrent() != false, stillConsented() else { return }
                     let _ = manager.joinConferenceCall(
                         accountContext: context,
                         initialCall: EngineGroupCallDescription(
@@ -2979,8 +3002,10 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                         invitePeerIds: peerIds,
                         endCurrentIfAny: true,
                         unmuteByDefault: true,
+                        historyAdmission: historyAdmission?.isCurrent,
+                        historyRevocation: historyAdmission?.revocation,
                         onAdmitted: { [weak parentController] in
-                            guard parentController != nil else { return }
+                            guard parentController != nil, historyAdmission?.isCurrent() != false else { return }
                             completion?()
                         }
                     )
@@ -2997,7 +3022,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                     initialInvite: .link(link: call.link, title: nil, isPermanent: true, requestApproval: false, isRevoked: false, adminId: context.account.peerId, date: 0, startDate: nil, expireDate: nil, usageLimit: nil, count: nil, requestedCount: nil, pricing: nil),
                     parentNavigationController: parentController.navigationController as? NavigationController,
                     completed: { [weak parentController] result in
-                        guard let parentController else {
+                        guard let parentController, historyAdmission?.isCurrent() != false else {
                             return
                         }
                         if let result {
@@ -3016,6 +3041,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                         }
                     }
                 )
+                guard historyAdmission?.mount(controller) != false else { return }
                 parentController.present(controller, in: .window(.root), with: nil)
             }
         })

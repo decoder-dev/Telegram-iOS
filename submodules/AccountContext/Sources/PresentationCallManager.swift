@@ -604,6 +604,18 @@ public enum PresentationCurrentCall: Equatable {
 }
 
 public extension PresentationCallManager {
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult {
+        return self.requestCall(context: context, peerId: peerId, isVideo: isVideo, endCurrentIfAny: endCurrentIfAny, historyAdmission: historyAdmission, historyRevocation: nil)
+    }
+
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult {
+        return self.joinGroupCall(context: context, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: initialCall, endCurrentIfAny: endCurrentIfAny, historyAdmission: historyAdmission, historyRevocation: nil)
+    }
+
+    func joinConferenceCall(accountContext: AccountContext, initialCall: EngineGroupCallDescription, reference: InternalGroupCallReference, beginWithVideo: Bool, invitePeerIds: [EnginePeer.Id], endCurrentIfAny: Bool, unmuteByDefault: Bool, historyAdmission: (() -> Bool)?, onAdmitted: (() -> Void)?) -> JoinGroupCallManagerResult {
+        return self.joinConferenceCall(accountContext: accountContext, initialCall: initialCall, reference: reference, beginWithVideo: beginWithVideo, invitePeerIds: invitePeerIds, endCurrentIfAny: endCurrentIfAny, unmuteByDefault: unmuteByDefault, historyAdmission: historyAdmission, historyRevocation: nil, onAdmitted: onAdmitted)
+    }
+
     func replacementConsent(context: AccountContext) -> () -> Bool {
         return self.replacementConsent(context: context, historyAdmission: nil)
     }
@@ -679,8 +691,8 @@ public protocol PresentationCallManager: AnyObject {
     func resolvedCallProxyRoute() -> CallMediaProxyRoute
     func deferCallUntilProxyPolicyLoads(context: AccountContext, historyAdmission: (() -> Bool)?, _ action: @escaping () -> Void) -> Bool
 
-    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult
-    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?, historyRevocation: Signal<Void, NoError>?) -> RequestCallResult
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?, historyRevocation: Signal<Void, NoError>?) -> JoinGroupCallManagerResult
     func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult
 
     func joinConferenceCall(
@@ -692,6 +704,7 @@ public protocol PresentationCallManager: AnyObject {
         endCurrentIfAny: Bool,
         unmuteByDefault: Bool,
         historyAdmission: (() -> Bool)?,
+        historyRevocation: Signal<Void, NoError>?,
         onAdmitted: (() -> Void)?
     ) -> JoinGroupCallManagerResult
 }

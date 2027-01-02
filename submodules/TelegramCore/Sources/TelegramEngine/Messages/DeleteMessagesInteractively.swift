@@ -9,8 +9,10 @@ private enum EphemeralDeleteMessageRequest {
     case welcomeMessage(peer: Api.InputPeer, id: Int32)
 }
 
-func _internal_deleteMessagesInteractively(account: Account, messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {
+func _internal_deleteMessagesInteractively(account: Account, messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false, transactionAdmission: ((Transaction) -> Bool)? = nil, markAdmitted: (() -> Void)? = nil) -> Signal<Void, NoError> {
     return account.postbox.transaction { transaction -> [EphemeralDeleteMessageRequest] in
+        guard transactionAdmission?(transaction) != false else { return [] }
+        markAdmitted?()
         var ephemeralRequests: [EphemeralDeleteMessageRequest] = []
         for messageId in messageIds where messageId.namespace == Namespaces.Message.EphemeralLocal || messageId.namespace == Namespaces.Message.WelcomeMessageCloud {
             guard let message = transaction.getMessage(messageId), let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer), let attribute = message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute else {

@@ -55,6 +55,7 @@ public enum PostboxViewKey: Hashable {
     case itemCollectionInfo(id: ItemCollectionId)
     case peerChatState(peerId: PeerId)
     case orderedItemList(id: Int32)
+    case deviceContactImportIdentifiers(Set<ValueBoxKey>)
     case preferences(keys: Set<ValueBoxKey>)
     case preferencesPrefix(keyPrefix: ValueBoxKey)
     case globalMessageTags(globalTag: GlobalMessageTags, position: MessageIndex, count: Int, groupingPredicate: ((Message, Message) -> Bool)?)
@@ -121,6 +122,8 @@ public enum PostboxViewKey: Hashable {
             hasher.combine(id)
         case let .orderedItemList(id):
             hasher.combine(id)
+        case let .deviceContactImportIdentifiers(keys):
+            hasher.combine("deviceContactImportIdentifiers"); hasher.combine(keys)
         case .preferences:
             hasher.combine(3)
         case .preferencesPrefix:
@@ -284,6 +287,9 @@ public enum PostboxViewKey: Hashable {
             } else {
                 return false
             }
+        case let .deviceContactImportIdentifiers(lhsKeys):
+            if case let .deviceContactImportIdentifiers(rhsKeys) = rhs { return lhsKeys == rhsKeys }
+            return false
         case let .preferences(lhsKeys):
             if case let .preferences(rhsKeys) = rhs, lhsKeys == rhsKeys {
                 return true
@@ -612,6 +618,8 @@ func postboxViewForKey(postbox: PostboxImpl, key: PostboxViewKey) -> MutablePost
         return MutablePeerChatStateView(postbox: postbox, peerId: peerId)
     case let .orderedItemList(id):
         return MutableOrderedItemListView(postbox: postbox, collectionId: id)
+    case let .deviceContactImportIdentifiers(keys):
+        return MutableDeviceContactImportInfoView(postbox: postbox, identifiers: keys)
     case let .preferences(keys):
         return MutablePreferencesView(postbox: postbox, keys: keys)
     case let .preferencesPrefix(keyPrefix):

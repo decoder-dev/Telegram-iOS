@@ -1382,8 +1382,122 @@ public enum ChatRankInfoScreenRole {
     case member
 }
 
-public enum SendInviteLinkScreenSubject {
-    public enum GroupCall {
+/// An operation explicitly launched by a rendered call-history row. An independently
+/// initiated call or picker has no such admission and keeps its existing behavior.
+public final class CallHistoryRouteAdmission {
+    public let isCurrent: () -> Bool
+    private let changes: Signal<Void, NoError>
+    public let sourceIsCurrent: () -> Bool
+    private let sourceRequirements: Atomic<[() -> Bool]>
+    private let requirements: Atomic<[() -> Bool]>
+    private let register: (ViewController, @escaping () -> Bool) -> Void
+    private let refresh: () -> Void
+    public init(isCurrent: @escaping () -> Bool, sourceIsCurrent: @escaping () -> Bool = { false }, changes: Signal<Void, NoError> = .complete(), register: @escaping (ViewController, @escaping () -> Bool) -> Void, refresh: @escaping () -> Void) {
+        self.changes = changes
+        let requirements = Atomic<[() -> Bool]>(value: [])
+        self.requirements = requirements
+        let sources = Atomic<[() -> Bool]>(value: [])
+        self.sourceRequirements = sources
+        self.sourceIsCurrent = { sourceIsCurrent() && sources.with { $0 }.allSatisfy { $0() } }
+        self.isCurrent = { Thread.isMainThread && isCurrent() && requirements.with { $0 }.allSatisfy { $0() } }
+        self.register = register; self.refresh = refresh
+    }
+    /// The pending manager presentation subscribes on main, detaches once the first
+    /// actual request/join is dispatched, and never terminates an established call.
+    public var revocation: Signal<Void, NoError> {
+        return Signal { subscriber in
+            precondition(Thread.isMainThread)
+            let check = {
+                if !self.isCurrent() { subscriber.putNext(()); subscriber.putCompletion() }
+            }
+            let disposable = (self.changes |> deliverOnMainQueue).start(next: { _ in check() })
+            check() // An invalidation before subscription cannot be lost.
+            return disposable
+        } |> take(1)
+    }
+    @discardableResult public func mount(_ controller: ViewController) -> Bool {
+        guard self.isCurrent() else { return false }
+        self.register(controller, self.isCurrent)
+        return self.isCurrent()
+    }
+    public func requiring(_ additional: @escaping () -> Bool) -> CallHistoryRouteAdmission {
+        return CallHistoryRouteAdmission(isCurrent: { self.isCurrent() && additional() }, sourceIsCurrent: self.sourceIsCurrent, changes: self.changes, register: self.register, refresh: self.refresh)
+    }
+    /// The "display as" chooser can contain the account's channels, not just the
+    /// tapped group. A later membership change invalidates this same operation all
+    /// the way to the call manager, even after the chooser has disappeared.
+    public func visibleJoinIdentities(context: AccountContext, ids: Set<EnginePeer.Id>, completed: @escaping (Set<EnginePeer.Id>) -> Void) {
+        guard self.isCurrent(), !ids.isEmpty else { return }
+        let gate = ArchiveCandidateListGate(engine: context.engine)
+        gate.setCovered = { [weak self] covered in if covered { self?.refresh() } }
+        gate.start()
+        let _ = (gate.decisions(for: ids) |> take(1)
+        |> timeout(8.0, queue: .mainQueue(), alternate: .complete()) |> deliverOnMainQueue).startStandalone(next: { receipt in
+            guard self.isCurrent(), let (visible, proof) = gate.visibleChooser(receipt, candidates: ids), let source = gate.sourceValidation(receipt), !visible.isEmpty else { return }
+            _ = self.sourceRequirements.modify { $0 + [source] }
+            _ = self.requirements.modify { $0 + [proof] }
+            guard self.isCurrent() else { return }
+            completed(visible)
+        })
+    }
+
+    /// A chosen contact can be outside this call-history page. Snapshot a *new* bounded
+    /// account membership authority for exactly the submitted recipients. Never use an
+    /// allowed row as authority for a different chosen contact or resume an old grant.
+    public func confirmRecipients(context: AccountContext, ids: [EnginePeer.Id], pickerIsCurrent: @escaping () -> Bool, completed: @escaping (CallHistoryRouteAdmission?) -> Void) {
+        guard self.isCurrent(), pickerIsCurrent(), !ids.isEmpty, Set(ids).count == ids.count else { completed(nil); return }
+        let gate = ArchiveCandidateListGate(engine: context.engine)
+        gate.setCovered = { [weak self] covered in if covered { self?.refresh() } }
+        gate.start()
+        let exact = Set(ids)
+        let signal = context.engine.data.get(EngineDataList(ids.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:))))
+        |> deliverOnMainQueue
+        |> mapToSignal { peers -> Signal<CallHistoryRouteAdmission?, NoError> in
+            guard self.isCurrent(), pickerIsCurrent(), peers.count == ids.count else { return .single(nil) }
+            // The Contacts call picker submits users, not phone-only cards, secret chats or groups.
+            for (expected, peer) in zip(ids, peers) {
+                guard let peer, peer.id == expected, case .user = peer else { return .single(nil) }
+            }
+            return gate.decisions(for: exact) |> take(1) |> map { receipt -> CallHistoryRouteAdmission? in
+                guard self.isCurrent(), pickerIsCurrent(), let selected = gate.confirmedAction(receipt, peers: exact), let source = gate.sourceValidation(receipt) else { return nil }
+                return CallHistoryRouteAdmission(isCurrent: { self.isCurrent() && selected() }, sourceIsCurrent: { self.sourceIsCurrent() && source() }, changes: self.changes, register: self.register, refresh: self.refresh)
+            }
+        }
+        // A broken/unreadable store never authorizes. A bounded failed attempt closes
+        // its picker instead of starting a previously abandoned call after a later unlock.
+        let _ = (signal |> timeout(8.0, queue: Queue.mainQueue(), alternate: .single(nil)) |> take(1) |> deliverOnMainQueue).startStandalone(next: completed)
+    }
+}
+public protocol CallHistoryPickerSnapshot: AnyObject {
+    func callHistorySelectionValidation() -> (() -> Bool)?
+}
+/// Child screens with independent delayed side effects must carry the same admission.
+public protocol CallHistoryInviteAdmissionConsumer: AnyObject {
+    var callHistoryAdmission: CallHistoryRouteAdmission? { get set }
+}
+public extension CallHistoryRouteAdmission {
+    func mountInvite(_ controller: ViewController) -> Bool {
+        guard let consumer = controller as? CallHistoryInviteAdmissionConsumer else { return false }
+        consumer.callHistoryAdmission = self
+        return self.mount(controller)
+    }
+}
+
+public extension CallHistoryRouteAdmission {
+    /// A scoped invite is a single all-recipients Postbox transaction. Bound the
+    /// payload to the exact positive confirmation, including its stars amount.
+    func enqueueInviteLinks(context: AccountContext, link: String, recipients: [EnginePeer.Id: [EngineMessage.Attribute]], selectionIsCurrent: @escaping () -> Bool) -> Signal<Bool, NoError> {
+        guard self.isCurrent(), self.sourceIsCurrent(), selectionIsCurrent() else { return .single(false) }
+        let account = context.account
+        let ids = Set(recipients.keys)
+        return enqueueConfirmedCallInviteLinks(account: account, link: link, recipients: recipients, permit: { transaction in
+            self.sourceIsCurrent() && selectionIsCurrent() && archiveCandidateAllowsCallEffect(transaction: transaction, accountId: account.id.int64, accountPeerId: account.peerId, recipients: ids)
+        })
+    }
+}
+
+public enum SendInviteLinkScreenSubject: Equatable {
+    public enum GroupCall: Equatable {
         case existing(link: String)
         case create
     }
@@ -1882,6 +1996,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeForkExtrasController(context: AccountContext) -> ViewController
     
     func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController)
+    func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController, historyAdmission: CallHistoryRouteAdmission?)
     
     func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, contactData: DeviceContactExtendedData?, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController
     
@@ -2068,8 +2183,11 @@ public protocol AccountContext: AnyObject {
 
     func scheduleGroupCall(peerId: EnginePeer.Id, parentController: ViewController)
     func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription)
+    func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription, historyAdmission: CallHistoryRouteAdmission?)
     func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool)
+    func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool, historyAdmission: CallHistoryRouteAdmission?)
     func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void)
+    func requestCall(peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, completion: @escaping () -> Void)
     
     func getAppConfigValue(_ key: String) -> Any?
 }
@@ -2504,5 +2622,31 @@ public extension SharedAccountContext {
 public extension SharedAccountContext {
     func makeWalletScreen(context: AccountContext) -> ViewController {
         return self.makeWalletScreen(context: context, opensCollectibles: false)
+    }
+}
+
+// Harnesses/other account context implementations without a scoped router may
+// keep ordinary calls. They must not silently drop a supplied history admission.
+public extension SharedAccountContext {
+    func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission == nil else { return }
+        self.openCreateGroupCallUI(context: context, peerIds: peerIds, parentController: parentController)
+    }
+}
+public extension AccountContext {
+    func requestCall(peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, completion: @escaping () -> Void) {
+        guard historyAdmission == nil else { return }
+        self.requestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+    }
+}
+
+public extension AccountContext {
+    func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission == nil else { return }
+        self.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, activeCall: activeCall)
+    }
+    func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission == nil else { return }
+        self.joinConferenceCall(call: call, isVideo: isVideo, unmuteByDefault: unmuteByDefault)
     }
 }

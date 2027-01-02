@@ -1604,7 +1604,7 @@ public final class Transaction {
     
     public func setDeviceContactImportInfo(_ identifier: ValueBoxKey, value: PostboxCoding?) {
         assert(!self.disposed)
-        self.postbox?.deviceContactImportInfoTable.set(identifier, value: value)
+        self.postbox?.setIndexedDeviceContactImportInfo(identifier, value: value)
     }
     
     public func getDeviceContactImportInfoIdentifiers() -> [ValueBoxKey] {
@@ -2194,6 +2194,7 @@ final class PostboxImpl {
     private var currentOrderedItemListOperations: [Int32: [OrderedItemListOperation]] = [:]
     private var currentItemCollectionItemsOperations: [ItemCollectionId: [ItemCollectionItemsOperation]] = [:]
     private var currentItemCollectionInfosOperations: [ItemCollectionInfosOperation] = []
+    private var changedDeviceContactImportIdentifiers = Set<ValueBoxKey>()
     private var currentUpdatedPeerChatStates = Set<PeerId>()
     private var currentPendingMessageActionsOperations: [PendingMessageActionsOperation] = []
     private var currentUpdatedMessageActionsSummaries: [PendingMessageActionsSummaryKey: Int32] = [:]
@@ -3657,6 +3658,7 @@ final class PostboxImpl {
             currentOrderedItemListOperations: self.currentOrderedItemListOperations,
             currentItemCollectionItemsOperations: self.currentItemCollectionItemsOperations,
             currentItemCollectionInfosOperations: self.currentItemCollectionInfosOperations,
+            changedDeviceContactImportIdentifiers: self.changedDeviceContactImportIdentifiers,
             currentUpdatedPeerChatStates: self.currentUpdatedPeerChatStates,
             currentGlobalTagsOperations: self.currentGlobalTagsOperations,
             currentLocalTagsOperations: self.currentLocalTagsOperations,
@@ -3736,6 +3738,7 @@ final class PostboxImpl {
         self.currentOrderedItemListOperations.removeAll()
         self.currentItemCollectionItemsOperations.removeAll()
         self.currentItemCollectionInfosOperations.removeAll()
+        self.changedDeviceContactImportIdentifiers.removeAll()
         self.currentUpdatedPeerChatStates.removeAll()
         self.currentPendingMessageActionsOperations.removeAll()
         self.currentUpdatedMessageActionsSummaries.removeAll()
@@ -5606,10 +5609,14 @@ final class PostboxImpl {
         }
     }
     
+    fileprivate func setIndexedDeviceContactImportInfo(_ id: ValueBoxKey, value: PostboxCoding?) {
+        self.deviceContactImportInfoTable.set(id, value: value)
+        self.changedDeviceContactImportIdentifiers.insert(id)
+    }
     fileprivate func clearDeviceContactImportInfoIdentifiers() {
         let identifiers = self.deviceContactImportInfoTable.getIdentifiers()
         for identifier in identifiers {
-            self.deviceContactImportInfoTable.set(identifier, value: nil)
+            self.setIndexedDeviceContactImportInfo(identifier, value: nil)
         }
     }
     

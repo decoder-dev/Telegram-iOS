@@ -554,6 +554,18 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.contactListNode.accessibilityElementsHidden = true
     }
     
+    func archiveActionValidation(for contact: ContactListPeer, fromSearch: Bool) -> (() -> Bool)? {
+        if fromSearch {
+            guard let search = self.searchDisplayController?.contentNode as? ContactsSearchContainerNode,
+                  let valid = search.archiveActionValidation(for: contact) else { return nil }
+            return { [weak self, weak search] in
+                guard let self, let search, self.searchDisplayController?.contentNode === search else { return false }
+                return valid()
+            }
+        }
+        return self.contactListNode.archiveActionValidation(for: contact)
+    }
+
     /// Ends the search; the returned closure animates the search bar out into `placeholderNode` and is called once the
     /// navigation bar has been laid out without the active search.
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode?, animated: Bool) -> (() -> Void)? {

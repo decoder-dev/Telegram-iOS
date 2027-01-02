@@ -448,6 +448,27 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         }
         self.privacyCrossfadeSnapshots.removeAllObjects()
     }
+    /// Called while a private list is still covered, after its synchronous model diff.
+    /// A removed row can remain attached as an insertion/scroll animation participant;
+    /// it is no longer a candidate, even if its animation has not completed. Do not change
+    /// model arrays or interrupt their cleanup; hide only departing visual/AX ownership.
+    public func retireArchiveCandidateArtifacts() {
+        self.purgePrivacyCrossfadeSnapshots()
+        let currentItems = Set(self.itemNodes.filter { $0.index != nil }.map(ObjectIdentifier.init))
+        let currentHeaders = Set(self.itemHeaderNodes.values.map(ObjectIdentifier.init))
+        for node in self.subnodes ?? [] {
+            if let row = node as? ListViewItemNode, !currentItems.contains(ObjectIdentifier(row)) {
+                row.isHidden = true
+                row.accessibilityElementsHidden = true
+                row.extractedBackgroundNode?.isHidden = true
+                row.extractedBackgroundNode?.accessibilityElementsHidden = true
+            } else if let header = node as? ListViewItemHeaderNode, !currentHeaders.contains(ObjectIdentifier(header)) {
+                header.isHidden = true
+                header.accessibilityElementsHidden = true
+            }
+        }
+    }
+
     private final var itemHeaderNodes: [VisibleHeaderNodeId: ListViewItemHeaderNode] = [:]
     
     public final var itemHeaderNodesAlpha: CGFloat = 1.0

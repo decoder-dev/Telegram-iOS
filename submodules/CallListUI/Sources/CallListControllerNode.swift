@@ -22,41 +22,10 @@ import ComponentDisplayAdapters
 import SideColumnLayout
 import Postbox
 
-private func archiveLockedPeerIdsSignal(context: AccountContext) -> Signal<Set<EnginePeer.Id>, NoError> {
-    let passwordConfigured = context.engine.data.subscribe(
-        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
-    )
-    |> map { preference -> Bool in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
-        return settings.isPasswordConfigured
-    }
-    |> distinctUntilChanged
-    
-    // An open Archive hides nothing from the screen that opened it.
-    let accountPeerId = context.account.peerId
-    let archiveUnlocked = ArchiveLockSession.shared.unlockedSignal
-    |> map { _ -> Bool in
-        return ArchiveLockSession.shared.isUnlocked(accountPeerId: accountPeerId)
-    }
-    |> distinctUntilChanged
 
-    return combineLatest(
-        passwordConfigured,
-        archiveUnlocked,
-        context.engine.messages.chatList(group: .archive, count: 100)
-    )
-    |> mapToSignal { configured, unlocked, _ -> Signal<Set<EnginePeer.Id>, NoError> in
-        if !configured || unlocked {
-            return .single([])
-        }
-        return context.account.postbox.transaction { transaction in
-            return archiveLockedPeerIds(transaction: transaction)
-        }
-    }
-    |> distinctUntilChanged
-}
 
 private struct CallListNodeListViewTransition {
+    let receipt: ArchiveCandidateListGate.Receipt
     let callListView: CallListNodeView
     let deleteItems: [ListViewDeleteItem]
     let insertItems: [ListViewInsertItem]
@@ -102,14 +71,14 @@ private extension EngineCallList.Item {
 
 final class CallListNodeInteraction {
     let setMessageIdWithRevealedOptions: (EngineMessage.Id?, EngineMessage.Id?) -> Void
-    let call: (EngineMessage) -> Void
-    let openInfo: (EnginePeer.Id, [EngineMessage]) -> Void
-    let delete: ([EngineMessage.Id]) -> Void
+    let call: (EngineMessage, [EngineMessage]) -> Void
+    let openInfo: (EngineMessage, [EngineMessage]) -> Void
+    let delete: (EngineMessage, [EngineMessage]) -> Void
     let updateShowCallsTab: (Bool) -> Void
     let openGroupCall: (EnginePeer.Id) -> Void
     let openNewCall: () -> Void
     
-    init(setMessageIdWithRevealedOptions: @escaping (EngineMessage.Id?, EngineMessage.Id?) -> Void, call: @escaping (EngineMessage) -> Void, openInfo: @escaping (EnginePeer.Id, [EngineMessage]) -> Void, delete: @escaping ([EngineMessage.Id]) -> Void, updateShowCallsTab: @escaping (Bool) -> Void, openGroupCall: @escaping (EnginePeer.Id) -> Void, openNewCall: @escaping () -> Void) {
+    init(setMessageIdWithRevealedOptions: @escaping (EngineMessage.Id?, EngineMessage.Id?) -> Void, call: @escaping (EngineMessage, [EngineMessage]) -> Void, openInfo: @escaping (EngineMessage, [EngineMessage]) -> Void, delete: @escaping (EngineMessage, [EngineMessage]) -> Void, updateShowCallsTab: @escaping (Bool) -> Void, openGroupCall: @escaping (EnginePeer.Id) -> Void, openNewCall: @escaping () -> Void) {
         self.setMessageIdWithRevealedOptions = setMessageIdWithRevealedOptions
         self.call = call
         self.openInfo = openInfo
@@ -204,8 +173,8 @@ private func mappedUpdateEntries(context: AccountContext, presentationData: Item
     }
 }
 
-private func mappedCallListNodeViewListTransition(context: AccountContext, presentationData: ItemListPresentationData, showSettings: Bool, nodeInteraction: CallListNodeInteraction, transition: CallListNodeViewTransition) -> CallListNodeListViewTransition {
-    return CallListNodeListViewTransition(callListView: transition.callListView, deleteItems: transition.deleteItems, insertItems: mappedInsertEntries(context: context, presentationData: presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, entries: transition.insertEntries), updateItems: mappedUpdateEntries(context: context, presentationData: presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, entries: transition.updateEntries), options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange)
+private func mappedCallListNodeViewListTransition(receipt: ArchiveCandidateListGate.Receipt, context: AccountContext, presentationData: ItemListPresentationData, showSettings: Bool, nodeInteraction: CallListNodeInteraction, transition: CallListNodeViewTransition) -> CallListNodeListViewTransition {
+    return CallListNodeListViewTransition(receipt: receipt, callListView: transition.callListView, deleteItems: transition.deleteItems, insertItems: mappedInsertEntries(context: context, presentationData: presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, entries: transition.insertEntries), updateItems: mappedUpdateEntries(context: context, presentationData: presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, entries: transition.updateEntries), options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange)
 }
 
 private final class CallListOpaqueTransactionState {
@@ -218,6 +187,25 @@ private final class CallListOpaqueTransactionState {
 
 final class CallListControllerNode: ASDisplayNode {
     private weak var controller: CallListController?
+    func archiveActionValidation(for id: EnginePeer.Id) -> (() -> Bool)? {
+        return self.archiveGate.actionValidation(for: id)
+    }
+
+    private func archiveRowValidation(top: EngineMessage, messages: [EngineMessage]) -> (() -> Bool)? {
+        let row = ArchiveCallRowIdentity(top: top, messages: messages)
+        guard let scope = self.archiveGate.renderedActionValidation(), row.isAllowed(in: self.archivePaintedRows, permits: self.archiveGate.permits) else { return nil }
+        return { [weak self] in
+            guard let self, scope() else { return false }
+            return row.isAllowed(in: self.archivePaintedRows, permits: self.archiveGate.permits)
+        }
+    }
+
+    func archiveRenderedSourceValidation() -> (() -> Bool)? { self.archiveGate.renderedSourceValidation() }
+    func archiveUnrestrictedSourceValidation() -> (() -> Bool)? { self.archiveGate.unrestrictedSourceValidation() }
+    func archiveUnrestrictedValidation() -> (() -> Bool)? { self.archiveGate.unrestrictedActionValidation() }
+
+    private let archiveGate: ArchiveCandidateListGate
+    private let archiveContent = PassthroughContainerNode()
     private let context: AccountContext
     private let mode: CallListControllerMode
     private var presentationData: PresentationData
@@ -243,6 +231,9 @@ final class CallListControllerNode: ASDisplayNode {
     private var appliedSideColumn: SideColumnRegion?
     
     private let viewProcessingQueue = Queue()
+    private var archivePaintedPayload: [EngineMessage.Id: (EngineMessage, [EngineMessage])] = [:]
+    private var archivePaintedRows: [EngineMessage.Id: ArchiveCallRowIdentity] = [:]
+    private var archivePaintedGroupCalls: Set<EnginePeer.Id> = []
     private var callListView: CallListNodeView?
     
     private var dequeuedInitialTransitionOnLayout = false
@@ -269,10 +260,10 @@ final class CallListControllerNode: ASDisplayNode {
     
     private let edgeEffectView: EdgeEffectView
     
-    private let call: (EngineMessage) -> Void
-    private let joinGroupCall: (EnginePeer.Id, EngineGroupCallDescription) -> Void
+    private let call: (EngineMessage, @escaping () -> Bool) -> Void
+    private let joinGroupCall: (EnginePeer.Id, EngineGroupCallDescription, @escaping () -> Bool) -> Void
     private let openNewCall: () -> Void
-    private let openInfo: (EnginePeer.Id, [EngineMessage]) -> Void
+    private let openInfo: (EnginePeer.Id, [EngineMessage], @escaping () -> Bool) -> Void
     private let emptyStateUpdated: (Bool) -> Void
     private let emptyStatePromise = Promise<Bool>()
     private let emptyStateDisposable = MetaDisposable()
@@ -285,8 +276,9 @@ final class CallListControllerNode: ASDisplayNode {
     
     private var previousContentOffset: ListViewVisibleContentOffset?
     
-    init(controller: CallListController, context: AccountContext, mode: CallListControllerMode, presentationData: PresentationData, call: @escaping (EngineMessage) -> Void, joinGroupCall: @escaping (EnginePeer.Id, EngineGroupCallDescription) -> Void, openInfo: @escaping (EnginePeer.Id, [EngineMessage]) -> Void, emptyStateUpdated: @escaping (Bool) -> Void, openNewCall: @escaping () -> Void, focusOnItemTag: CallListEntryTag?) {
+    init(controller: CallListController, context: AccountContext, mode: CallListControllerMode, presentationData: PresentationData, call: @escaping (EngineMessage, @escaping () -> Bool) -> Void, joinGroupCall: @escaping (EnginePeer.Id, EngineGroupCallDescription, @escaping () -> Bool) -> Void, openInfo: @escaping (EnginePeer.Id, [EngineMessage], @escaping () -> Bool) -> Void, emptyStateUpdated: @escaping (Bool) -> Void, openNewCall: @escaping () -> Void, focusOnItemTag: CallListEntryTag?) {
         self.controller = controller
+        self.archiveGate = ArchiveCandidateListGate(engine: context.engine)
         self.context = context
         self.mode = mode
         self.presentationData = presentationData
@@ -346,7 +338,18 @@ final class CallListControllerNode: ASDisplayNode {
             return UITracingLayerView()
         })
         
-        self.addSubnode(self.listNode)
+        self.addSubnode(self.archiveContent)
+        self.archiveGate.setCovered = { [weak self] covered in
+            guard let self else { return }
+            self.controller?.setArchiveBulkAvailable(!covered && self.archiveGate.unrestrictedActionValidation() != nil)
+            self.archiveContent.isHidden = covered
+            self.archiveContent.isUserInteractionEnabled = !covered
+            self.archiveContent.accessibilityElementsHidden = covered
+        }
+        self.archiveGate.start()
+        let archiveGate = self.archiveGate
+        let candidateQueue = Queue(name: "ArchiveListCandidates")
+        self.archiveContent.addSubnode(self.listNode)
         self.addSubnode(self.emptyScrollNode)
         self.emptyScrollNode.addSubnode(self.emptyTextNode)
         self.emptyScrollNode.addSubnode(self.emptyAnimationNode)
@@ -399,29 +402,42 @@ final class CallListControllerNode: ASDisplayNode {
                     }
                 }
             }
-        }, call: { [weak self] message in
-            self?.call(message)
-        }, openInfo: { [weak self] peerId, messages in
-            self?.openInfo(peerId, messages)
-        }, delete: { [weak self] messageIds in
-            guard let peerId = messageIds.first?.peerId else {
-                return
+        }, call: { [weak self] message, group in
+            guard let self, let stillAllowed = self.archiveRowValidation(top: message, messages: group),
+                  let (painted, _) = self.archivePaintedPayload[message.id] else { return }
+            self.call(painted, stillAllowed)
+        }, openInfo: { [weak self] top, messages in
+            guard let self, let stillAllowed = self.archiveRowValidation(top: top, messages: messages),
+                  let (painted, members) = self.archivePaintedPayload[top.id] else { return }
+            self.openInfo(painted.id.peerId, members, stillAllowed)
+        }, delete: { [weak self] top, messages in
+            guard let stillAllowed = self?.archiveRowValidation(top: top, messages: messages), let source = self?.archiveRenderedSourceValidation(),
+                  let peerId = messages.first?.id.peerId else { return }
+            let row = ArchiveCallRowIdentity(top: top, messages: messages)
+            let account = context.account
+            let transactionAdmission: (Transaction) -> Bool = { transaction in
+                guard source(), archiveCandidateAllowsCallEffect(transaction: transaction, accountId: account.id.int64, accountPeerId: account.peerId, recipients: row.peers),
+                      let currentTop = transaction.getMessage(top.id).map(EngineMessage.init) else { return false }
+                let actual = messages.compactMap { transaction.getMessage($0.id).map(EngineMessage.init) }
+                return actual.count == messages.count && ArchiveCallRowIdentity(top: currentTop, messages: actual) == row
             }
+            let messageIds = messages.map { $0.id }
             let _ = (context.engine.data.get(
                 TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
             )
             |> deliverOnMainQueue).startStandalone(next: { peer in
-                guard let strongSelf = self, let peer = peer else {
+                guard let strongSelf = self, peer != nil, stillAllowed() else {
                     return
                 }
                 
                 var actions: [AlertScreen.Action] = []
                 
-                actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesFor(peer.displayTitle(strings: strongSelf.presentationData.strings, displayOrder: strongSelf.presentationData.nameDisplayOrder)).string, type: .destructive, action: {
+                actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesForEveryone, type: .destructive, action: {
                     guard let strongSelf = self else {
                         return
                     }
-                    let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forEveryone).startStandalone()
+                    guard stillAllowed() else { return }
+                    let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forEveryone, transactionAdmission: transactionAdmission).startStandalone()
                 }))
                 
                 actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe, type: .destructive, action: {
@@ -429,7 +445,8 @@ final class CallListControllerNode: ASDisplayNode {
                         return
                     }
                     
-                    let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forLocalPeer).startStandalone()
+                    guard stillAllowed() else { return }
+                    let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forLocalPeer, transactionAdmission: transactionAdmission).startStandalone()
                 }))
                     
                 actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel))
@@ -453,7 +470,7 @@ final class CallListControllerNode: ASDisplayNode {
                 }
             }
         }, openGroupCall: { [weak self] peerId in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, strongSelf.archivePaintedGroupCalls.contains(peerId), let stillAllowed = strongSelf.archiveActionValidation(for: peerId) else {
                 return
             }
             
@@ -506,7 +523,10 @@ final class CallListControllerNode: ASDisplayNode {
                 }
                 
                 if let activeCall = activeCall {
-                    strongSelf.joinGroupCall(peerId, activeCall)
+                    guard stillAllowed(), strongSelf.archivePaintedGroupCalls.contains(peerId) else { return }
+                    strongSelf.joinGroupCall(peerId, activeCall, { [weak strongSelf] in
+                        stillAllowed() && strongSelf?.archivePaintedGroupCalls.contains(peerId) == true
+                    })
                 }
             }))
         }, openNewCall: { [weak self] in
@@ -518,10 +538,13 @@ final class CallListControllerNode: ASDisplayNode {
         
         let viewProcessingQueue = self.viewProcessingQueue
         
+        let callLocationEpoch = ArchiveCandidateSourceEpoch()
         let callListViewUpdate = self.callListLocationAndType.get()
         |> distinctUntilChanged
         |> mapToSignal { locationAndType in
+            let callDataEpoch = ArchiveCandidateSourceEpoch(boundTo: callLocationEpoch.advance())
             return callListViewForLocationAndType(locationAndType: locationAndType, engine: context.engine)
+            |> map { ($0, callDataEpoch.advance()) }
         }
         
         let previousView = Atomic<CallListNodeView?>(value: nil)
@@ -579,15 +602,33 @@ final class CallListControllerNode: ASDisplayNode {
         }
         |> distinctUntilChanged
         
-        let callListNodeViewTransition = combineLatest(
-            callListViewUpdate,
-            self.statePromise.get(),
-            groupCalls,
-            showCallsTab,
-            currentGroupCallPeerId,
-            archiveLockedPeerIdsSignal(context: context)
-        )
-        |> mapToQueue { (updateAndType, state, groupCalls, showCallsTab, currentGroupCallPeerId, lockedArchivePeerIds) -> Signal<CallListNodeListViewTransition, NoError> in
+        let groupEpoch = ArchiveCandidateSourceEpoch()
+        let contentChanges = combineLatest(callListViewUpdate, groupCalls |> map { ($0, groupEpoch.advance()) })
+        |> map { update, groups in
+            (update.0, groups.0, ArchiveCandidateSourceEpoch(boundTo: update.1, also: groups.1).advance())
+        }
+        let callListNodeViewTransition = combineLatest(contentChanges, self.statePromise.get(), showCallsTab, currentGroupCallPeerId)
+        |> map { content, state, showCallsTab, currentGroupCallPeerId in
+            ((content.0, content.2), state, content.1, showCallsTab, currentGroupCallPeerId)
+        }
+        |> deliverOn(candidateQueue)
+        |> map { input in
+            let (((update, _), stamp), _, groups, _, _) = input
+            var ids = Set(groups.map { $0.id })
+            for item in update.view.items {
+                if case let .message(message, messages) = item {
+                    ids.formUnion(archiveCallRowPeers(top: message, messages: messages))
+                }
+            }
+            return (input, ids, stamp)
+        }
+        |> deliverOnMainQueue
+        |> mapToSignal { input, ids, stamp in
+            return archiveGate.decisions(for: ids, contentStamp: stamp) |> map { (input, $0) }
+        }
+        |> mapToQueue { input, receipt -> Signal<CallListNodeListViewTransition, NoError> in
+            let ((updateAndType, _), state, groupCalls, showCallsTab, currentGroupCallPeerId) = input
+            let lockedArchivePeerIds = receipt.hidden
             let (update, type) = updateAndType
             
             let processedView = CallListNodeView(originalView: update.view, filteredEntries: callListNodeEntriesForView(view: update.view, displayOpenNewCall: type == .all, groupCalls: groupCalls, state: state, showSettings: showSettings, showCallsTab: showCallsTab, isRecentCalls: type == .all, currentGroupCallPeerId: currentGroupCallPeerId, lockedPeerIds: lockedArchivePeerIds), presentationData: state.presentationData)
@@ -659,7 +700,7 @@ final class CallListControllerNode: ASDisplayNode {
             }
             
             return preparedCallListNodeViewTransition(from: previous, to: processedView, reason: reason, disableAnimations: disableAnimations, context: context, scrollPosition: scrollPosition)
-            |> map({ mappedCallListNodeViewListTransition(context: context, presentationData: state.presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, transition: $0) })
+            |> map({ mappedCallListNodeViewListTransition(receipt: receipt, context: context, presentationData: state.presentationData, showSettings: showSettings, nodeInteraction: nodeInteraction, transition: $0) })
             |> runOn(prepareOnMainQueue ? Queue.mainQueue() : viewProcessingQueue)
         }
         
@@ -866,7 +907,26 @@ final class CallListControllerNode: ASDisplayNode {
             
             let completion: (ListViewDisplayedItemRange) -> Void = { [weak self] visibleRange in
                 if let strongSelf = self {
-                    strongSelf.callListView = transition.callListView
+                    if strongSelf.archiveContent.isHidden { strongSelf.listNode.retireArchiveCandidateArtifacts() }
+                    let painted = strongSelf.archiveGate.didPaint(transition.receipt) {
+                        var rows = [EngineMessage.Id: ArchiveCallRowIdentity]()
+                        var payload = [EngineMessage.Id: (EngineMessage, [EngineMessage])]()
+                        var groupCalls = Set<EnginePeer.Id>()
+                        for entry in transition.callListView.filteredEntries {
+                            switch entry {
+                            case let .messageEntry(top, group, _, _, _, _, _, _, _):
+                                rows[top.id] = ArchiveCallRowIdentity(top: top, messages: group)
+                                payload[top.id] = (top, group)
+                            case let .groupCall(peer, _, _): groupCalls.insert(peer.id)
+                            default: break
+                            }
+                        }
+                        strongSelf.archivePaintedRows = rows
+                        strongSelf.archivePaintedPayload = payload
+                        strongSelf.archivePaintedGroupCalls = groupCalls
+                        strongSelf.callListView = transition.callListView
+                    }
+                    guard painted else { completion(); return }
                     
                     let empty = countMeaningfulCallListEntries(transition.callListView.filteredEntries) == 0
                     // From Settings the placeholder sits below the list's rows, which a transaction can resize
@@ -896,7 +956,9 @@ final class CallListControllerNode: ASDisplayNode {
                 }
             }
             
-            self.listNode.transaction(deleteIndices: transition.deleteItems, insertIndicesAndItems: transition.insertItems, updateIndicesAndItems: transition.updateItems, options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange, updateOpaqueState: CallListOpaqueTransactionState(callListView: transition.callListView), completion: completion)
+            let covered = self.archiveContent.isHidden
+            let options: ListViewDeleteAndInsertOptions = covered ? [.Synchronous, .LowLatency, .PreferSynchronousDrawing, .PreferSynchronousResourceLoading] : transition.options
+            self.listNode.transaction(deleteIndices: transition.deleteItems, insertIndicesAndItems: transition.insertItems, updateIndicesAndItems: transition.updateItems, options: options, scrollToItem: covered ? nil : transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange, updateOpaqueState: CallListOpaqueTransactionState(callListView: transition.callListView), completion: completion)
         }
     }
     
@@ -1027,16 +1089,17 @@ final class CallListControllerNode: ASDisplayNode {
             self.rightOverlayNode.frame = CGRect(x: layout.size.width - insets.right, y: 0.0, width: insets.right, height: layout.size.height)
             
             if self.leftOverlayNode.supernode == nil {
-                self.insertSubnode(self.leftOverlayNode, aboveSubnode: self.listNode)
+                self.insertSubnode(self.leftOverlayNode, aboveSubnode: self.archiveContent)
             }
             if self.rightOverlayNode.supernode == nil {
-                self.insertSubnode(self.rightOverlayNode, aboveSubnode: self.listNode)
+                self.insertSubnode(self.rightOverlayNode, aboveSubnode: self.archiveContent)
             }
         } else {
             insets.left += layout.safeInsets.left
             insets.right += layout.safeInsets.right
         }
         
+        self.archiveContent.frame = CGRect(origin: .zero, size: layout.size)
         self.listNode.bounds = CGRect(x: 0.0, y: 0.0, width: layout.size.width, height: layout.size.height)
         self.listNode.position = CGPoint(x: layout.size.width / 2.0, y: layout.size.height / 2.0)
         

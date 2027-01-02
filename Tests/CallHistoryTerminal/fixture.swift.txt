@@ -45,10 +45,10 @@ final class Manager: PresentationCallManager {
         scopes.append(historyAdmission != nil); return stillConsented() ? { historyAdmission?() != false } : nil
     }
     func deferCallUntilProxyPolicyLoads(context: AccountContext, historyAdmission: (() -> Bool)?, _ action: @escaping () -> Void) -> Bool { scopes.append(historyAdmission != nil); return false }
-    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> RequestCallResult { scopes.append(historyAdmission != nil); return .requested }
-    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
+    func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?, historyRevocation: Signal<Void,NoError>?) -> RequestCallResult { scopes.append(historyAdmission != nil); return .requested }
+    func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool, historyAdmission: (() -> Bool)?, historyRevocation: Signal<Void,NoError>?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
     func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult { .success }
-    func joinConferenceCall(accountContext: AccountContext, initialCall: EngineGroupCallDescription, reference: InternalGroupCallReference, beginWithVideo: Bool, invitePeerIds: [EnginePeer.Id], endCurrentIfAny: Bool, unmuteByDefault: Bool, historyAdmission: (() -> Bool)?, onAdmitted: (() -> Void)?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
+    func joinConferenceCall(accountContext: AccountContext, initialCall: EngineGroupCallDescription, reference: InternalGroupCallReference, beginWithVideo: Bool, invitePeerIds: [EnginePeer.Id], endCurrentIfAny: Bool, unmuteByDefault: Bool, historyAdmission: (() -> Bool)?, historyRevocation: Signal<Void,NoError>?, onAdmitted: (() -> Void)?) -> JoinGroupCallManagerResult { scopes.append(historyAdmission != nil); return .joined }
 }
 var checks=0
 func check(_ value: @autoclosure () -> Bool, _ label: String) {
@@ -141,4 +141,54 @@ let ids=(invite(1) |> then(invite(2))).start(next:{inviteResults.append($0)},com
 drain{allDone}
 check(dispatched == [1] && inviteResults == [1,-2],"only originally admitted invite dispatched; later invite independently checked")
 ids.dispose()
+// Actual event subscription from the same receipt, no timer/polling.
+let revokeA=ValuePromise<Bool>(false), revokeB=ValuePromise<Bool>(false)
+func event(_ promise: ValuePromise<Bool>) -> Signal<Void,NoError> {
+    promise.get() |> filter {$0} |> map {_ in ()}
+}
+var retiredA=0, retiredB=0
+let pendingA=CallHistoryAdmissionLease({true},revocation:event(revokeA))
+let pendingB=CallHistoryAdmissionLease({true},revocation:event(revokeB))
+let idA=UUID(),idB=UUID()
+let authA=CallKitOutgoingAuthorization(historyAdmission:pendingA.terminalPredicate,claimHistoryEffect:pendingA.terminalClaim,registerHistoryRevocation:pendingA.registerRevocation,check:{_ in pendingA.permits()},invalidate:{})
+let authB=CallKitOutgoingAuthorization(historyAdmission:pendingB.terminalPredicate,claimHistoryEffect:pendingB.terminalClaim,registerHistoryRevocation:pendingB.registerRevocation,check:{_ in pendingB.permits()},invalidate:{})
+check(authA.bindSystemCallId(idA) && authB.bindSystemCallId(idB),"exact pending UUID binding")
+authA.registerHistoryRevocation? { precondition(authA.boundSystemCallId==idA);authA.invalidate();retiredA+=1 }
+authB.registerHistoryRevocation? { precondition(authB.boundSystemCallId==idB);authB.invalidate();retiredB+=1 }
+revokeA.set(true);drain{retiredA==1}
+check(retiredA==1 && retiredB==0 && authB.permits() && !authA.permits(),"exact receipt event retires only matching undispatched call")
+check(authA.claimHistoryEffect?()==false,"revoked pending call cannot later dispatch")
+var late=0
+pendingA.beforeFirstEffect{late+=1}
+check(late==1,"event before handler registration retires new pending work immediately")
+revokeA.set(false); revokeA.set(true)
+check(retiredA==1,"event cannot retire same pending object twice")
+let established=ValuePromise<Bool>(false)
+var stillSelected=true, establishedRetires=0
+let establishedLease=CallHistoryAdmissionLease({stillSelected},revocation:event(established))
+establishedLease.beforeFirstEffect{establishedRetires+=1}
+check(establishedLease.claimFirstEffect(),"actual first effect admitted")
+stillSelected=false;established.set(true)
+RunLoop.main.run(until:Date().addingTimeInterval(0.03))
+check(establishedRetires==0 && !establishedLease.permits(),"established call is not terminated; additional stale effects still denied")
+establishedLease.beforeFirstEffect{establishedRetires+=1}
+check(establishedRetires==0,"no pending callbacks after exact first dispatch")
+let early=ValuePromise<Bool>(true)
+let earlyLease=CallHistoryAdmissionLease({true},revocation:event(early))
+var earlyRetires=0
+earlyLease.beforeFirstEffect{earlyRetires+=1}
+drain{earlyRetires==1}
+check(!earlyLease.claimFirstEffect(),"initial stale event cannot be missed before registration")
+let ordinaryWithEvent=CallHistoryAdmissionLease(nil,revocation:event(early))
+var ordinaryRetires=0
+ordinaryWithEvent.beforeFirstEffect{ordinaryRetires+=1}
+check(ordinaryWithEvent.claimFirstEffect() && ordinaryRetires==0,"ordinary call no observation/retirement even with accidental event")
+let scopedGroupLease=CallHistoryAdmissionLease({true},revocation:event(revokeB))
+private var groupIntent:ForegroundGroupCallIntent?=ForegroundGroupCallIntent(context:owner,manager:manager,historyAdmission:scopedGroupLease)
+drain{groupIntent?.isCurrent()==true}
+var groupRetired=0
+groupIntent?.onPendingHistoryRevocation{groupRetired+=1}
+revokeB.set(true);drain{groupRetired==1}
+check(groupIntent?.terminalHistoryClaim?()==false && groupRetired==1,"actual foreground group receipt event prevents first join")
+groupIntent=nil
 print("PASS \(checks) exact production lease/foreground/protocol/terminal-Signal checks; synthetic owner/transport, no live call")

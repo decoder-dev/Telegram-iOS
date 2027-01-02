@@ -12,13 +12,7 @@ enum CallListNodeEntryId: Hashable {
 }
 
 private func areMessagesEqual(_ lhsMessage: EngineMessage, _ rhsMessage: EngineMessage) -> Bool {
-    if lhsMessage.stableVersion != rhsMessage.stableVersion {
-        return false
-    }
-    if lhsMessage.id != rhsMessage.id || lhsMessage.flags != rhsMessage.flags {
-        return false
-    }
-    return true
+    return ArchiveCallMessageIdentity(lhsMessage) == ArchiveCallMessageIdentity(rhsMessage)
 }
 
 enum CallListNodeEntry: Comparable, Identifiable {
@@ -212,12 +206,60 @@ enum CallListNodeEntry: Comparable, Identifiable {
     }
 }
 
+// CallListCallItem renders conference participant titles/avatars and can route to a
+// prefilled invitation. The message's peer alone is not the entire row's disclosure.
+struct ArchiveCallMessageIdentity: Equatable {
+    let id: EngineMessage.Id
+    let stableId: UInt32
+    let version: UInt32
+    let flags: EngineMessage.Flags
+    let actions: [TelegramMediaActionType]
+    init(_ message: EngineMessage) {
+        self.id = message.id
+        self.stableId = message.stableId
+        self.version = message.stableVersion
+        self.flags = message.flags
+        self.actions = message.media.compactMap { ($0 as? TelegramMediaAction)?.action }
+    }
+}
+
+/// Identity of the row that supplied the gesture, not just a list-wide set of message IDs.
+/// Exact ordered grouped members, action, version, and all participants are part of it.
+struct ArchiveCallRowIdentity: Equatable {
+    let head: ArchiveCallMessageIdentity
+    let members: [ArchiveCallMessageIdentity]
+    let peers: Set<EnginePeer.Id>
+    init(top: EngineMessage, messages: [EngineMessage]) {
+        self.head = ArchiveCallMessageIdentity(top)
+        self.members = messages.map(ArchiveCallMessageIdentity.init)
+        self.peers = archiveCallRowPeers(top: top, messages: messages)
+    }
+    func isAllowed(in displayed: [EngineMessage.Id: ArchiveCallRowIdentity], permits: (EnginePeer.Id) -> Bool) -> Bool {
+        return displayed[self.head.id] == self && self.peers.allSatisfy(permits)
+    }
+}
+
+func archiveCallRowPeers(top: EngineMessage, messages: [EngineMessage]) -> Set<EnginePeer.Id> {
+    var result = Set<EnginePeer.Id>()
+    func add(_ message: EngineMessage) {
+        result.insert(message.id.peerId)
+        for item in message.media {
+            if let action = item as? TelegramMediaAction, case let .conferenceCall(conference) = action.action {
+                result.formUnion(conference.otherParticipants)
+            }
+        }
+    }
+    add(top)
+    for message in messages { add(message) }
+    return result
+}
+
 func callListNodeEntriesForView(view: EngineCallList, displayOpenNewCall: Bool, groupCalls: [EnginePeer], state: CallListNodeState, showSettings: Bool, showCallsTab: Bool, isRecentCalls: Bool, currentGroupCallPeerId: EnginePeer.Id?, lockedPeerIds: Set<EnginePeer.Id> = []) -> [CallListNodeEntry] {
     var result: [CallListNodeEntry] = []
     for entry in view.items {
         switch entry {
             case let .message(topMessage, messages):
-                if lockedPeerIds.contains(topMessage.id.peerId) {
+                if !lockedPeerIds.isEmpty && !archiveCallRowPeers(top: topMessage, messages: messages).isDisjoint(with: lockedPeerIds) {
                     continue
                 }
                 result.append(.messageEntry(topMessage: topMessage, messages: messages, theme: state.presentationData.theme, strings: state.presentationData.strings, dateTimeFormat: state.dateTimeFormat, editing: state.editing, hasActiveRevealControls: state.messageIdWithRevealedOptions == topMessage.id, displayHeader: !showSettings && isRecentCalls, missed: !isRecentCalls))

@@ -236,7 +236,7 @@ public class ContactsController: ViewController {
         |> map { _ -> Bool in true })
         
         let openPeer: (ContactListPeer, Bool) -> Void = { [weak self] peer, fromSearch in
-            if let strongSelf = self {
+            if let strongSelf = self, let stillAllowed = strongSelf.contactsNode.archiveActionValidation(for: peer, fromSearch: fromSearch) {
                 switch peer {
                     case let .peer(peer, _, _):
                         if let navigationController = strongSelf.navigationController as? NavigationController {
@@ -260,7 +260,7 @@ public class ContactsController: ViewController {
                         let _ = ((strongSelf.context.sharedContext.contactDataManager?.extendedData(stableId: id) ?? .single(nil))
                         |> take(1)
                         |> deliverOnMainQueue).start(next: { value in
-                            guard let strongSelf = self, let value = value else {
+                            guard let strongSelf = self, let value = value, stillAllowed() else {
                                 return
                             }
                             (strongSelf.navigationController as? NavigationController)?.pushViewController(strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .vcard(nil, id, value), completed: nil, cancelled: nil), completion: { [weak self] in

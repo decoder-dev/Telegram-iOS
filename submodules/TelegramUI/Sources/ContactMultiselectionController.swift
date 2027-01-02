@@ -874,3 +874,9 @@ private final class ContactContextReferenceContentSource: ContextReferenceConten
         return ContextControllerReferenceViewInfo(referenceView: self.sourceNode.view, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }
+
+extension ContactMultiselectionControllerImpl: CallHistoryPickerSnapshot {
+    func callHistorySelectionValidation() -> (() -> Bool)? {
+        return self.contactsNode.selectionValidation()
+    }
+}

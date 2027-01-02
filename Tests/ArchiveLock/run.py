@@ -1,6 +1,7 @@
 """Compile the production session state machine in isolation from the iOS app."""
 import pathlib
 import subprocess
+import sys
 import tempfile
 import json
 
@@ -47,3 +48,10 @@ enum DuressPasscodeKeychain { static var storedRevealBlocked = false; static fun
     assert fixture.count('    // INSERT_PRODUCTION_RESOLVER') == 1
     (tests / 'RowPreviewSourceTests.swift').write_text(fixture.replace('    // INSERT_PRODUCTION_RESOLVER', row[start:end]))
     subprocess.run(['swift', 'test', '--package-path', directory], check=True)
+
+# Do not substitute the fixture for the production session/row tests above.
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/candidate_lists.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/phone_import.py')], check=True)
+
+# The real invitation writer is tested with a held storage transaction and no actual sends.
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/call_effects.py')], check=True)

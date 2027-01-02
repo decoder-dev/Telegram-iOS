@@ -25,39 +25,120 @@ import LocalizedPeerData
 import ContextUI
 import Postbox
 
-func archiveLockedPeerIdsSignal(context: AccountContext) -> Signal<Set<EnginePeer.Id>, NoError> {
-    let passwordConfigured = context.engine.data.subscribe(
-        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
-    )
-    |> map { preference -> Bool in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
-        return settings.isPasswordConfigured
-    }
-    |> distinctUntilChanged
-    
-    // An open Archive hides nothing from the screen that opened it.
-    let accountPeerId = context.account.peerId
-    let archiveUnlocked = ArchiveLockSession.shared.unlockedSignal
-    |> map { _ -> Bool in
-        return ArchiveLockSession.shared.isUnlocked(accountPeerId: accountPeerId)
-    }
-    |> distinctUntilChanged
-
-    return combineLatest(
-        passwordConfigured,
-        archiveUnlocked,
-        context.engine.messages.chatList(group: .archive, count: 100)
-    )
-    |> mapToSignal { configured, unlocked, _ -> Signal<Set<EnginePeer.Id>, NoError> in
-        if !configured || unlocked {
-            return .single([])
+// One live subscription per distinct set of matching/selected cards. Never re-fetch on
+// unrelated presence, theme, premium or font-size changes.
+// Immutable projection of data actually used to render names and device rows. A
+// hidden cloud peer still contributes its known phone before *any* display filtering.
+struct ArchiveCandidateRawPhones: Equatable {
+    var owners: [String: Set<EnginePeer.Id>] = [:]
+    var displayed: [String: Set<ArchiveCandidateCardIdentity>] = [:]
+    func merging(_ evidence: ArchiveCandidateCardEvidence, normalize: (String) -> String) -> ArchiveCandidateCardEvidence {
+        guard let cards = evidence.cards, let stamp = evidence.stamp else { return evidence }
+        var result = cards
+        for (id, original) in cards {
+            if let displays = self.displayed[id] {
+                guard let payload = original.identity, displays == [payload] else {
+                    result.removeValue(forKey: id); continue
+                }
+            }
+            for number in original.identity?.numbers ?? [] {
+                if let matches = self.owners[normalize(number)], !matches.isEmpty {
+                    result[id]?.peerIds.formUnion(matches)
+                }
+            }
         }
-        return context.account.postbox.transaction { transaction in
-            return archiveLockedPeerIds(transaction: transaction)
-        }
+        return ArchiveCandidateCardEvidence(cards: result, stamp: stamp)
     }
-    |> distinctUntilChanged
 }
+final class ArchiveCandidateRawPhoneTracker {
+    private let epoch = ArchiveCandidateSourceEpoch()
+    private let last = Atomic<(ArchiveCandidateRawPhones, ArchiveCandidateSourceEpoch.Stamp)?>(value: nil)
+    func snapshot(_ raw: ArchiveCandidateRawPhones) -> (ArchiveCandidateRawPhones, ArchiveCandidateSourceEpoch.Stamp) {
+        return self.last.modify { old in
+            if let old, old.0 == raw { return old }
+            return (raw, self.epoch.advance())
+        }!
+    }
+}
+extension ArchiveCandidateRawPhones {
+    mutating func add(_ peer: EnginePeer) {
+        if case let .user(user) = peer, let phone = user.phone, !phone.isEmpty {
+            self.owners[formatPhoneNumber(phone), default: []].insert(peer.id)
+        }
+    }
+    mutating func add(_ id: DeviceContactStableId, _ data: DeviceContactBasicData) {
+        self.displayed[id, default: []].insert(ArchiveCandidateCardIdentity(givenName: data.firstName, familyName: data.lastName, numbers: data.phoneNumbers.map { $0.value }, labels: data.phoneNumbers.map { $0.label }))
+    }
+    mutating func add(selection: ContactListNodeGroupSelectionState?) {
+        guard let selection else { return }
+        for contact in selection.foundPeers + Array(selection.selectedPeerMap.values) {
+            switch contact {
+            case let .peer(peer, _, _): self.add(peer)
+            case let .deviceContact(id, data): self.add(id, data)
+            }
+        }
+    }
+}
+
+public final class ArchiveDeviceCandidateLookup {
+    public init() {}
+    private let source = MetaDisposable()
+    private var ids: Set<DeviceContactStableId>?
+    private var epoch: UInt64 = 0
+    private struct Snapshot: Equatable {
+        let epoch: UInt64
+        let evidence: ArchiveCandidateCardEvidence
+    }
+    private let result = ValuePromise<Snapshot>(ignoreRepeated: true)
+
+    deinit { self.source.dispose() }
+
+    public func observe(context: AccountContext, ids: Set<DeviceContactStableId>) -> Signal<ArchiveCandidateCardEvidence, NoError> {
+        precondition(Thread.isMainThread)
+        if self.ids != ids {
+            self.ids = ids
+            self.epoch &+= 1
+            let epoch = self.epoch
+            self.source.set(nil)
+            self.result.set(Snapshot(epoch: epoch, evidence: .unavailable))
+            if ids.isEmpty {
+                self.result.set(Snapshot(epoch: epoch, evidence: .noCandidates))
+            } else if let manager = context.sharedContext.contactDataManager {
+                self.source.set((manager.archiveCandidateContacts(for: ids)
+                |> mapToSignal { evidence -> Signal<ArchiveCandidateCardEvidence, NoError> in
+                    guard let cards = evidence.cards, let nativeStamp = evidence.stamp else { return .single(evidence) }
+                    let numbers = Set(cards.values.flatMap { $0.identity?.numbers ?? [] })
+                    guard !numbers.isEmpty else { return .single(evidence) }
+                    let importEpoch = ArchiveCandidateSourceEpoch(boundTo: nativeStamp)
+                    let resolve: ([String: TelegramEngine.EngineData.Item.Contacts.DevicePhoneMatch]) -> ArchiveCandidateCardEvidence = { matches in
+                        // Called *before* delivery to main (Postbox queue on an import write).
+                        let stamp = importEpoch.advance()
+                        var projected = cards
+                        for (id, card) in cards {
+                            for raw in card.identity?.numbers ?? [] {
+                                if case let .peer(owner)? = matches[raw] { projected[id]?.peerIds.insert(owner) }
+                                else { projected[id]?.unresolvedPhone = true }
+                            }
+                        }
+                        return ArchiveCandidateCardEvidence(cards: projected, stamp: stamp)
+                    }
+                    let indexed = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Contacts.DevicePhoneMatches(numbers))
+                    |> distinctUntilChanged |> map(resolve)
+                    return .single(resolve([:])) |> then(indexed)
+                }
+                |> deliverOnMainQueue).start(next: { [weak self] evidence in
+                    guard let self, self.epoch == epoch, evidence.stamp?.isCurrent != false else { return }
+                    self.result.set(Snapshot(epoch: epoch, evidence: evidence))
+                }))
+            }
+        }
+        let epoch = self.epoch
+        return self.result.get() |> filter { $0.epoch == epoch } |> map { $0.evidence }
+    }
+}
+
+
+
 
 private let dropDownIcon = { () -> UIImage in
     UIGraphicsBeginImageContextWithOptions(CGSize(width: 12.0, height: 12.0), false, 0.0)
@@ -902,7 +983,7 @@ private func contactListNodeEntries(
     return entries
 }
 
-private func preparedContactListNodeTransition(context: AccountContext, presentationData: PresentationData, forceUpdate: Bool, from fromEntries: [ContactListNodeEntry], to toEntries: [ContactListNodeEntry], interaction: ContactListNodeInteraction, firstTime: Bool, isEmpty: Bool, hasOptions: Bool, generateIndexSections: Bool, animation: ContactListAnimation, isSearch: Bool, listStyle: ItemListStyle) -> ContactsListNodeTransition {
+private func preparedContactListNodeTransition(selectionResolved: Bool, fromVersion: UUID?, version: UUID, originalSelection: ContactListNodeGroupSelectionState?, projectedSelection: ContactListNodeGroupSelectionState?, receipt: ArchiveCandidateListGate.Receipt, context: AccountContext, presentationData: PresentationData, forceUpdate: Bool, from fromEntries: [ContactListNodeEntry], to toEntries: [ContactListNodeEntry], interaction: ContactListNodeInteraction, firstTime: Bool, isEmpty: Bool, hasOptions: Bool, generateIndexSections: Bool, animation: ContactListAnimation, isSearch: Bool, listStyle: ItemListStyle) -> ContactsListNodeTransition {
     let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries, allUpdated: forceUpdate)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
@@ -956,10 +1037,21 @@ private func preparedContactListNodeTransition(context: AccountContext, presenta
         }
     })
 
-    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, hasContacts: hasContacts, scrollToItem: scrollToItem, animation: animation, entries: toEntries)
+    return ContactsListNodeTransition(selectionResolved: selectionResolved, fromVersion: fromVersion, version: version, rebase: { baseVersion, actual in
+        // Abandoned queries can complete work on the preparation queue after cancellation.
+        // Only the diff based on the last submitted model can mutate this ListView.
+        return preparedContactListNodeTransition(selectionResolved: selectionResolved, fromVersion: baseVersion, version: version, originalSelection: originalSelection, projectedSelection: projectedSelection, receipt: receipt, context: context, presentationData: presentationData, forceUpdate: true, from: actual, to: toEntries, interaction: interaction, firstTime: baseVersion == nil, isEmpty: isEmpty, hasOptions: hasOptions, generateIndexSections: generateIndexSections, animation: .none, isSearch: isSearch, listStyle: listStyle)
+    }, originalSelection: originalSelection, projectedSelection: projectedSelection, receipt: receipt, deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, hasContacts: hasContacts, scrollToItem: scrollToItem, animation: animation, entries: toEntries)
 }
 
 private struct ContactsListNodeTransition {
+    let selectionResolved: Bool
+    let fromVersion: UUID?
+    let version: UUID
+    let rebase: (UUID?, [ContactListNodeEntry]) -> ContactsListNodeTransition
+    let originalSelection: ContactListNodeGroupSelectionState?
+    let projectedSelection: ContactListNodeGroupSelectionState?
+    let receipt: ArchiveCandidateListGate.Receipt
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
@@ -1054,6 +1146,25 @@ public struct ContactListNodeGroupSelectionState: Equatable {
         }
     }
     
+    fileprivate func archiveFiltered(_ allowed: (ContactListPeerId) -> Bool) -> Self {
+        Self(selectedPeerIndices: self.selectedPeerIndices.filter { allowed($0.key) },
+             foundPeers: self.foundPeers.filter { allowed($0.id) },
+             selectedPeerMap: self.selectedPeerMap.filter { allowed($0.key) && allowed($0.value.id) },
+             nextSelectionIndex: self.nextSelectionIndex)
+    }
+
+    fileprivate var hasDeviceSelection: Bool {
+        return self.archiveCandidateIds.contains { if case .deviceContact = $0 { return true }; return false }
+    }
+
+    fileprivate var archiveCandidateIds: Set<ContactListPeerId> {
+        var ids = Set(self.selectedPeerIndices.keys)
+        ids.formUnion(self.selectedPeerMap.keys)
+        ids.formUnion(self.selectedPeerMap.values.map { $0.id })
+        ids.formUnion(self.foundPeers.map { $0.id })
+        return ids
+    }
+
     public func withFoundPeers(_ foundPeers: [ContactListPeer]) -> ContactListNodeGroupSelectionState {
         return ContactListNodeGroupSelectionState(selectedPeerIndices: self.selectedPeerIndices, foundPeers: foundPeers, selectedPeerMap: self.selectedPeerMap, nextSelectionIndex: self.nextSelectionIndex)
     }
@@ -1064,6 +1175,38 @@ public struct ContactListNodeGroupSelectionState: Equatable {
  }
 
 public final class ContactListNode: ASDisplayNode {
+    public private(set) var archiveSelectionCovered = true
+    public var archiveSelectionPrivacyChanged: ((Bool) -> Void)?
+    private var archiveSelectionEpoch: UInt64 = 0
+
+    private func updateArchiveSelectionCover(_ covered: Bool, peerGateRevoked: Bool = false) {
+        guard self.archiveSelectionCovered != covered else {
+            // The selection was masked before its diff; a parent-owned peer action may
+            // still have been admitted under the previous painted peer receipt. Close
+            // it as soon as that distinct receipt is invalidated, even when already covered.
+            if covered && peerGateRevoked { self.archiveSelectionPrivacyChanged?(true) }
+            return
+        }
+        self.archiveSelectionEpoch &+= 1
+        self.archiveSelectionCovered = covered
+        self.archiveSelectionPrivacyChanged?(covered)
+    }
+
+    public func archiveSelectionValidation() -> (() -> Bool)? {
+        guard !self.archiveSelectionCovered, let valid = self.archiveGate.renderedActionValidation() else { return nil }
+        let epoch = self.archiveSelectionEpoch
+        return { [weak self] in
+            guard let self, self.archiveSelectionEpoch == epoch, !self.archiveSelectionCovered else { return false }
+            return valid()
+        }
+    }
+
+    public func archivePeerActionValidation(for id: EnginePeer.Id) -> (() -> Bool)? {
+        return self.archiveGate.actionValidation(for: id)
+    }
+
+    private let archiveGate: ArchiveCandidateListGate
+    private let archiveContent = PassthroughContainerNode()
     private let context: AccountContext
     private let listStyle: ItemListStyle
     private var presentation: ContactListPresentation?
@@ -1075,6 +1218,8 @@ public final class ContactListNode: ASDisplayNode {
     private var indexSections: [String]?
     
     private var queuedTransitions: [ContactsListNodeTransition] = []
+    private var submittedVersion: UUID?
+    private var submittedEntries: [ContactListNodeEntry] = []
     private var displayedEntries: [ContactListNodeEntry] = []
     private var validLayout: (ContainerViewLayout, UIEdgeInsets, CGFloat)?
     
@@ -1090,6 +1235,7 @@ public final class ContactListNode: ASDisplayNode {
     private let selectionStatePromise = Promise<ContactListNodeGroupSelectionState?>(nil)
     private var selectionStateValue: ContactListNodeGroupSelectionState? {
         didSet {
+            if oldValue != self.selectionStateValue { self.updateArchiveSelectionCover(true) }
             self.selectionStatePromise.set(.single(self.selectionStateValue))
             self.selectionStateUpdated?(self.selectionStateValue)
         }
@@ -1277,6 +1423,7 @@ public final class ContactListNode: ASDisplayNode {
         isSearch: Bool = false,
         multipleSelection: Bool = false
     ) {
+        self.archiveGate = ArchiveCandidateListGate(engine: context.engine)
         self.context = context
         self.listStyle = listStyle
         self.filters = filters
@@ -1342,8 +1489,20 @@ public final class ContactListNode: ASDisplayNode {
         self.selectionStateValue = selectionState
         self.selectionStatePromise.set(.single(selectionState))
         
-        self.addSubnode(self.listNode)
-        self.addSubnode(self.indexNode)
+        self.addSubnode(self.archiveContent)
+        self.archiveGate.setCovered = { [weak self] covered in
+            guard let self else { return }
+            if covered { self.updateArchiveSelectionCover(true, peerGateRevoked: true) }
+            self.archiveContent.isHidden = covered
+            self.archiveContent.isUserInteractionEnabled = !covered
+            self.archiveContent.accessibilityElementsHidden = covered
+        }
+        self.archiveGate.start()
+        let archiveGate = self.archiveGate
+        let candidateQueue = Queue(name: "ArchiveListCandidates")
+        let deviceLookup = ArchiveDeviceCandidateLookup()
+        self.archiveContent.addSubnode(self.listNode)
+        self.archiveContent.addSubnode(self.indexNode)
         self.addSubnode(self.authorizationNode)
         
         self.authorizationDisposable = (contactsAuthorization.get()
@@ -1357,7 +1516,7 @@ public final class ContactListNode: ASDisplayNode {
         })
         
         let processingQueue = Queue()
-        let previousEntries = Atomic<[ContactListNodeEntry]?>(value: nil)
+        let preparedEntries = Atomic<(UUID, [ContactListNodeEntry])?>(value: nil)
         let previousPresentationData = Atomic<PresentationData?>(value: nil)
         let previousSelectionState = Atomic<ContactListNodeGroupSelectionState?>(value: nil)
         let previousPendingRemovalPeerIds = Atomic<Set<EnginePeer.Id>?>(value: nil)
@@ -1369,7 +1528,7 @@ public final class ContactListNode: ASDisplayNode {
         }, suppressWarning: { [weak self] in
             self?.suppressPermissionWarning?()
         }, openPeer: { [weak self] peer, action, sourceNode, gesture in
-            if let strongSelf = self {
+            if let strongSelf = self, strongSelf.permitsArchiveContact(peer) {
                 if strongSelf.multipleSelection {
                     var updated = false
                     strongSelf.updateSelectionState({ state in
@@ -1393,11 +1552,18 @@ public final class ContactListNode: ASDisplayNode {
             guard let self else {
                 return
             }
+            guard self.archiveGate.permits(peer.id) else { return }
             self.openDisabledPeer?(peer, reason)
-        }, contextAction: contextAction, openStories: { [weak self] peer, sourceNode in
+        }, contextAction: contextAction.map { action in
+            return { [weak self] peer, node, gesture, location, extracted in
+                guard self?.archiveGate.permits(peer.id) == true else { return }
+                action(peer, node, gesture, location, extracted)
+            }
+        }, openStories: { [weak self] peer, sourceNode in
             guard let self else {
                 return
             }
+            guard self.archiveGate.permits(peer.id) else { return }
             self.openStories?(peer, sourceNode)
         }, deselectAll: { [weak self] in
             guard let self else {
@@ -1414,7 +1580,7 @@ public final class ContactListNode: ASDisplayNode {
             self.updateSelectionState({ state in
                 var state = state ?? ContactListNodeGroupSelectionState()
                 var selectedPeerMap = state.selectedPeerMap
-                for peer in peers {
+                for peer in peers where self.archiveGate.permits(peer.id) {
                     let id: ContactListPeerId = .peer(peer.id)
                     if (state.selectedPeerIndices[id] != nil) != value  {
                         state = state.withToggledPeerId(.peer(peer.id))
@@ -1434,10 +1600,11 @@ public final class ContactListNode: ASDisplayNode {
         })
         
         self.indexNode.indexSelected = { [weak self] section in
-            guard let strongSelf = self, let layout = strongSelf.validLayout, let entries = previousEntries.with({ $0 }) else {
+            guard let strongSelf = self, strongSelf.archiveGate.acceptsRenderedActions, let layout = strongSelf.validLayout else {
                 return
             }
             
+            let entries = strongSelf.displayedEntries
             var insets = layout.0.insets(options: [.input])
             insets.left = layout.0.safeInsets.left
             insets.right = layout.0.safeInsets.right
@@ -1481,7 +1648,9 @@ public final class ContactListNode: ASDisplayNode {
         let presentationDataPromise = self.presentationDataPromise
         
         transition = presentation
+        |> deliverOnMainQueue
         |> mapToSignal { presentation in
+            archiveGate.beginReplacement()
             var generateSections = false
             var includeChatList = false
             var displayTopPeers: ContactListPresentation.TopPeers = .none
@@ -1501,7 +1670,9 @@ public final class ContactListNode: ASDisplayNode {
                 let displaySavedMessages = search.displaySavedMessages
                 
                 return query
+                |> deliverOnMainQueue
                 |> mapToSignal { query in
+                    archiveGate.beginReplacement()
                     let foundLocalContacts: Signal<([FoundPeer], [EnginePeer.Id: EnginePeer.Presence]), NoError>
                     if searchChatList {
                         let foundChatListPeers = context.engine.contacts.searchLocalPeers(query: query.lowercased())
@@ -1600,24 +1771,9 @@ public final class ContactListNode: ASDisplayNode {
                     }
                     
                     let foundPeers = Promise<FoundPeers>()
-                    foundPeers.set(combineLatest(
-                        foundLocalContacts,
-                        foundRemoteContacts,
-                        archiveLockedPeerIdsSignal(context: context)
-                    )
-                   |> map { foundLocalContacts, foundRemoteContacts, lockedArchivePeerIds -> FoundPeers in
-                        return FoundPeers(
-                            foundLocalContacts: (
-                                foundLocalContacts.0.filter { !lockedArchivePeerIds.contains($0.peer.id) },
-                                foundLocalContacts.1.filter { !lockedArchivePeerIds.contains($0.key) }
-                            ),
-                            foundRemoteContacts: (
-                                foundRemoteContacts.0.filter { !lockedArchivePeerIds.contains($0.peer.id) },
-                                foundRemoteContacts.1.filter { !lockedArchivePeerIds.contains($0.peer.id) }
-                            )
-                        )
-                    })
-                    
+                    foundPeers.set(combineLatest(foundLocalContacts, foundRemoteContacts)
+                    |> map { FoundPeers(foundLocalContacts: $0, foundRemoteContacts: $1) })
+
                     let peerRequiresPremiumForMessaging: Signal<[EnginePeer.Id: Bool], NoError>
                     if onlyWriteable && !isGroupInvitation {
                         peerRequiresPremiumForMessaging = foundPeers.get()
@@ -1655,18 +1811,62 @@ public final class ContactListNode: ASDisplayNode {
                         peerRequiresPremiumForMessaging = .single([:])
                     }
                     
+                    let phoneTracker = ArchiveCandidateRawPhoneTracker()
                     return combineLatest(accountPeer, foundPeers.get(), peerRequiresPremiumForMessaging, foundDeviceContacts, selectionStateSignal, pendingRemovalPeerIdsSignal, presentationDataPromise.get())
-                    |> mapToQueue {
-                        accountPeer,
-                        foundPeers,
-                        peerRequiresPremiumForMessaging,
-                        deviceContacts,
-                        selectionState,
-                        pendingRemovalPeerIds,
-                        presentationData -> Signal<ContactsListNodeTransition, NoError> in
-                        let localPeersAndStatuses = foundPeers.foundLocalContacts
-                        let remotePeers = foundPeers.foundRemoteContacts
-                        
+                    // Security snapshot is formed on the producer, before either queued renderer.
+                    |> map { input in
+                        let (accountPeer, peers, _, device, selection, _, _) = input
+                        var ids = Set(peers.foundLocalContacts.0.map { $0.peer.id })
+                        ids.formUnion(peers.foundRemoteContacts.0.map { $0.peer.id })
+                        ids.formUnion(peers.foundRemoteContacts.1.map { $0.peer.id })
+                        var deviceIds = Set(device.keys)
+                        if let accountPeer { ids.insert(accountPeer.id) }
+                        for id in selection?.archiveCandidateIds ?? [] {
+                            switch id { case let .peer(id): ids.insert(id); case let .deviceContact(id): deviceIds.insert(id) }
+                        }
+                        var rawPhones = ArchiveCandidateRawPhones()
+                        if !deviceIds.isEmpty {
+                            for peer in peers.foundLocalContacts.0 { rawPhones.add(peer.peer) }
+                            for peer in peers.foundRemoteContacts.0 { rawPhones.add(peer.peer) }
+                            for peer in peers.foundRemoteContacts.1 { rawPhones.add(peer.peer) }
+                            if let accountPeer { rawPhones.add(accountPeer) }
+                            for (id, value) in device { rawPhones.add(id, value.0) }
+                            rawPhones.add(selection: selection)
+                        }
+                        return (input, ids, deviceIds, phoneTracker.snapshot(rawPhones))
+                    }
+                    |> deliverOnMainQueue
+                    |> mapToSignal { input, ids, deviceIds, phone in
+                        deviceLookup.observe(context: context, ids: deviceIds) |> map { (input, ids, $0, phone) }
+                    }
+                    |> deliverOn(candidateQueue)
+                    |> map { input, ids, nativeEvidence, phone in
+                        let evidence = phone.0.merging(nativeEvidence, normalize: { formatPhoneNumber($0) })
+                        var ids = ids
+                        if let links = evidence.cards { for card in links.values { ids.formUnion(card.peerIds) } }
+                        return (input, ids, evidence, phone.1)
+                    }
+                    |> deliverOnMainQueue
+                    |> mapToSignal { input, ids, evidence, stamp in
+                        return archiveGate.decisions(for: ids, cardEvidence: evidence, contentStamp: stamp) |> map { (input, $0, evidence.cards) }
+                    }
+                    |> mapToQueue { input, receipt, links -> Signal<ContactsListNodeTransition, NoError> in
+                        let (rawAccountPeer, foundPeers, peerRequiresPremiumForMessaging, deviceContacts, originalSelection, pendingRemovalPeerIds, presentationData) = input
+                        let hidden = receipt.hidden
+                        let accountPeer = rawAccountPeer.flatMap { hidden.contains($0.id) ? nil : $0 }
+                        let selectionState = originalSelection.map { state in
+                            state.archiveFiltered { id in
+                                switch id {
+                                case let .peer(id): return !receipt.hidden.contains(id)
+                                case let .deviceContact(id):
+                                    guard let card = links?[id] else { return false }
+                                    return card.permits(hidden: receipt.hidden, protectedPolicy: receipt.protectedPolicy)
+                                }
+                            }
+                        }
+                        let localPeersAndStatuses = (foundPeers.foundLocalContacts.0.filter { !hidden.contains($0.peer.id) }, foundPeers.foundLocalContacts.1)
+                        let remotePeers = (foundPeers.foundRemoteContacts.0.filter { !hidden.contains($0.peer.id) }, foundPeers.foundRemoteContacts.1.filter { !hidden.contains($0.peer.id) })
+
                         let signal = deferred { () -> Signal<ContactsListNodeTransition, NoError> in
                             if !peerRequiresPremiumForMessaging.isEmpty {
                                 context.account.viewTracker.refreshCanSendMessagesForPeerIds(peerIds: Array(peerRequiresPremiumForMessaging.keys))
@@ -1809,11 +2009,7 @@ public final class ContactListNode: ASDisplayNode {
                                         continue outer
                                     }
                                 }
-                                if let peerId = contact.1 {
-                                    if existingPeerIds.contains(peerId) {
-                                        continue outer
-                                    }
-                                }
+                                guard let card = links?[stableId], card.permits(hidden: hidden, protectedPolicy: receipt.protectedPolicy), card.peerIds.isDisjoint(with: existingPeerIds) else { continue outer }
                                 peers.append(.deviceContact(stableId, contact.0))
                             }
                             
@@ -1842,10 +2038,12 @@ public final class ContactListNode: ASDisplayNode {
                                 isPeerEnabled: isPeerEnabled,
                                 interaction: interaction
                             )
-                            let previous = previousEntries.swap(entries)
+                            let version = UUID()
+                            let previousSnapshot = preparedEntries.swap((version, entries))
+                            let previous = previousSnapshot?.1
                             let previousData = previousPresentationData.swap(presentationData)
                             let forceUpdate = previousData?.listsFontSize != presentationData.listsFontSize || previousData?.reduceMotion != presentationData.reduceMotion
-                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: false, hasOptions: false, generateIndexSections: generateSections, animation: .none, isSearch: isSearch, listStyle: listStyle))
+                            return .single(preparedContactListNodeTransition(selectionResolved: links != nil || originalSelection?.hasDeviceSelection != true, fromVersion: previousSnapshot?.0, version: version, originalSelection: originalSelection, projectedSelection: selectionState, receipt: receipt, context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: false, hasOptions: false, generateIndexSections: generateSections, animation: .none, isSearch: isSearch, listStyle: listStyle))
                         }
                         
                         if OSAtomicCompareAndSwap32(1, 0, &firstTime) {
@@ -1979,6 +2177,7 @@ public final class ContactListNode: ASDisplayNode {
                     topPeers = .single([])
                 }
                 
+                let phoneTracker = ArchiveCandidateRawPhoneTracker()
                 return (
                     combineLatest(
                         self.contactPeersViewPromise.get(),
@@ -1989,20 +2188,57 @@ public final class ContactListNode: ASDisplayNode {
                         contactsAuthorization.get(),
                         contactsWarningSuppressed.get(),
                         self.storySubscriptions.get(),
-                        topPeers,
-                        archiveLockedPeerIdsSignal(context: context)
+                        topPeers
                     )
-                    |> mapToQueue {
-                        view,
-                        chatListPeers,
-                        selectionState,
-                        pendingRemovalPeerIds,
-                        presentationData,
-                        authorizationStatus,
-                        warningSuppressed,
-                        storySubscriptions,
-                        topPeers,
-                        lockedArchivePeerIds -> Signal<ContactsListNodeTransition, NoError> in
+                    // Security snapshot is formed on the producer, before either queued renderer.
+                    |> map { input in
+                        let (view, chats, selection, _, _, _, _, _, top) = input
+                        var ids = Set(view.0.peers.map { $0.id })
+                        ids.formUnion(chats.map { $0.0.id })
+                        ids.formUnion(top.map { $0.peer.id })
+                        if let ownPeer = view.1 { ids.insert(ownPeer.id) }
+                        var deviceIds = Set<DeviceContactStableId>()
+                        for id in selection?.archiveCandidateIds ?? [] {
+                            switch id { case let .peer(id): ids.insert(id); case let .deviceContact(id): deviceIds.insert(id) }
+                        }
+                        var rawPhones = ArchiveCandidateRawPhones()
+                        if !deviceIds.isEmpty {
+                            for peer in view.0.peers { rawPhones.add(peer) }
+                            for item in chats { rawPhones.add(item.0) }
+                            for item in top { rawPhones.add(item.peer) }
+                            if let own = view.1 { rawPhones.add(own) }
+                            rawPhones.add(selection: selection)
+                        }
+                        return (input, ids, deviceIds, phoneTracker.snapshot(rawPhones))
+                    }
+                    |> deliverOnMainQueue
+                    |> mapToSignal { input, ids, deviceIds, phone in
+                        deviceLookup.observe(context: context, ids: deviceIds) |> map { (input, ids, $0, phone) }
+                    }
+                    |> deliverOn(candidateQueue)
+                    |> map { input, ids, nativeEvidence, phone in
+                        let evidence = phone.0.merging(nativeEvidence, normalize: { formatPhoneNumber($0) })
+                        var ids = ids
+                        if let links = evidence.cards { for card in links.values { ids.formUnion(card.peerIds) } }
+                        return (input, ids, evidence, phone.1)
+                    }
+                    |> deliverOnMainQueue
+                    |> mapToSignal { input, ids, evidence, stamp in
+                        return archiveGate.decisions(for: ids, cardEvidence: evidence, contentStamp: stamp) |> map { (input, $0, evidence.cards) }
+                    }
+                    |> mapToQueue { input, receipt, links -> Signal<ContactsListNodeTransition, NoError> in
+                        let (view, chatListPeers, originalSelection, pendingRemovalPeerIds, presentationData, authorizationStatus, warningSuppressed, storySubscriptions, topPeers) = input
+                        let lockedArchivePeerIds = receipt.hidden
+                        let selectionState = originalSelection.map { state in
+                            state.archiveFiltered { id in
+                                switch id {
+                                case let .peer(id): return !receipt.hidden.contains(id)
+                                case let .deviceContact(id):
+                                    guard let card = links?[id] else { return false }
+                                    return card.permits(hidden: receipt.hidden, protectedPolicy: receipt.protectedPolicy)
+                                }
+                            }
+                        }
                         let signal = deferred { () -> Signal<ContactsListNodeTransition, NoError> in
                             if !view.2.isEmpty {
                                 context.account.viewTracker.refreshCanSendMessagesForPeerIds(peerIds: Array(view.2.keys))
@@ -2086,7 +2322,9 @@ public final class ContactListNode: ASDisplayNode {
                                 isPeerEnabled: isPeerEnabled,
                                 interaction: interaction
                             )
-                            let previous = previousEntries.swap(entries)
+                            let version = UUID()
+                            let previousSnapshot = preparedEntries.swap((version, entries))
+                            let previous = previousSnapshot?.1
                             let previousData = previousPresentationData.swap(presentationData)
                             let forceUpdate = previousData?.listsFontSize != presentationData.listsFontSize || previousData?.reduceMotion != presentationData.reduceMotion
                             let previousSelection = previousSelectionState.swap(selectionState)
@@ -2128,7 +2366,7 @@ public final class ContactListNode: ASDisplayNode {
                                 animation = .none
                             }
                             
-                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: isEmpty, hasOptions: optionsCount != 0, generateIndexSections: generateSections, animation: animation, isSearch: isSearch, listStyle: listStyle))
+                            return .single(preparedContactListNodeTransition(selectionResolved: links != nil || originalSelection?.hasDeviceSelection != true, fromVersion: previousSnapshot?.0, version: version, originalSelection: originalSelection, projectedSelection: selectionState, receipt: receipt, context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: isEmpty, hasOptions: optionsCount != 0, generateIndexSections: generateSections, animation: animation, isSearch: isSearch, listStyle: listStyle))
                         }
             
                     if OSAtomicCompareAndSwap32(1, 0, &firstTime) {
@@ -2290,6 +2528,7 @@ public final class ContactListNode: ASDisplayNode {
         }
         self.previousStoriesInset = storiesInset
         
+        self.archiveContent.frame = CGRect(origin: .zero, size: layout.size)
         transition.updateFrame(node: self.listNode, frame: CGRect(x: 0.0, y: 0.0, width: layout.size.width, height: layout.size.height))
         
         let (duration, curve) = listViewAnimationDurationAndCurve(transition: transition)
@@ -2328,8 +2567,25 @@ public final class ContactListNode: ASDisplayNode {
         }
     }
     
+    func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
+        guard self.permitsArchiveContact(contact) else { return nil }
+        return self.archiveGate.renderedActionValidation()
+    }
+
+    private func permitsArchiveContact(_ contact: ContactListPeer) -> Bool {
+        guard self.archiveGate.acceptsRenderedActions else { return false }
+        if case let .peer(id) = contact.id { return self.archiveGate.permits(id) }
+        return self.displayedEntries.contains { entry in
+            if case let .peer(_, peer, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = entry { return peer.id == contact.id }
+            return false
+        }
+    }
+
     private func enqueueTransition(_ transition: ContactsListNodeTransition) {
-        self.queuedTransitions.append(transition)
+        let submitted = transition.fromVersion == self.submittedVersion ? transition : transition.rebase(self.submittedVersion, self.submittedEntries)
+        self.submittedVersion = submitted.version
+        self.submittedEntries = submitted.entries
+        self.queuedTransitions.append(submitted)
         
         if self.validLayout != nil {
             self.dequeueTransitions()
@@ -2338,7 +2594,7 @@ public final class ContactListNode: ASDisplayNode {
     
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let result = super.hitTest(point, with: event)
-        if self.indexNode.frame.contains(point) {
+        if !self.archiveContent.isHidden && self.indexNode.frame.contains(point) {
             return self.indexNode.view
         }
         return result
@@ -2350,7 +2606,7 @@ public final class ContactListNode: ASDisplayNode {
                 let transition = self.queuedTransitions.removeFirst()
                 
                 var options = ListViewDeleteAndInsertOptions()
-                if transition.firstTime {
+                if transition.firstTime || self.archiveContent.isHidden {
                     options.insert(.Synchronous)
                     options.insert(.LowLatency)
                     options.insert(.PreferSynchronousDrawing)
@@ -2379,7 +2635,7 @@ public final class ContactListNode: ASDisplayNode {
                     }
                     self.indexNode.frame = indexNodeFrame
 
-                    self.indexNode.update(size: CGSize(width: 20.0, height: layout.size.height - insets.top - insets.bottom), color: self.presentationData.theme.list.itemAccentColor, sections: transition.indexSections, transition: .animated(duration: 0.2, curve: .easeInOut))
+                    self.indexNode.update(size: CGSize(width: 20.0, height: layout.size.height - insets.top - insets.bottom), color: self.presentationData.theme.list.itemAccentColor, sections: transition.indexSections, transition: self.archiveContent.isHidden ? .immediate : .animated(duration: 0.2, curve: .easeInOut))
                     self.indexNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_SectionIndex
                     self.indexNode.isUserInteractionEnabled = !transition.indexSections.isEmpty
                 }
@@ -2397,15 +2653,25 @@ public final class ContactListNode: ASDisplayNode {
                     }
                 }
 
-                if self.hasContacts != transition.hasContacts {
-                    let isFirstContents = self.hasContacts == nil
-                    self.hasContacts = transition.hasContacts
-                    self.hasContactsUpdated?(isFirstContents)
-                }
-
                 self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, scrollToItem: transition.scrollToItem, updateOpaqueState: nil, completion: { [weak self] _ in
                     if let strongSelf = self {
+                        if strongSelf.archiveContent.isHidden { strongSelf.listNode.retireArchiveCandidateArtifacts() }
+                        guard strongSelf.archiveGate.didPaint(transition.receipt) else { return }
                         strongSelf.displayedEntries = transition.entries
+                        if transition.selectionResolved, transition.originalSelection != transition.projectedSelection,
+                           strongSelf.selectionStateValue == transition.originalSelection {
+                            // Also revoke parent-owned tokens/counts. Never overwrite a new user selection.
+                            strongSelf.selectionStateValue = transition.projectedSelection
+                        }
+                        if transition.selectionResolved, strongSelf.selectionStateValue == transition.projectedSelection,
+                           strongSelf.archiveGate.acceptsRenderedActions {
+                            strongSelf.updateArchiveSelectionCover(false)
+                        }
+                        if strongSelf.hasContacts != transition.hasContacts {
+                            let isFirstContents = strongSelf.hasContacts == nil
+                            strongSelf.hasContacts = transition.hasContacts
+                            strongSelf.hasContactsUpdated?(isFirstContents)
+                        }
                         if let focusedEntryId, let index = transition.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
                             for itemNode in strongSelf.listNode.visibleItemNodes() {
                                 if itemNode.index == index, !isAccessibilitySubtreeFocused(in: itemNode.view) {

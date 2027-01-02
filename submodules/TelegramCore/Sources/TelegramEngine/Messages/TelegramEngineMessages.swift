@@ -387,20 +387,22 @@ public extension TelegramEngine {
             return _internal_deleteReaction(account: self.account, messageId: messageId, authorId: authorId)
         }
 
-        public func clearCallHistory(forEveryone: Bool) -> Signal<Never, ClearCallHistoryError> {
-            return _internal_clearCallHistory(account: self.account, forEveryone: forEveryone)
+        public func clearCallHistory(forEveryone: Bool, sourceAdmission: (() -> Bool)? = nil, transactionAdmission: ((Transaction) -> Bool)? = nil) -> Signal<Never, ClearCallHistoryError> {
+            return _internal_clearCallHistory(account: self.account, forEveryone: forEveryone, sourceAdmission: sourceAdmission, transactionAdmission: transactionAdmission)
         }
 
-        public func deleteMessagesInteractively(messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {
-            self.account.stateManager.messagesRemovedContext.addIsMessagesDeletedInteractively(ids: messageIds.map { id -> DeletedMessageId in
-                if id.namespace == Namespaces.Message.Cloud && (id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup) {
-                    return .global(id.id)
-                } else {
-                    return .messageId(id)
-                }
-            })
-            
-            return _internal_deleteMessagesInteractively(account: self.account, messageIds: messageIds, type: type, deleteAllInGroup: deleteAllInGroup)
+        public func deleteMessagesInteractively(messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false, transactionAdmission: ((Transaction) -> Bool)? = nil) -> Signal<Void, NoError> {
+            let mark = { [account = self.account] in
+                account.stateManager.messagesRemovedContext.addIsMessagesDeletedInteractively(ids: messageIds.map { id -> DeletedMessageId in
+                    if id.namespace == Namespaces.Message.Cloud && (id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup) {
+                        return .global(id.id)
+                    } else {
+                        return .messageId(id)
+                    }
+                })
+            }
+            if transactionAdmission == nil { mark() }
+            return _internal_deleteMessagesInteractively(account: self.account, messageIds: messageIds, type: type, deleteAllInGroup: deleteAllInGroup, transactionAdmission: transactionAdmission, markAdmitted: transactionAdmission == nil ? nil : mark)
         }
 
         public func clearHistoryInteractively(peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {

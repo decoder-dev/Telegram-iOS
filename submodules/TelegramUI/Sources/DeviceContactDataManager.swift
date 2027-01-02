@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import SwiftSignalKit
 import TelegramCore
 import Contacts
@@ -8,6 +9,42 @@ import AccountContext
 import PhoneNumberFormat
 import ContactsHelper
 import AccountContext
+
+// Query the native, unified cards for exactly these stable IDs. nil is pending/failed;
+// a missing entry is not accessible; a present empty set is genuinely unlinked.
+// A cached peer->card map cannot represent multiple cards sharing the same Telegram URL.
+private func archiveCandidateContactBatch(_ ids: Set<String>, current: () -> Bool, read: ([String]) throws -> [(String, ArchiveCandidateCard)]) -> [String: ArchiveCandidateCard]? {
+    let input = Array(ids)
+    var result: [String: ArchiveCandidateCard] = [:]
+    for start in stride(from: 0, to: input.count, by: 48) {
+        guard current() else { return nil }
+        let chunk = Array(input[start ..< min(input.count, start + 48)])
+        let expected = Set(chunk)
+        guard let rows = try? read(chunk) else { return nil }
+        // Unification can return a new identifier; it cannot authorize the old stable ID.
+        for (id, card) in rows where expected.contains(id) {
+            if let previous = result[id] {
+                if previous.identity != card.identity { result[id]?.ambiguousIdentity = true }
+            } else { result[id] = card }
+            result[id, default: ArchiveCandidateCard()].peerIds.formUnion(card.peerIds)
+            if card.unresolvedTelegramURL { result[id]?.unresolvedTelegramURL = true }
+        }
+    }
+    return current() ? result : nil
+}
+
+/// Recognize common Telegram aliases even when a contact uses an arbitrary localized label.
+private func archiveCandidateIsTelegramLink(_ raw: String, label: String?) -> Bool {
+    if label?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains("telegram") == true { return true }
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.lowercased().hasPrefix("tg:") { return true }
+    let url = text.contains("://") ? text : "https://" + String(text.drop(while: { $0 == "/" }))
+    guard let bits = URLComponents(string: url), let scheme = bits.scheme?.lowercased(),
+          ["http", "https"].contains(scheme), var host = bits.host?.lowercased() else { return false }
+    if host.hasSuffix(".") { host.removeLast() }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return ["t.me", "telegram.me", "telegram.dog"].contains(host)
+}
 
 private protocol DeviceContactDataContext {
     func personNameDisplayOrder() -> PresentationPersonNameOrder
@@ -835,6 +872,73 @@ public final class DeviceContactDataManagerImpl: DeviceContactDataManager {
         }
     }
     
+    public func archiveCandidateContacts(for stableIds: Set<DeviceContactStableId>) -> Signal<ArchiveCandidateCardEvidence, NoError> {
+        guard !stableIds.isEmpty else { return .single(.noCandidates) }
+        let queue = self.queue
+        return Signal { subscriber in
+            let version = ArchiveCandidateSourceEpoch()
+            let disposed = Atomic<Bool>(value: false)
+            let center = NotificationCenter.default
+            func refresh(_ fetch: Bool) {
+                // This line runs on the OS notification's posting queue, not after the main hop.
+                let stamp = version.advance()
+                Queue.mainQueue().async {
+                    guard stamp.isCurrent, !disposed.with({ $0 }) else { return }
+                    // Revocation/pending is published before any asynchronous Contacts work.
+                    subscriber.putNext(ArchiveCandidateCardEvidence(cards: nil, stamp: stamp))
+                    guard fetch, UIApplication.shared.applicationState == .active else { return }
+                    queue.async {
+                        func current() -> Bool { !disposed.with({ $0 }) && stamp.isCurrent }
+                        guard current() else { return }
+                        let status = CNContactStore.authorizationStatus(for: .contacts)
+                        var canRead = status == .authorized
+                        if #available(iOS 18.0, *), status == .limited { canRead = true }
+                        let result: [DeviceContactStableId: ArchiveCandidateCard]?
+                        if !canRead {
+                            // No Contacts permission is requested. There are no readable cards.
+                            result = [:]
+                        } else {
+                            let store = CNContactStore()
+                            result = archiveCandidateContactBatch(stableIds, current: current, read: { chunk in
+                                let contacts = try store.unifiedContacts(matching: CNContact.predicateForContacts(withIdentifiers: chunk), keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor, CNContactUrlAddressesKey as CNKeyDescriptor, CNContactPhoneNumbersKey as CNKeyDescriptor, CNContactGivenNameKey as CNKeyDescriptor, CNContactFamilyNameKey as CNKeyDescriptor])
+                                return contacts.map { card in
+                                    var result = ArchiveCandidateCard()
+                                    result.identity = ArchiveCandidateCardIdentity(givenName: card.givenName, familyName: card.familyName, numbers: card.phoneNumbers.map { $0.value.stringValue }, labels: card.phoneNumbers.map { $0.label ?? "" })
+                                    for address in card.urlAddresses {
+                                        let url = address.value as String
+                                        if let id = parseAppSpecificContactReference(url) {
+                                            result.peerIds.insert(id)
+                                        } else if archiveCandidateIsTelegramLink(url, label: address.label) {
+                                            // Do not resolve/read the network: a username or malformed link
+                                            // cannot prove this card is unrelated to a protected cloud peer.
+                                            result.unresolvedTelegramURL = true
+                                        }
+                                    }
+                                    return (card.identifier, result)
+                                }
+                            })
+                        }
+                        Queue.mainQueue().async {
+                            guard current(), UIApplication.shared.applicationState == .active else { return }
+                            // Authorization may have changed while Contacts was materializing a batch.
+                            guard CNContactStore.authorizationStatus(for: .contacts) == status else { refresh(true); return }
+                            subscriber.putNext(ArchiveCandidateCardEvidence(cards: result, stamp: stamp))
+                        }
+                    }
+                }
+            }
+            let changed = center.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: nil) { _ in refresh(true) }
+            let resume = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in refresh(true) }
+            let background = center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { _ in refresh(false) }
+            refresh(true)
+            return ActionDisposable {
+                _ = disposed.swap(true)
+                version.advance()
+                center.removeObserver(changed); center.removeObserver(resume); center.removeObserver(background)
+            }
+        } |> distinctUntilChanged
+    }
+
     public func appSpecificReferences() -> Signal<[EnginePeer.Id: DeviceContactBasicDataWithReference], NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()

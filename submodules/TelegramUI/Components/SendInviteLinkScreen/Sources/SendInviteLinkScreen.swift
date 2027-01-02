@@ -822,7 +822,7 @@ final class SendInviteLinkScreenComponent: Component {
     }
     
     static func ==(lhs: SendInviteLinkScreenComponent, rhs: SendInviteLinkScreenComponent) -> Bool {
-        if lhs.context !== rhs.context {
+        if lhs.context !== rhs.context || lhs.subject != rhs.subject {
             return false
         }
         if lhs.peers != rhs.peers {
@@ -841,8 +841,12 @@ final class SendInviteLinkScreenComponent: Component {
         private let sheet = ComponentView<(EnvironmentType, ResizableSheetComponentEnvironment)>()
         private let animateOut = ActionSlot<Action<Void>>()
         
-        private var selectedItems = Set<EnginePeer.Id>()
+        private let selectionRevision = Atomic<UInt64>(value: 0)
+        private var selectedItems = Set<EnginePeer.Id>() {
+            didSet { if self.selectedItems != oldValue { _ = self.selectionRevision.modify { $0 &+ 1 } } }
+        }
         private var didInitializeSelection = false
+        private var pendingHistoryPolicy: UUID?
         private var isInProgress = false
         private var isDismissing = false
         
@@ -861,6 +865,7 @@ final class SendInviteLinkScreenComponent: Component {
         }
         
         deinit {
+            _ = self.selectionRevision.modify { $0 &+ 1 }
             self.createCallDisposable?.dispose()
         }
         
@@ -869,6 +874,7 @@ final class SendInviteLinkScreenComponent: Component {
                 return
             }
             self.isDismissing = true
+            _ = self.selectionRevision.modify { $0 &+ 1 }
             
             let performDismiss: () -> Void = {
                 if let controller = controller() as? SendInviteLinkScreen {
@@ -893,6 +899,8 @@ final class SendInviteLinkScreenComponent: Component {
                 completion()
                 return
             }
+            let admission = (self.environment?.controller() as? SendInviteLinkScreen)?.callHistoryAdmission
+            guard admission?.isCurrent() != false else { return }
             var totalAmount: StarsAmount = .zero
             for peer in peers {
                 if let amount = requiresStars[peer.peerId] {
@@ -911,9 +919,11 @@ final class SendInviteLinkScreenComponent: Component {
                     hasCheck: false,
                     navigationController: self.environment?.controller()?.navigationController as? NavigationController,
                     completion: { _ in
+                        guard admission?.isCurrent() != false else { return }
                         completion()
                     }
                 )
+                guard admission?.mount(controller) != false else { return }
                 self.environment?.controller()?.present(controller, in: .window(.root))
             } else {
                 completion()
@@ -924,35 +934,56 @@ final class SendInviteLinkScreenComponent: Component {
             guard let component = self.component, let environment = self.environment else {
                 return
             }
+            let admission = (environment.controller() as? SendInviteLinkScreen)?.callHistoryAdmission
+            guard admission?.isCurrent() != false else { return }
+            let submitted = Set(selectedPeers.map { $0.peer.id })
+            guard !submitted.isEmpty, submitted.count == selectedPeers.count, submitted == self.selectedItems else { return }
+            let amounts = component.sendPaidMessageStars.filter { submitted.contains($0.key) }
+            let epoch = self.selectionRevision
+            let version = epoch.modify { $0 &+ 1 }
+            let selectionIsCurrent = { epoch.with { $0 == version } }
             self.presentPaidMessageAlertIfNeeded(
                 peers: selectedPeers.map { EngineRenderedPeer(peer: $0.peer) },
-                requiresStars: component.sendPaidMessageStars,
+                requiresStars: amounts,
                 completion: { [weak self] in
-                    guard let self, let component = self.component, let controller = self.environment?.controller() else {
-                        return
+                    guard let self, let component = self.component, let controller = self.environment?.controller(), !self.isDismissing,
+                          submitted == self.selectedItems, amounts == component.sendPaidMessageStars.filter({ submitted.contains($0.key) }),
+                          selectionIsCurrent(), admission?.isCurrent() != false else { return }
+                    var recipients: [EnginePeer.Id: [EngineMessage.Attribute]] = [:]
+                    for peer in submitted {
+                        var attributes: [EngineMessage.Attribute] = []
+                        if let amount = amounts[peer] { attributes.append(PaidStarsMessageAttribute(stars: amount, postponeSending: false)) }
+                        recipients[peer] = attributes
                     }
-                    
-                    for peerId in Array(self.selectedItems) {
-                        var messageAttributes: [EngineMessage.Attribute] = []
-                        if let sendPaidMessageStars = component.sendPaidMessageStars[peerId] {
-                            messageAttributes.append(PaidStarsMessageAttribute(stars: sendPaidMessageStars, postponeSending: false))
+                    let report: () -> Void = {
+                        let text: String
+                        if selectedPeers.count == 1 {
+                            text = environment.strings.Conversation_ShareLinkTooltip_Chat_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: "")).string
+                        } else if selectedPeers.count == 2 {
+                            text = environment.strings.Conversation_ShareLinkTooltip_TwoChats_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: ""), selectedPeers[1].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: "")).string
+                        } else {
+                            text = environment.strings.Conversation_ShareLinkTooltip_ManyChats_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: ""), "\(selectedPeers.count - 1)").string
                         }
-                        let _ = enqueueMessages(account: component.context.account, peerId: peerId, messages: [.message(text: link, attributes: messageAttributes, inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]).startStandalone()
+
+                        let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+                        let toast = UndoOverlayController(presentationData: presentationData, content: .forward(savedMessages: false, text: text), elevatedLayout: false, action: { _ in return false })
+                        guard admission?.mount(toast) != false else { return }
+                        controller.present(toast, in: .window(.root))
+
+                        completion?()
                     }
-                    
-                    let text: String
-                    if selectedPeers.count == 1 {
-                        text = environment.strings.Conversation_ShareLinkTooltip_Chat_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: "")).string
-                    } else if selectedPeers.count == 2 {
-                        text = environment.strings.Conversation_ShareLinkTooltip_TwoChats_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: ""), selectedPeers[1].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: "")).string
+                    if let admission {
+                        let _ = (admission.enqueueInviteLinks(context: component.context, link: link, recipients: recipients, selectionIsCurrent: selectionIsCurrent)
+                        |> deliverOnMainQueue).startStandalone(next: { sent in
+                            guard sent, admission.isCurrent(), selectionIsCurrent() else { return }
+                            report()
+                        })
                     } else {
-                        text = environment.strings.Conversation_ShareLinkTooltip_ManyChats_One(selectedPeers[0].peer.displayTitle(strings: environment.strings, displayOrder: .firstLast).replacingOccurrences(of: "*", with: ""), "\(selectedPeers.count - 1)").string
+                        for (peerId, attributes) in recipients {
+                            let _ = enqueueMessages(account: component.context.account, peerId: peerId, messages: [.message(text: link, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]).startStandalone()
+                        }
+                        report()
                     }
-                    
-                    let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-                    controller.present(UndoOverlayController(presentationData: presentationData, content: .forward(savedMessages: false, text: text), elevatedLayout: false, action: { _ in return false }), in: .window(.root))
-                    
-                    completion?()
                 }
             )
         }
@@ -962,6 +993,8 @@ final class SendInviteLinkScreenComponent: Component {
                 return
             }
             
+            let admission = (controller as? SendInviteLinkScreen)?.callHistoryAdmission
+            guard admission?.isCurrent() != false else { return }
             let link: String?
             switch component.subject {
             case let .chat(_, linkValue):
@@ -969,38 +1002,71 @@ final class SendInviteLinkScreenComponent: Component {
             case let .groupCall(groupCall):
                 switch groupCall {
                 case .create:
+                    guard !self.isInProgress else { return }
                     self.isInProgress = true
                     self.state?.updated(transition: .immediate)
-                    
-                    self.createCallDisposable = (component.context.engine.calls.createConferenceCall()
-                    |> deliverOnMainQueue).startStrict(next: { [weak self] call in
-                        guard let self, let component = self.component, let controller = self.environment?.controller() else {
-                            return
-                        }
-                        
-                        if self.selectedItems.isEmpty {
-                            controller.dismiss()
-                        } else {
-                            let link = call.link
-                            let selectedPeers = component.peers.filter { self.selectedItems.contains($0.peer.id) }
-                            self.sendInviteLink(link: link, selectedPeers: selectedPeers, completion: { [weak self] in
-                                guard let self, let component = self.component, let controller = self.environment?.controller() else {
-                                    return
-                                }
-                                let navigationController = controller.navigationController as? NavigationController
-                                let context = component.context
-                                controller.dismiss(completion: { [weak navigationController] in
-                                    if let navigationController, let peer = selectedPeers.first?.peer {
-                                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
-                                            navigationController: navigationController,
-                                            context: context,
-                                            chatLocation: .peer(peer)
-                                        ))
+                    let begin: (CallHistoryRouteAdmission?) -> Void = { [weak self, weak controller] admission in
+                        guard let self, controller != nil, !self.isDismissing, admission?.isCurrent() != false else { return }
+                        self.createCallDisposable = (component.context.engine.calls.createConferenceCall()
+                        |> deliverOnMainQueue).startStrict(next: { [weak self] call in
+                            guard let self, let component = self.component, let controller = self.environment?.controller() else {
+                                return
+                            }
+
+                            guard admission?.isCurrent() != false else { return }
+                            if self.selectedItems.isEmpty {
+                                controller.dismiss()
+                            } else {
+                                let link = call.link
+                                let selectedPeers = component.peers.filter { self.selectedItems.contains($0.peer.id) }
+                                self.sendInviteLink(link: link, selectedPeers: selectedPeers, completion: { [weak self] in
+                                    guard let self, let component = self.component, let controller = self.environment?.controller() else {
+                                        return
                                     }
+                                    let navigationController = controller.navigationController as? NavigationController
+                                    let context = component.context
+                                    controller.dismiss(completion: { [weak navigationController] in
+                                        // A history-origin invitation should not start a new, independently
+                                        // routed chat revealing that peer after the original row is gone.
+                                        guard admission == nil else { return }
+                                        if let navigationController, let peer = selectedPeers.first?.peer {
+                                            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
+                                                navigationController: navigationController,
+                                                context: context,
+                                                chatLocation: .peer(peer)
+                                            ))
+                                        }
+                                    })
                                 })
-                            })
+                            }
+                        })
+                    }
+                    if let admission {
+                        guard let manager = component.context.sharedContext.callManager else {
+                            self.isInProgress = false; self.state?.updated(transition: .immediate); return
                         }
-                    })
+                        let request = UUID()
+                        self.pendingHistoryPolicy = request
+                        // A policy timeout denies; it cannot start a call. A fresh tap makes a new request.
+                        Queue.mainQueue().after(8.0) { [weak self] in
+                            guard let self, self.pendingHistoryPolicy == request else { return }
+                            self.pendingHistoryPolicy = nil; self.isInProgress = false; self.state?.updated(transition: .immediate)
+                        }
+                        let origin = manager.replacementConsent(context: component.context, historyAdmission: admission.isCurrent)
+                        manager.performWithReadyCallPolicy(context: component.context) { [weak self, weak controller] ready in
+                            guard let self, self.pendingHistoryPolicy == request else { return }
+                            self.pendingHistoryPolicy = nil
+                            guard let controller, controller.isNodeLoaded, controller.displayNode.view.window != nil, !self.isDismissing,
+                                  admission.isCurrent(), origin(), let claim = ready.claimConferenceCreation(context: component.context, stillConsented: origin, historyAdmission: admission.isCurrent) else {
+                                self.isInProgress = false; self.state?.updated(transition: .immediate); return
+                            }
+                            let scoped = admission.requiring(claim)
+                            guard scoped.mountInvite(controller) else {
+                                self.isInProgress = false; self.state?.updated(transition: .immediate); return
+                            }
+                            begin(scoped)
+                        }
+                    } else { begin(nil) }
                     return
                 case let .existing(linkValue):
                     link = linkValue
@@ -1020,6 +1086,12 @@ final class SendInviteLinkScreenComponent: Component {
         }
         
         func update(component: SendInviteLinkScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            // A price/account/subject/participant replacement invalidates pending payment
+            // confirmation and any as-yet-uncommitted DB transaction; presence/layout don't.
+            if let previous = self.component, previous.context !== component.context || previous.subject != component.subject
+                || previous.peers != component.peers || previous.sendPaidMessageStars != component.sendPaidMessageStars {
+                _ = self.selectionRevision.modify { $0 &+ 1 }
+            }
             if !self.didInitializeSelection {
                 self.didInitializeSelection = true
                 for peer in component.peers {
@@ -1175,7 +1247,8 @@ final class SendInviteLinkScreenComponent: Component {
 }
 
 
-public class SendInviteLinkScreen: ViewControllerComponentContainer {
+public class SendInviteLinkScreen: ViewControllerComponentContainer, CallHistoryInviteAdmissionConsumer {
+    public var callHistoryAdmission: CallHistoryRouteAdmission?
     private var isDismissed: Bool = false
     private var dismissCompletion: (() -> Void)?
     

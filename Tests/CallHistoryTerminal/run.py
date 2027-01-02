@@ -24,19 +24,28 @@ order(part(group,"func _internal_joinGroupCall(", "public enum InviteConferenceC
 order(part(group,"func _internal_inviteConferenceCallParticipant(", "public enum RemoveGroupCallBlockchainParticipantsMode"),
       "callHistoryAuthorizedEffect(admission: historyAdmission", "account.network.request(Api.functions.phone.inviteConferenceCallParticipant")
 private=part(manager,"    public func requestCall(", "    private func startCall(")
-order(private,"let historyLease = CallHistoryAdmissionLease(historyAdmission)", "guard historyLease.permits()", "self.callRevision.claim", "CallKitOutgoingAuthorization(historyAdmission: historyLease.terminalPredicate")
+order(private,"let historyLease = CallHistoryAdmissionLease(historyAdmission, revocation: historyRevocation)", "guard historyLease.permits()", "self.callRevision.claim", "CallKitOutgoingAuthorization(historyAdmission: historyLease.terminalPredicate")
 assert 'guard authorization.historyAdmission?() != false' in private
 assert 'guard authorization.permits() else { return .unavailable }' in private
 late=part(manager,"    private func startCall(", "    private func updateCurrentCall(")
 order(late,"let terminalHistoryAdmission", "current.mayBeginHistoryDial", "callSessionManager.request", "historyAdmission: terminalHistoryAdmission")
-assert 'history()' in late and 'return permits()' in late
+assert 'history()' in late and 'exact = permits()' in late
 order(part(manager,"    private func admitGroupTransition(", "    private var proxyServerDisposable"),"guard intent.isCurrent(), self.foregroundGroupCallIntent === intent", "let ended: Signal")
 joined=manager.split("    public func joinConferenceCall(",1)[1]
-order(joined,"let historyLease = CallHistoryAdmissionLease(historyAdmission)", "guard historyLease.permits()", "historyAdmission: historyLease", "historyAdmission: intent.terminalHistoryAdmission", "call.invitePeer(peerId, isVideo: beginWithVideo, historyAdmission: intent.terminalHistoryAdmission)")
+order(joined,"let historyLease = CallHistoryAdmissionLease(historyAdmission, revocation: historyRevocation)", "guard historyLease.permits()", "historyAdmission: historyLease", "historyAdmission: intent.terminalHistoryAdmission", "call.invitePeer(peerId, isVideo: beginWithVideo, historyAdmission: intent.terminalHistoryAdmission)")
 order(gui, "let terminalHistoryAdmission: (() -> Bool)? = self.initialHistoryAdmission.map", "engine.calls.joinGroupCall(", "historyAdmission: terminalHistoryAdmission", "self.initialHistoryAdmission = nil")
 order(gui,"let invitationContext = PendingConferenceInvitationContext(", "historyAdmission: terminalHistoryAdmission")
 assert "inviteConferenceCallParticipant(reference: reference, peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission)" in gui
 assert "if historyAdmission?() != false { onError(mappedError) }" in gui
+assert 'authorization.boundSystemCallId' in private
+assert 'current.internalId == internalId' in late and 'self.currentCall === current' in late
+assert 'authorization?.claimHistoryEffect?() != false' in late
+assert 'registerHistoryRevocation' in late
+order(gui,"self.initialHistoryEffectAdmission?() != false", "self.didDispatchHistoryJoin = true")
+retire=part(gui,"func retireUndispatchedHistoryJoin()", "private func markAsCanBeRemoved()")
+assert "self.didDispatchHistoryJoin" in retire and "self.requestDisposable.set(nil)" in retire
+assert "leaveGroupCall" not in retire and "stopGroupCall" not in retire
+assert "self.currentGroupCallValue == .group(call)" in manager
 fixture=Path(__file__).with_name("fixture.swift.txt").read_text()
 fixture=fixture.replace("// @@INTENT",part(manager,"struct ForegroundCallIntentState {","private func callKitIntegrationIfEnabled("))
 fixture=fixture.replace("// @@PROTOCOL",protocol[protocol.index("public extension PresentationCallManager {"):])

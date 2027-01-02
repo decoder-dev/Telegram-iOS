@@ -188,12 +188,18 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
     }
     
     open func joinGroupCall(peerId: EnginePeer.Id, invite: String?, activeCall: EngineGroupCallDescription) {
+        self.joinGroupCall(peerId: peerId, invite: invite, activeCall: activeCall, historyAdmission: nil)
+    }
+
+    public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, activeCall: EngineGroupCallDescription, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission?.isCurrent() != false else { return }
         let context = self.context
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         
         self.view.endEditing(true)
         
         self.context.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: { [weak self] completion in
+            guard historyAdmission?.isCurrent() != false else { return }
             let currentAccountPeer = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
             |> mapToSignal { peer -> Signal<EnginePeer, NoError> in
                 if let peer {
@@ -222,59 +228,69 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
                     return
                 }
                 
-                let defaultJoinAsPeerId: EnginePeer.Id? = callJoinAsPeerId
-                                
-                if peers.count == 1, let peer = peers.first {
-                    completion(peer.peer.id)
-                } else {
-                    if let defaultJoinAsPeerId = defaultJoinAsPeerId {
-                        completion(defaultJoinAsPeerId)
+                let present: ([FoundPeer]) -> Void = { peers in
+                    guard !peers.isEmpty, historyAdmission?.isCurrent() != false else { return }
+                    let defaultJoinAsPeerId = callJoinAsPeerId.flatMap { id in peers.contains(where: { $0.peer.id == id }) ? id : nil }
+
+                    if peers.count == 1, let peer = peers.first {
+                        completion(peer.peer.id)
                     } else {
-                        let controller = ActionSheetController(presentationData: presentationData)
-                        let dismissAction: () -> Void = { [weak controller] in
-                            controller?.dismissAnimated()
-                        }
-                        
-                        var items: [ActionSheetItem] = []
-                        var isGroup = false
-                        for peer in peers {
-                            if case .legacyGroup = peer.peer {
-                                isGroup = true
-                                break
-                            } else if case let .channel(channel) = peer.peer, case .group = channel.info {
-                                isGroup = true
-                                break
+                        if let defaultJoinAsPeerId = defaultJoinAsPeerId {
+                            completion(defaultJoinAsPeerId)
+                        } else {
+                            let controller = ActionSheetController(presentationData: presentationData)
+                            let dismissAction: () -> Void = { [weak controller] in
+                                controller?.dismissAnimated()
                             }
-                        }
-                            
-                        items.append(VoiceChatAccountHeaderActionSheetItem(title: presentationData.strings.VoiceChat_SelectAccount, text: isGroup ? presentationData.strings.VoiceChat_DisplayAsInfoGroup : presentationData.strings.VoiceChat_DisplayAsInfo))
-                        for peer in peers {
-                            var subtitle: String?
-                            if peer.peer.id.namespace == Namespaces.Peer.CloudUser {
-                                subtitle = presentationData.strings.VoiceChat_PersonalAccount
-                            } else if let subscribers = peer.subscribers {
-                                if case let .channel(channel) = peer.peer, case .broadcast = channel.info {
-                                    subtitle = strongSelf.presentationData.strings.Conversation_StatusSubscribers(subscribers)
-                                } else {
-                                    subtitle = strongSelf.presentationData.strings.Conversation_StatusMembers(subscribers)
+
+                            var items: [ActionSheetItem] = []
+                            var isGroup = false
+                            for peer in peers {
+                                if case .legacyGroup = peer.peer {
+                                    isGroup = true
+                                    break
+                                } else if case let .channel(channel) = peer.peer, case .group = channel.info {
+                                    isGroup = true
+                                    break
                                 }
                             }
-                            
-                            items.append(VoiceChatPeerActionSheetItem(context: context, peer: peer.peer, title: peer.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), subtitle: subtitle ?? "", action: {
-                                dismissAction()
-                                completion(peer.peer.id)
-                            }))
+
+                            items.append(VoiceChatAccountHeaderActionSheetItem(title: presentationData.strings.VoiceChat_SelectAccount, text: isGroup ? presentationData.strings.VoiceChat_DisplayAsInfoGroup : presentationData.strings.VoiceChat_DisplayAsInfo))
+                            for peer in peers {
+                                var subtitle: String?
+                                if peer.peer.id.namespace == Namespaces.Peer.CloudUser {
+                                    subtitle = presentationData.strings.VoiceChat_PersonalAccount
+                                } else if let subscribers = peer.subscribers {
+                                    if case let .channel(channel) = peer.peer, case .broadcast = channel.info {
+                                        subtitle = strongSelf.presentationData.strings.Conversation_StatusSubscribers(subscribers)
+                                    } else {
+                                        subtitle = strongSelf.presentationData.strings.Conversation_StatusMembers(subscribers)
+                                    }
+                                }
+
+                                items.append(VoiceChatPeerActionSheetItem(context: context, peer: peer.peer, title: peer.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), subtitle: subtitle ?? "", action: {
+                                    dismissAction()
+                                    guard historyAdmission?.isCurrent() != false else { return }
+                                    completion(peer.peer.id)
+                                }))
+                            }
+
+                            controller.setItemGroups([
+                                ActionSheetItemGroup(items: items),
+                                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
+                            ])
+                            guard historyAdmission?.mount(controller) != false else { return }
+                            strongSelf.present(controller, in: .window(.root))
                         }
-                        
-                        controller.setItemGroups([
-                            ActionSheetItemGroup(items: items),
-                            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                        ])
-                        strongSelf.present(controller, in: .window(.root))
                     }
                 }
+                if let historyAdmission {
+                    historyAdmission.visibleJoinIdentities(context: context, ids: Set(peers.map { $0.peer.id })) { allowed in
+                        present(peers.filter { allowed.contains($0.peer.id) })
+                    }
+                } else { present(peers) }
             })
-        }, activeCall: activeCall)
+        }, activeCall: activeCall, historyAdmission: historyAdmission)
     }
     
     open func joinConferenceCall(message: EngineMessage) {

@@ -221,7 +221,9 @@ public func parseAppSpecificContactReference(_ value: String) -> EnginePeer.Id? 
         return nil
     }
     let idString = String(value[value.index(value.startIndex, offsetBy: phonebookLegacyAppProfilePrefix.count)...])
-    if let id = Int64(idString) {
+    // This string is untrusted native vCard data. Postbox.Id asserts on
+    // unrepresentable values (including Int64.min) in debug builds.
+    if let id = Int64(idString), id > 0, UInt64(id) < (UInt64(1) << 56) {
         return EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))
     }
     return nil

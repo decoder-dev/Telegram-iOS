@@ -444,8 +444,9 @@ public enum ClearCallHistoryError {
     case generic
 }
 
-func _internal_clearCallHistory(account: Account, forEveryone: Bool) -> Signal<Never, ClearCallHistoryError> {
+func _internal_clearCallHistory(account: Account, forEveryone: Bool, sourceAdmission: (() -> Bool)? = nil, transactionAdmission: ((Transaction) -> Bool)? = nil) -> Signal<Never, ClearCallHistoryError> {
     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
+        guard sourceAdmission?() != false, transactionAdmission?(transaction) != false else { return .complete() }
         var flags: Int32 = 0
         if forEveryone {
             flags |= 1 << 0
@@ -474,11 +475,16 @@ func _internal_clearCallHistory(account: Account, forEveryone: Bool) -> Signal<N
                 return .fail(true)
             }
         }
-        return (signal
+        let guarded = Signal<Void, Bool> { subscriber in
+            guard sourceAdmission?() != false else { subscriber.putError(false); return EmptyDisposable }
+            return signal.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+        return (guarded
         |> restart)
         |> `catch` { success -> Signal<Void, NoError> in
             if success {
                 return account.postbox.transaction { transaction -> Void in
+                    guard sourceAdmission?() != false, transactionAdmission?(transaction) != false else { return }
                     transaction.removeAllMessagesWithGlobalTag(tag: GlobalMessageTags.Calls)
                 }
             } else {

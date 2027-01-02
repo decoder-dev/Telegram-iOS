@@ -194,6 +194,10 @@ public final class CallListController: TelegramBaseController {
     }
     
     deinit {
+        let remaining = self.archiveCallDestinations
+        Queue.mainQueue().async {
+            for (reference, _) in remaining { if let destination = reference.value { Self.retireCallDestination(destination) } }
+        }
         self.createActionDisposable.dispose()
         self.presentationDataDisposable?.dispose()
         self.peerViewDisposable.dispose()
@@ -243,7 +247,7 @@ public final class CallListController: TelegramBaseController {
         }
     }
 
-    private func createGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, completion: (() -> Void)? = nil) {
+    private func createGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, admission: CallHistoryRouteAdmission? = nil, completion: (() -> Void)? = nil) {
         self.view.window?.endEditing(true)
         
         guard !self.presentAccountFrozenInfoIfNeeded() else {
@@ -254,15 +258,15 @@ public final class CallListController: TelegramBaseController {
         }
         
         guard let manager = self.context.sharedContext.callManager else { return }
-        let stillConsented = manager.replacementConsent(context: self.context)
+        let stillConsented = manager.replacementConsent(context: self.context, historyAdmission: admission?.isCurrent)
         manager.performWithReadyCallPolicy(context: self.context) { [weak self] manager in
-            guard let self, stillConsented(), self.createConferenceCallDisposable == nil,
-                  let claimed = manager.claimConferenceCreation(context: self.context, stillConsented: stillConsented) else { return }
-            self.createAuthorizedGroupCall(peerIds: peerIds, isVideo: isVideo, stillConsented: claimed, completion: completion)
+            guard let self, admission?.isCurrent() != false, stillConsented(), self.createConferenceCallDisposable == nil,
+                  let claimed = manager.claimConferenceCreation(context: self.context, stillConsented: stillConsented, historyAdmission: admission?.isCurrent) else { return }
+            self.createAuthorizedGroupCall(peerIds: peerIds, isVideo: isVideo, stillConsented: claimed, admission: admission, completion: completion)
         }
     }
 
-    private func createAuthorizedGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, stillConsented: @escaping () -> Bool, completion: (() -> Void)?) {
+    private func createAuthorizedGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, stillConsented: @escaping () -> Bool, admission: CallHistoryRouteAdmission?, completion: (() -> Void)?) {
         guard stillConsented(), self.createConferenceCallDisposable == nil else { return }
         let requestId = UUID()
         var cancelImpl: (() -> Void)?
@@ -330,6 +334,8 @@ public final class CallListController: TelegramBaseController {
                         invitePeerIds: peerIds,
                         endCurrentIfAny: true,
                         unmuteByDefault: true,
+                        historyAdmission: admission?.isCurrent,
+                        historyRevocation: admission?.revocation,
                         onAdmitted: { [weak self] in
                             guard self != nil else { return }
                             completion?()
@@ -383,38 +389,40 @@ public final class CallListController: TelegramBaseController {
     }
     
     override public func loadDisplayNode() {
-        self.displayNode = CallListControllerNode(controller: self, context: self.context, mode: self.mode, presentationData: self.presentationData, call: { [weak self] message in
-            guard let self else {
+        self.displayNode = CallListControllerNode(controller: self, context: self.context, mode: self.mode, presentationData: self.presentationData, call: { [weak self] message, stillAllowed in
+            guard let self, stillAllowed() else {
                 return
             }
             
             for media in message.media {
                 if let action = media as? TelegramMediaAction {
                     if case let .phoneCall(_, _, _, isVideo) = action.action {
-                        self.call(message.id.peerId, isVideo: isVideo)
+                        self.call(message.id.peerId, isVideo: isVideo, admission: self.historyAdmission(stillAllowed))
                     } else if case .conferenceCall = action.action {
-                        self.openGroupCall(message: message)
+                        self.openGroupCall(message: message, stillAllowed: stillAllowed)
                     }
                 }
             }
-        }, joinGroupCall: { [weak self] peerId, activeCall in
-            if let self {
+        }, joinGroupCall: { [weak self] peerId, activeCall, stillAllowed in
+            if let self, stillAllowed() {
                 guard !self.presentAccountFrozenInfoIfNeeded() else {
                     return
                 }
-                self.joinGroupCall(peerId: peerId, invite: nil, activeCall: activeCall)
+                self.joinGroupCall(peerId: peerId, invite: nil, activeCall: activeCall, historyAdmission: self.historyAdmission(stillAllowed))
             }
-        }, openInfo: { [weak self] peerId, messages in
-            if let strongSelf = self {
+        }, openInfo: { [weak self] peerId, messages, stillAllowed in
+            if let strongSelf = self, stillAllowed() {
+                let admission = strongSelf.historyAdmission(stillAllowed)
                 let _ = (strongSelf.context.engine.data.get(
                     TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                 )
                 |> deliverOnMainQueue).startStandalone(next: { peer in
-                    if let strongSelf = self, let peer = peer {
+                    if let strongSelf = self, let peer = peer, stillAllowed() {
                         ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peerId, present: { [weak strongSelf] controller in
+                            guard admission.mount(controller) else { return }
                             strongSelf?.present(controller, in: .window(.root))
                         }, completion: { [weak strongSelf] result in
-                            guard let strongSelf else {
+                            guard let strongSelf, stillAllowed() else {
                                 return
                             }
                             switch result {
@@ -424,7 +432,9 @@ public final class CallListController: TelegramBaseController {
                                 break
                             }
                             Task { @MainActor in
+                                guard stillAllowed() else { return }
                                 strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .calls(messages: messages), avatarInitiallyExpanded: false, fromChat: false, source: strongSelf) { controller in
+                                    guard admission.mount(controller) else { return }
                                     (strongSelf.navigationController as? NavigationController)?.pushViewController(controller)
                                 }
                             }
@@ -554,14 +564,18 @@ public final class CallListController: TelegramBaseController {
     }
     
     @objc private func deleteAllPressed(buttonNode: DeleteAllButtonNode) {
+        guard let stillAllowed = self.controllerNode.archiveUnrestrictedValidation(), let source = self.controllerNode.archiveUnrestrictedSourceValidation() else { return }
         var items: [ContextMenuItem] = []
         
         let beginClear: (Bool) -> Void = { [weak self] forEveryone in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, stillAllowed() else {
                 return
             }
             
-            var signal = strongSelf.context.engine.messages.clearCallHistory(forEveryone: forEveryone)
+            let account = strongSelf.context.account
+            var signal = strongSelf.context.engine.messages.clearCallHistory(forEveryone: forEveryone, sourceAdmission: source, transactionAdmission: { transaction in
+                archiveCandidateAllowsCallEffect(transaction: transaction, accountId: account.id.int64, accountPeerId: account.peerId, recipients: nil)
+            })
             
             var cancelImpl: (() -> Void)?
             let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
@@ -689,28 +703,34 @@ public final class CallListController: TelegramBaseController {
             
             let isVideo = controller?.isCallVideoOptionSelected ?? false
 
-            if peerIds.count == 1 {
-                controller?.dismiss()
-                self.call(peerIds[0], isVideo: isVideo, began: { [weak self] in
-                    if let strongSelf = self {
-                        let _ = (strongSelf.context.sharedContext.hasOngoingCall.get()
-                        |> filter { $0 }
-                        |> timeout(1.0, queue: Queue.mainQueue(), alternate: .single(true))
-                        |> delay(0.5, queue: Queue.mainQueue())
-                        |> take(1)
-                        |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
-                            if let _ = self, let controller = controller, let navigationController = controller.navigationController as? NavigationController {
-                                if navigationController.viewControllers.last === controller {
-                                    let _ = navigationController.popViewController(animated: true)
-                                }
-                            }
-                        })
-                    }
-                })
-            } else {
-                self.createGroupCall(peerIds: peerIds, isVideo: isVideo, completion: {
+            guard peerIds.count == rawPeerIds.count, let provider = controller as? CallHistoryPickerSnapshot,
+                  let selection = provider.callHistorySelectionValidation() else { controller?.dismiss(); return }
+            let origin = self.historyAdmission({ true }, pickerOrigin: true)
+            origin.confirmRecipients(context: self.context, ids: peerIds, pickerIsCurrent: selection) { [weak self, weak controller] admitted in
+                guard let self, let admitted, admitted.isCurrent() else { controller?.dismiss(); return }
+                if peerIds.count == 1 {
                     controller?.dismiss()
-                })
+                    self.call(peerIds[0], isVideo: isVideo, admission: admitted, began: { [weak self] in
+                        if let strongSelf = self {
+                            let _ = (strongSelf.context.sharedContext.hasOngoingCall.get()
+                            |> filter { $0 }
+                            |> timeout(1.0, queue: Queue.mainQueue(), alternate: .single(true))
+                            |> delay(0.5, queue: Queue.mainQueue())
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                                if let _ = self, let controller = controller, let navigationController = controller.navigationController as? NavigationController {
+                                    if navigationController.viewControllers.last === controller {
+                                        let _ = navigationController.popViewController(animated: true)
+                                    }
+                                }
+                            })
+                        }
+                    })
+                } else {
+                    self.createGroupCall(peerIds: peerIds, isVideo: isVideo, admission: admitted, completion: {
+                        controller?.dismiss()
+                    })
+                }
             }
         })
     }
@@ -732,10 +752,63 @@ public final class CallListController: TelegramBaseController {
         return false
     }
     
+    private let archiveCallScopeChanges = ValuePipe<Void>()
+    private var archiveCallDestinations: [(Weak<ViewController>, () -> Bool)] = []
+    private func historyAdmission(_ validate: @escaping () -> Bool, pickerOrigin: Bool = false) -> CallHistoryRouteAdmission {
+        // A new-call picker has no history row; its independently confirmed recipients
+        // acquire a fresh source gate before any use. A history row may never use that path.
+        let source: () -> Bool = pickerOrigin ? { true } : (self.controllerNode.archiveRenderedSourceValidation() ?? { false })
+        let changes = self.archiveCallScopeChanges
+        return CallHistoryRouteAdmission(isCurrent: validate, sourceIsCurrent: source, changes: changes.signal(), register: { [weak self] controller, current in
+            guard let self else { return }
+            self.archiveCallDestinations.removeAll { $0.0.value == nil }
+            self.archiveCallDestinations.append((Weak(controller), current))
+        }, refresh: { [weak self] in
+            if let self { self.retireInvalidCallDestinations() } else { changes.putNext(()) }
+        })
+    }
+    func retireInvalidCallDestinations() {
+        self.archiveCallScopeChanges.putNext(())
+        let previous = self.archiveCallDestinations
+        self.archiveCallDestinations.removeAll()
+        for (reference, current) in previous {
+            guard let controller = reference.value else { continue }
+            if current() { self.archiveCallDestinations.append((reference, current)); continue }
+            Self.retireCallDestination(controller)
+        }
+    }
+    private static func retireCallDestination(_ controller: ViewController) {
+        controller.displayNode.isHidden = true
+        controller.displayNode.isUserInteractionEnabled = false
+        controller.displayNode.accessibilityElementsHidden = true
+        controller.view.isHidden = true
+        controller.view.accessibilityElementsHidden = true
+        if let navigation = controller.navigationController as? NavigationController, navigation.viewControllers.contains(where: { $0 === controller }) {
+            navigation.filterController(controller, animated: false)
+        } else {
+            controller.dismiss(animated: false)
+        }
+    }
+
+    private var archiveBulkAvailable = false
+    private weak var archiveBulkItem: UIBarButtonItem?
+    private weak var archiveBulkNode: DeleteAllButtonNode?
+    func setArchiveBulkAvailable(_ value: Bool) {
+        self.retireInvalidCallDestinations()
+        self.archiveBulkAvailable = value
+        self.archiveBulkItem?.isEnabled = value
+        self.archiveBulkNode?.isUserInteractionEnabled = value
+        self.archiveBulkNode?.accessibilityElementsHidden = !value
+        self.archiveBulkNode?.alpha = value ? 1.0 : 0.4
+    }
+
     /// The "Delete All" node is hosted as is; the item carries its text for VoiceOver.
     private func deleteAllBarButtonItem(_ buttonNode: DeleteAllButtonNode) -> UIBarButtonItem? {
         let item = UIBarButtonItem(customDisplayNode: buttonNode)
         item?.accessibilityLabel = self.presentationData.strings.CallList_DeleteAll
+        self.archiveBulkItem = item
+        self.archiveBulkNode = buttonNode
+        self.setArchiveBulkAvailable(self.archiveBulkAvailable)
         return item
     }
     
@@ -801,7 +874,7 @@ public final class CallListController: TelegramBaseController {
         self.controllerNode.updateSideColumn(region: self.currentSideColumn, isHidden: false, transition: .animated(duration: 0.3, curve: .easeInOut))
     }
     
-    private func call(_ peerId: EnginePeer.Id, isVideo: Bool, began: (() -> Void)? = nil) {
+    private func call(_ peerId: EnginePeer.Id, isVideo: Bool, admission: CallHistoryRouteAdmission? = nil, began: (() -> Void)? = nil) {
         guard !self.presentAccountFrozenInfoIfNeeded() else {
             return
         }
@@ -809,27 +882,30 @@ public final class CallListController: TelegramBaseController {
         |> take(1)
         |> deliverOnMainQueue).startStrict(next: { [weak self] view in
             if let strongSelf = self {
-                guard let peer = peerViewMainPeer(view) else {
+                guard admission?.isCurrent() != false, let peer = peerViewMainPeer(view) else {
                     return
                 }
                 
                 if let cachedUserData = view.cachedData as? CachedUserData, cachedUserData.callsPrivate {
-                    strongSelf.push(strongSelf.context.sharedContext.makeSendInviteLinkScreen(context: strongSelf.context, subject: .groupCall(.create), peers: [TelegramForbiddenInvitePeer(
+                    let controller = strongSelf.context.sharedContext.makeSendInviteLinkScreen(context: strongSelf.context, subject: .groupCall(.create), peers: [TelegramForbiddenInvitePeer(
                         peer: EnginePeer(peer),
                         canInviteWithPremium: false,
                         premiumRequiredToContact: false
-                    )], theme: strongSelf.presentationData.theme))
+                    )], theme: strongSelf.presentationData.theme)
+                    guard admission?.mountInvite(controller) != false else { return }
+                    strongSelf.push(controller)
                     return
                 }
                 
-                strongSelf.context.requestCall(peerId: peerId, isVideo: isVideo, completion: {
+                strongSelf.context.requestCall(peerId: peerId, isVideo: isVideo, historyAdmission: admission, completion: {
                     began?()
                 })
             }
         }))
     }
     
-    private func openGroupCall(message: EngineMessage) {
+    private func openGroupCall(message: EngineMessage, stillAllowed: @escaping () -> Bool) {
+        guard stillAllowed() else { return }
         var action: TelegramMediaAction?
         for media in message.media {
             if let media = media as? TelegramMediaAction {
@@ -849,27 +925,27 @@ public final class CallListController: TelegramBaseController {
         let signal = self.context.engine.peers.joinCallInvitationInformation(messageId: message.id)
         let _ = (signal
         |> deliverOnMainQueue).startStandalone(next: { [weak self] resolvedCallLink in
-            guard let self else {
+            guard let self, stillAllowed() else {
                 return
             }
             
             let _ = (self.context.engine.calls.getGroupCallPersistentSettings(callId: resolvedCallLink.id)
             |> deliverOnMainQueue).startStandalone(next: { [weak self] value in
-                guard let self else {
+                guard let self, stillAllowed() else {
                     return
                 }
                 
                 let value: PresentationGroupCallPersistentSettings = value?.get(PresentationGroupCallPersistentSettings.self) ?? PresentationGroupCallPersistentSettings.default
                 
-                self.context.joinConferenceCall(call: resolvedCallLink, isVideo: conferenceCall.flags.contains(.isVideo), unmuteByDefault: value.isMicrophoneEnabledByDefault)
+                self.context.joinConferenceCall(call: resolvedCallLink, isVideo: conferenceCall.flags.contains(.isVideo), unmuteByDefault: value.isMicrophoneEnabledByDefault, historyAdmission: self.historyAdmission(stillAllowed))
             })
         }, error: { [weak self] error in
-            guard let self else {
+            guard let self, stillAllowed() else {
                 return
             }
             switch error {
             case .doesNotExist:
-                self.context.sharedContext.openCreateGroupCallUI(context: self.context, peerIds: conferenceCall.otherParticipants, parentController: self)
+                self.context.sharedContext.openCreateGroupCallUI(context: self.context, peerIds: conferenceCall.otherParticipants, parentController: self, historyAdmission: self.historyAdmission(stillAllowed))
             default:
                 let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
                 self.present(textAlertController(context: self.context, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))

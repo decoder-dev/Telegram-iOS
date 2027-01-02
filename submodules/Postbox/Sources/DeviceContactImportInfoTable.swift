@@ -44,3 +44,28 @@ final class DeviceContactImportInfoTable: Table {
         })
     }
 }
+
+// Watches only exact candidate keys. A contact-sync transaction may replace or
+// delete an alias without any change to the device Contacts store notification.
+final class MutableDeviceContactImportInfoView: MutablePostboxView {
+    private let identifiers: Set<ValueBoxKey>
+    fileprivate var values: [ValueBoxKey: PostboxCoding] = [:]
+    init(postbox: PostboxImpl, identifiers: Set<ValueBoxKey>) {
+        self.identifiers = identifiers
+        for id in identifiers { self.values[id] = postbox.deviceContactImportInfoTable.get(id) }
+    }
+    func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
+        let changed = self.identifiers.intersection(transaction.changedDeviceContactImportIdentifiers)
+        for id in changed { self.values[id] = postbox.deviceContactImportInfoTable.get(id) }
+        return !changed.isEmpty
+    }
+    func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
+        for id in self.identifiers { self.values[id] = postbox.deviceContactImportInfoTable.get(id) }
+        return true
+    }
+    func immutableView() -> PostboxView { return DeviceContactImportInfoView(self) }
+}
+public final class DeviceContactImportInfoView: PostboxView {
+    public let values: [ValueBoxKey: PostboxCoding]
+    fileprivate init(_ source: MutableDeviceContactImportInfoView) { self.values = source.values }
+}

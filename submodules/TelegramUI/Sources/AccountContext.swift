@@ -920,12 +920,17 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription) {
-        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
-            self?.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, activeCall: activeCall)
+        self.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, activeCall: activeCall, historyAdmission: nil)
+    }
+
+    public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission?.isCurrent() != false else { return }
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, historyAdmission: historyAdmission?.isCurrent, { [weak self] in
+            self?.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, activeCall: activeCall, historyAdmission: historyAdmission)
         }) == true { return }
-        let callResult = self.sharedContext.callManager?.joinGroupCall(context: self, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: false)
+        let callResult = self.sharedContext.callManager?.joinGroupCall(context: self, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: false, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation)
         if let callResult = callResult, case let .alreadyInProgress(currentCallType) = callResult {
-            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self, historyAdmission: historyAdmission?.isCurrent) else { return }
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
                 self.sharedContext.navigateToCurrentCall()
             } else {
@@ -946,14 +951,14 @@ public final class AccountContextImpl: AccountContext {
                 
                 let _ = (dataInput
                 |> deliverOnMainQueue).start(next: { [weak self] peer, current in
-                    guard let strongSelf = self else {
+                    guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                         return
                     }
                     guard let peer = peer else {
                         return
                     }
                     let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                    if let current = current {
+                    if let current = current, historyAdmission == nil {
                         switch current {
                         case .channel, .legacyGroup:
                             let title: String
@@ -966,13 +971,13 @@ public final class AccountContextImpl: AccountContext {
                                 text = presentationData.strings.Call_VoiceChatInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
                             }
 
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
+                            strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                                guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                                     return
                                 }
                                 guard stillConsented() else { return }
-                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
-                            })]), on: .root)
+                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation)
+                            })]), historyAdmission: historyAdmission)
                         default:
                             let text: String
                             if case let .channel(channel) = peer, case .broadcast = channel.info {
@@ -980,17 +985,17 @@ public final class AccountContextImpl: AccountContext {
                             } else {
                                 text = presentationData.strings.Call_CallInProgressVoiceChatMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
                             }
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
+                            strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                                guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                                     return
                                 }
                                 guard stillConsented() else { return }
-                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
-                            })]), on: .root)
+                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation)
+                            })]), historyAdmission: historyAdmission)
                         }
                     } else {
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        })]), on: .root)
+                        strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                        })]), historyAdmission: historyAdmission)
                     }
                 })
             }
@@ -998,8 +1003,13 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool) {
-        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
-            self?.joinConferenceCall(call: call, isVideo: isVideo, unmuteByDefault: unmuteByDefault)
+        self.joinConferenceCall(call: call, isVideo: isVideo, unmuteByDefault: unmuteByDefault, historyAdmission: nil)
+    }
+
+    public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission?.isCurrent() != false else { return }
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, historyAdmission: historyAdmission?.isCurrent, { [weak self] in
+            self?.joinConferenceCall(call: call, isVideo: isVideo, unmuteByDefault: unmuteByDefault, historyAdmission: historyAdmission)
         }) == true { return }
         guard let callManager = self.sharedContext.callManager else {
             return
@@ -1018,10 +1028,13 @@ public final class AccountContextImpl: AccountContext {
             beginWithVideo: isVideo,
             invitePeerIds: [],
             endCurrentIfAny: false,
-            unmuteByDefault: unmuteByDefault
+            unmuteByDefault: unmuteByDefault,
+            historyAdmission: historyAdmission?.isCurrent,
+            historyRevocation: historyAdmission?.revocation,
+            onAdmitted: nil
         )
         if case let .alreadyInProgress(currentCallType) = result {
-            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self, historyAdmission: historyAdmission?.isCurrent) else { return }
             let dataInput: Signal<EnginePeer?, NoError>
             if case let .peer(currentPeerId) = currentCallType, let currentPeerId {
                 dataInput = self.engine.data.get(
@@ -1033,11 +1046,11 @@ public final class AccountContextImpl: AccountContext {
             
             let _ = (dataInput
             |> deliverOnMainQueue).start(next: { [weak self] current in
-                guard let strongSelf = self else {
+                guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                     return
                 }
                 let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                if let current = current {
+                if let current = current, historyAdmission == nil {
                     switch current {
                     case .channel, .legacyGroup:
                         let title: String
@@ -1050,8 +1063,8 @@ public final class AccountContextImpl: AccountContext {
                             text = presentationData.strings.Call_VoiceChatInProgressConferenceMessage(current.compactDisplayTitle).string
                         }
 
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                            guard let self else {
+                        strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                            guard let self, historyAdmission?.isCurrent() != false else {
                                 return
                             }
                             guard stillConsented() else { return }
@@ -1069,14 +1082,17 @@ public final class AccountContextImpl: AccountContext {
                                 beginWithVideo: isVideo,
                                 invitePeerIds: [],
                                 endCurrentIfAny: true,
-                                unmuteByDefault: unmuteByDefault
+                                unmuteByDefault: unmuteByDefault,
+                                historyAdmission: historyAdmission?.isCurrent,
+                                historyRevocation: historyAdmission?.revocation,
+                                onAdmitted: nil
                             )
-                        })]), on: .root)
+                        })]), historyAdmission: historyAdmission)
                     default:
                         let text: String
                         text = presentationData.strings.Call_VoiceChatInProgressConferenceMessage(current.compactDisplayTitle).string
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                            guard let self else {
+                        strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                            guard let self, historyAdmission?.isCurrent() != false else {
                                 return
                             }
                             guard stillConsented() else { return }
@@ -1094,15 +1110,18 @@ public final class AccountContextImpl: AccountContext {
                                 beginWithVideo: isVideo,
                                 invitePeerIds: [],
                                 endCurrentIfAny: true,
-                                unmuteByDefault: unmuteByDefault
+                                unmuteByDefault: unmuteByDefault,
+                                historyAdmission: historyAdmission?.isCurrent,
+                                historyRevocation: historyAdmission?.revocation,
+                                onAdmitted: nil
                             )
-                        })]), on: .root)
+                        })]), historyAdmission: historyAdmission)
                     }
                 } else if case .peer = currentCallType {
                     let text: String
                     text = presentationData.strings.Call_AlertMoveToConference
-                    strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        guard let self else {
+                    strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                        guard let self, historyAdmission?.isCurrent() != false else {
                             return
                         }
                         guard stillConsented() else { return }
@@ -1120,55 +1139,64 @@ public final class AccountContextImpl: AccountContext {
                             beginWithVideo: isVideo,
                             invitePeerIds: [],
                             endCurrentIfAny: true,
-                            unmuteByDefault: unmuteByDefault
+                            unmuteByDefault: unmuteByDefault,
+                            historyAdmission: historyAdmission?.isCurrent,
+                            historyRevocation: historyAdmission?.revocation,
+                            onAdmitted: nil
                         )
-                    })]), on: .root)
+                    })]), historyAdmission: historyAdmission)
                 } else {
-                    strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                    })]), on: .root)
+                    strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                    })]), historyAdmission: historyAdmission)
                 }
             })
         }
     }
     
     public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
+        self.requestCall(peerId: peerId, isVideo: isVideo, historyAdmission: nil, completion: completion)
+    }
+
+    public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, completion: @escaping () -> Void) {
+        guard historyAdmission?.isCurrent() != false else { return }
         Logger.shared.log("CallTap", "requestCall peer=\(peerId.toInt64()) video=\(isVideo) confirm=\(self.sharedContext.immediateForkExtrasSettings.confirmBeforeCall)")
         // callManager.requestCall(...) below already dials — a confirmation needs to happen
         // before this function's existing body runs at all, not partway through it.
         if self.sharedContext.immediateForkExtrasSettings.confirmBeforeCall {
             let _ = (self.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
             |> deliverOnMainQueue).start(next: { [weak self] peer in
-                guard let strongSelf = self, let peer else {
+                guard let strongSelf = self, historyAdmission?.isCurrent() != false, let peer else {
                     return
                 }
                 let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: nil, text: ForkPresentationLanguage.prefersRussianStrings ? "Позвонить: «\(peer.compactDisplayTitle)»?" : "Call \(peer.compactDisplayTitle)?", actions: [
+                strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: nil, text: ForkPresentationLanguage.prefersRussianStrings ? "Позвонить: «\(peer.compactDisplayTitle)»?" : "Call \(peer.compactDisplayTitle)?", actions: [
                     TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                        guard let strongSelf = self else {
+                        guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                             return
                         }
-                        strongSelf.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+                        strongSelf.performRequestCall(peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission, completion: completion)
                     })
-                ]), on: .root)
+                ]), historyAdmission: historyAdmission)
             })
         } else {
-            self.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+            self.performRequestCall(peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission, completion: completion)
         }
     }
 
-    private func performRequestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
-        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
-            self?.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+    private func performRequestCall(peerId: EnginePeer.Id, isVideo: Bool, historyAdmission: CallHistoryRouteAdmission?, completion: @escaping () -> Void) {
+        guard historyAdmission?.isCurrent() != false else { return }
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, historyAdmission: historyAdmission?.isCurrent, { [weak self] in
+            self?.performRequestCall(peerId: peerId, isVideo: isVideo, historyAdmission: historyAdmission, completion: completion)
         }) == true { return }
-        guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
+        guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation) else {
             Logger.shared.log("CallTap", "performRequestCall: no call manager")
             return
         }
         Logger.shared.log("CallTap", "performRequestCall: manager answered \(callResult)")
         
         if case let .alreadyInProgress(currentCallType) = callResult {
-            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self, historyAdmission: historyAdmission?.isCurrent) else { return }
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
                 completion()
                 self.sharedContext.navigateToCurrentCall()
@@ -1190,14 +1218,14 @@ public final class AccountContextImpl: AccountContext {
                 
                 let _ = (dataInput
                 |> deliverOnMainQueue).start(next: { [weak self] peer, current in
-                    guard let strongSelf = self else {
+                    guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                         return
                     }
                     guard let peer = peer else {
                         return
                     }
                     let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                    if let current = current {
+                    if let current = current, historyAdmission == nil {
                         switch current {
                         case .channel, .legacyGroup:
                             let text: String
@@ -1206,29 +1234,29 @@ public final class AccountContextImpl: AccountContext {
                             } else {
                                 text = presentationData.strings.Call_VoiceChatInProgressCallMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
                             }
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_VoiceChatInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
+                            strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_VoiceChatInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                                guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                                     return
                                 }
                                 guard stillConsented() else { return }
-                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true),
+                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation),
                                       case .requested = result else { return }
                                 completion()
-                            })]), on: .root)
+                            })]), historyAdmission: historyAdmission)
                         default:
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_CallInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
+                            strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_CallInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                                guard let strongSelf = self, historyAdmission?.isCurrent() != false else {
                                     return
                                 }
                                 guard stillConsented() else { return }
-                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true),
+                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true, historyAdmission: historyAdmission?.isCurrent, historyRevocation: historyAdmission?.revocation),
                                       case .requested = result else { return }
                                 completion()
-                            })]), on: .root)
+                            })]), historyAdmission: historyAdmission)
                         }
                     } else if let strongSelf = self {
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        })]), on: .root)
+                        strongSelf.presentHistoryCallAlert(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
+                        })]), historyAdmission: historyAdmission)
                     }
                 })
             }
@@ -1237,6 +1265,11 @@ public final class AccountContextImpl: AccountContext {
         }
     }
     
+    private func presentHistoryCallAlert(_ controller: ViewController, historyAdmission: CallHistoryRouteAdmission?) {
+        guard historyAdmission?.mount(controller) != false else { return }
+        self.sharedContext.mainWindow?.present(controller, on: .root)
+    }
+
     public func getAppConfigValue(_ key: String) -> Any? {
         if let data = self.currentAppConfiguration.with({ $0 }).data, let value = data[key] {
             return value

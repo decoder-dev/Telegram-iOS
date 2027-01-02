@@ -854,6 +854,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     // Only the initial join retains a history-row receipt; established calls
     // reconnect normally regardless of later history rendering or navigation.
     private var initialHistoryAdmission: (() -> Bool)?
+    private var initialHistoryEffectAdmission: (() -> Bool)?
+    private var didDispatchHistoryJoin = false
     private let beginWithVideo: Bool
     
     private let conferenceSourceId: CallSessionInternalId?
@@ -909,10 +911,12 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         unmuteByDefault: Bool? = nil,
         isRtmpStream: Bool = false,
         admittedRoute: CallMediaProxyRoute? = nil,
-        historyAdmission: (() -> Bool)? = nil
+        historyAdmission: (() -> Bool)? = nil,
+        historyEffectAdmission: (() -> Bool)? = nil
     ) {
         guard historyAdmission?() != false else { return nil }
         self.initialHistoryAdmission = historyAdmission
+        self.initialHistoryEffectAdmission = historyEffectAdmission
         let route = accountContext.sharedContext.callManager?.resolvedCallProxyRoute() ?? .unavailable
         guard case let .allowed(callProxy) = route, admittedRoute == nil || admittedRoute == route,
               !(isRtmpStream && callProxy != nil) else {
@@ -2175,8 +2179,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 let terminalHistoryAdmission: (() -> Bool)? = self.initialHistoryAdmission.map { _ in
                     return { [weak self] in
                         guard let self else { return false }
-                        return self.initialHistoryAdmission?() != false
-                            && self.accountContext.sharedContext.callManager?.resolvedCallProxyRoute() == self.callProxyRoute
+                        guard self.initialHistoryAdmission?() != false,
+                              self.accountContext.sharedContext.callManager?.resolvedCallProxyRoute() == self.callProxyRoute,
+                              self.initialHistoryEffectAdmission?() != false else { return false }
+                        self.didDispatchHistoryJoin = true
+                        return true
                     }
                 }
                 self.requestDisposable.set((self.accountContext.engine.calls.joinGroupCall(
@@ -2200,6 +2207,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     guard self.admitOriginalMediaRoute() else { return }
                     // This operation was already admitted at its RPC subscription.
                     self.initialHistoryAdmission = nil
+                    self.initialHistoryEffectAdmission = nil
                     // A normal voice chat may negotiate a listener/broadcast mode after
                     // joining. Its parts are fetched by TelegramEngine, not the call socket
                     // factory. It must not become an alternate path for protected media.
@@ -3092,6 +3100,20 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.beginTone(tone: .custom(name: name, loopCount: 1))
     }
     
+    /// No leave RPC: the approved history row disappeared before we actually
+    /// sent the first join. Tear down only this pending local presentation.
+    @discardableResult func retireUndispatchedHistoryJoin() -> Bool {
+        guard self.initialHistoryAdmission != nil, !self.didDispatchHistoryJoin else { return false }
+        self.initialHistoryAdmission = { false }
+        self.initialHistoryEffectAdmission = { false }
+        self.leaving = true
+        self.requestDisposable.set(nil)
+        self.joinDisposable.set(nil)
+        self.networkStateDisposable.set(nil)
+        self.markAsCanBeRemoved()
+        return true
+    }
+
     private func markAsCanBeRemoved() {
         if self.markedAsCanBeRemoved {
             return

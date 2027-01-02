@@ -13,6 +13,33 @@ public final class EngineContactList {
 
 public extension TelegramEngine.EngineData.Item {
     enum Contacts {
+        public enum DevicePhoneMatch: Equatable {
+            case unknown, unmatched, peer(EnginePeer.Id)
+        }
+        /// Account-local last import keyed by CNPhoneNumber.stringValue exactly as
+        /// imported. Never phone resolution over the network, never enumerate the table.
+        public struct DevicePhoneMatches: TelegramEngineDataItem, PostboxViewDataItem {
+            public typealias Result = [String: DevicePhoneMatch]
+            private let numbers: [String: ValueBoxKey]
+            public init(_ rawNumbers: Set<String>) {
+                self.numbers = Dictionary(uniqueKeysWithValues: rawNumbers.map { number in
+                    (number, TelegramDeviceContactImportIdentifier.phoneNumber(DeviceContactNormalizedPhoneNumber(rawValue: number)).key)
+                })
+            }
+            var key: PostboxViewKey { return .deviceContactImportIdentifiers(Set(self.numbers.values)) }
+            func extract(view: PostboxView) -> Result {
+                guard let view = view as? DeviceContactImportInfoView else { return [:] }
+                var result: Result = [:]
+                for (raw, key) in self.numbers {
+                    if let data = view.values[key] as? TelegramDeviceContactImportedData, case let .imported(_, _, id) = data {
+                        if let id { result[raw] = id.namespace == Namespaces.Peer.CloudUser && id.id._internalGetInt64Value() > 0 ? .peer(id) : .unknown }
+                        else { result[raw] = .unmatched }
+                    } else { result[raw] = .unknown }
+                }
+                return result
+            }
+        }
+
         public struct List: TelegramEngineDataItem, PostboxViewDataItem {
             public typealias Result = EngineContactList
 

@@ -13,6 +13,7 @@ public protocol DeviceContactDataManager: AnyObject {
     func basicDataForNormalizedPhoneNumber(_ normalizedNumber: DeviceContactNormalizedPhoneNumber) -> Signal<[(DeviceContactStableId, DeviceContactBasicData)], NoError>
     func extendedData(stableId: DeviceContactStableId) -> Signal<DeviceContactExtendedData?, NoError>
     func importable() -> Signal<[DeviceContactNormalizedPhoneNumber: ImportableDeviceContactData], NoError>
+    func archiveCandidateContacts(for stableIds: Set<DeviceContactStableId>) -> Signal<ArchiveCandidateCardEvidence, NoError>
     func appSpecificReferences() -> Signal<[EnginePeer.Id: DeviceContactBasicDataWithReference], NoError>
     func search(query: String) -> Signal<[DeviceContactStableId: (DeviceContactBasicData, EnginePeer.Id?)], NoError>
     func appendContactData(_ contactData: DeviceContactExtendedData, to stableId: DeviceContactStableId) -> Signal<DeviceContactExtendedData?, NoError>
