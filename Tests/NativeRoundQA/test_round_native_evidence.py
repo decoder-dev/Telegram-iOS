@@ -95,6 +95,8 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("--overrideBazelVersion",command)
         self.assertNotIn("--testFilter=", " ".join(command))
         self.assertIn("--cache_test_results=no"," ".join(command))
+        self.assertIn("--codesigningInformationPath=build-system/fake-codesigning",command)
+        self.assertNotIn("--disableProvisioningProfiles",command)
         self.assertIn("--local_test_jobs=1"," ".join(command))
         self.assertIn("--flaky_test_attempts=1"," ".join(command))
         self.assertIn("--test_sharding_strategy=disabled"," ".join(command))

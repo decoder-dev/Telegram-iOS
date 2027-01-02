@@ -57,7 +57,8 @@ EXISTING = {
 } | {"signature-unit": "bananagram-signature-native-unit"}
 
 FLAGS = ("--test_output=all", "--cache_test_results=no", "--local_test_jobs=1",
-         "--runs_per_test=1", "--flaky_test_attempts=1", "--test_sharding_strategy=disabled")
+         "--runs_per_test=1", "--flaky_test_attempts=1", "--test_sharding_strategy=disabled",
+         "--nobuild_event_json_file_path_conversion", "--test_timeout=1200,1800,2400,3600")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -207,7 +208,8 @@ def expected_command(root, user_root, cache, events, target, test_filter):
     command = ["python3", "-u", str(root / "build-system/Make/Make.py"),
                "--bazelUserRoot=" + str(user_root), "--cacheDir=" + str(cache),
                "--bazelArguments=" + shlex.join((*FLAGS, "--build_event_json_file=" + str(events))),
-               "test", "--configurationPath=build-system/sideload-configuration.json", "--disableProvisioningProfiles",
+               "test", "--configurationPath=build-system/sideload-configuration.json",
+               "--codesigningInformationPath=build-system/fake-codesigning",
                "--target=" + target]
     if test_filter:
         command.append("--testFilter=" + test_filter)

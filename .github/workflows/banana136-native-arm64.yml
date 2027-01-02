@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - .github/workflows/banana136-native-arm64.yml
+      - build-system/qa/round_native_evidence.py
+      - build-system/qa/run_round_native.py
+      - build-system/codemagic-signature-unit.sh
+      - build-system/Make/Make.py
   workflow_dispatch:
 permissions:
   contents: read

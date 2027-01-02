@@ -34,7 +34,7 @@ python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
     --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
-    --disableProvisioningProfiles \
+    --codesigningInformationPath=build-system/fake-codesigning \
     --target=//submodules/TelegramUIPreferences:MessageSavingStoreTests \
     --testFilter=SmartShelfProtectionTests 2>&1 | tee "$out/unit.log"
 test_dir=bazel-testlogs/submodules/TelegramUIPreferences/MessageSavingStoreTests
@@ -55,7 +55,7 @@ python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
     --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
-    --disableProvisioningProfiles \
+    --codesigningInformationPath=build-system/fake-codesigning \
     --target=//submodules/TelegramUI/Components/NavigationExpansionTransition:NavigationExpansionTransitionTests \
     --testFilter=NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews 2>&1 | tee "$out/renderer-unit.log"
 renderer_dir=bazel-testlogs/submodules/TelegramUI/Components/NavigationExpansionTransition/NavigationExpansionTransitionTests
@@ -74,7 +74,7 @@ python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
     --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
-    --disableProvisioningProfiles \
+    --codesigningInformationPath=build-system/fake-codesigning \
     --target=//submodules/TelegramUI/Components/NavigationBarComponent:NavigationBarComponentTests \
     --testFilter=NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls 2>&1 | tee "$out/photo-contrast-unit.log"
 contrast_dir=bazel-testlogs/submodules/TelegramUI/Components/NavigationBarComponent/NavigationBarComponentTests
@@ -93,7 +93,7 @@ python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
     --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
-    --disableProvisioningProfiles \
+    --codesigningInformationPath=build-system/fake-codesigning \
     --target=//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests \
     --testFilter=PeerInfoNavigationThemeTests/test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys 2>&1 | tee "$out/legacy-photo-unit.log"
 legacy_dir=bazel-testlogs/submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/PeerInfoPaneNodeTests
