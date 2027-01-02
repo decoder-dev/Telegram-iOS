@@ -55,6 +55,9 @@ private enum BananaAboutStrings {
            : "Saves BananaGram's settings to a JSON file. API keys and anything tied to this device are left out."
     }
     static var exportFailed: String { ru ? "Не удалось создать файл настроек." : "Couldn't create the settings file." }
+    static var importTooLarge: String { ru ? "Файл больше 32 МиБ. Выберите меньшую копию настроек. Ничего не импортировано." : "This file is larger than 32 MiB. Choose a smaller settings backup. Nothing was imported." }
+    static var exportTooLarge: String { ru ? "Копия настроек превышает 32 МиБ. Файл не создан, ваши текущие настройки сохранены." : "This backup exceeds 32 MiB. No file was created. Your current settings are unchanged." }
+    static var importReadFailed: String { ru ? "Не удалось прочитать файл. Выберите его ещё раз." : "Couldn’t read the file. Choose it again." }
     static var notASettingsFile: String { ru ? "Это не файл настроек BananaGram." : "This isn't a BananaGram settings file." }
     static var nothingToChange: String { ru ? "В файле те же настройки, что и сейчас." : "The file has the same settings you have now." }
     static func changeCount(_ count: Int) -> String {
@@ -362,57 +365,82 @@ func bananaAboutController(context: AccountContext) -> ViewController {
     let checkDisposable = MetaDisposable()
     actionsDisposable.add(checkDisposable)
     var presentControllerImpl: ((ViewController) -> Void)?
+    let backupOwner = BananaSettingsBackupOwner()
+    actionsDisposable.add((context.sharedContext.activeAccountContexts
+    |> map { $0.primary === context }
+    |> distinctUntilChanged
+    |> deliverOnMainQueue).start(next: { matches in backupOwner.accountChanged(matches: matches) }))
+    var presentShareImpl: ((BananaSettingsShareFile) -> Void)?
 
     func presentText(_ text: String) {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         presentControllerImpl?(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
     }
 
-    func confirmImport(_ data: Data) {
-        // Checking every value against this build's settings decodes them a few hundred times: off the main thread.
+    func confirmImport(_ url: URL, ticket: UUID) {
+        // The picker returns a local copy. Read and decode on a worker, not in its main-thread callback.
         DispatchQueue.global(qos: .userInitiated).async {
+            let data: Data
+            do {
+                data = try BananaSettingsBackupIO.read(url)
+            } catch {
+                let tooLarge = (error as? BananaSettingsBackupIO.Failure) == .tooLarge
+                DispatchQueue.main.async {
+                    backupOwner.perform(ticket) { presentText(tooLarge ? BananaAboutStrings.importTooLarge : BananaAboutStrings.importReadFailed) }
+                }
+                return
+            }
             let values = BananaSettingsBackup.importedValues(from: data)
             let current = context.sharedContext.immediateForkExtrasSettings
             let updated = values.map { BananaSettingsBackup.apply($0, to: current) }
             let count = updated.map { BananaSettingsBackup.changeCount(from: current, to: $0) } ?? 0
+            let confirmedValues = values.flatMap { values in
+                updated.map { BananaSettingsBackup.valuesForConfirmedPreview(values, from: current, to: $0) }
+            }
             let protectiveCount = updated.map { BananaSettingsBackup.protectiveChangeCount(from: current, to: $0) } ?? 0
             DispatchQueue.main.async {
-                guard let values else {
-                    presentText(BananaAboutStrings.notASettingsFile)
-                    return
-                }
-                if count == 0 {
-                    presentText(BananaAboutStrings.nothingToChange)
-                    return
-                }
-                func importValues(includingProtective: Bool) {
-                    // Through the same shared-data write the Extras switches use, so every runtime projection follows.
-                    actionsDisposable.add((updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
-                        return BananaSettingsBackup.apply(values, to: current, includingProtective: includingProtective)
+                backupOwner.perform(ticket) {
+                    guard let values = confirmedValues else {
+                        presentText(BananaAboutStrings.notASettingsFile)
+                        return
                     }
-                    |> deliverOnMainQueue).start(completed: {
-                        presentText(BananaAboutStrings.imported)
-                    }))
-                }
-                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                if protectiveCount == 0 {
-                    presentControllerImpl?(textAlertController(context: context, title: BananaAboutStrings.importSettings, text: BananaAboutStrings.changeCount(count), actions: [
-                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-                        TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importAction, action: {
-                            importValues(includingProtective: true)
-                        })
-                    ]))
-                } else {
-                    // The protective switches change only when the user picks that on purpose.
-                    presentControllerImpl?(textAlertController(context: context, title: BananaAboutStrings.importSettings, text: BananaAboutStrings.protectiveChangeCount(count, protective: protectiveCount), actions: [
-                        TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importWithoutProtective, action: {
-                            importValues(includingProtective: false)
-                        }),
-                        TextAlertAction(type: .destructiveAction, title: BananaAboutStrings.importAll, action: {
-                            importValues(includingProtective: true)
-                        }),
-                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
-                    ], actionLayout: .vertical))
+                    if count == 0 {
+                        presentText(BananaAboutStrings.nothingToChange)
+                        return
+                    }
+                    func importValues(includingProtective: Bool) {
+                        backupOwner.perform(ticket) {
+                            // Through the same shared-data write the Extras switches use, so every runtime projection follows.
+                            actionsDisposable.add((updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
+                                return BananaSettingsBackup.apply(values, to: current, includingProtective: includingProtective)
+                            }
+                            |> deliverOnMainQueue).start(completed: {
+                                backupOwner.perform(ticket) { presentText(BananaAboutStrings.imported) }
+                            }))
+                        }
+                    }
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    if protectiveCount == 0 {
+                        presentControllerImpl?(textAlertController(context: context, title: BananaAboutStrings.importSettings, text: BananaAboutStrings.changeCount(count), actions: [
+                            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                            TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importAction, action: {
+                                // The preview did not request consent to change protective settings.
+                                // Keep their current values even if another screen changed them since.
+                                importValues(includingProtective: false)
+                            })
+                        ]))
+                    } else {
+                        // The protective switches change only when the user picks that on purpose.
+                        presentControllerImpl?(textAlertController(context: context, title: BananaAboutStrings.importSettings, text: BananaAboutStrings.protectiveChangeCount(count, protective: protectiveCount), actions: [
+                            TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importWithoutProtective, action: {
+                                importValues(includingProtective: false)
+                            }),
+                            TextAlertAction(type: .destructiveAction, title: BananaAboutStrings.importAll, action: {
+                                importValues(includingProtective: true)
+                            }),
+                            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                        ], actionLayout: .vertical))
+                    }
                 }
             }
         }
@@ -451,31 +479,32 @@ func bananaAboutController(context: AccountContext) -> ViewController {
             }.start())
         },
         exportSettings: {
-            guard let data = BananaSettingsBackup.exportData(context.sharedContext.immediateForkExtrasSettings) else {
-                presentText(BananaAboutStrings.exportFailed)
-                return
-            }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd"
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("BananaGram Settings \(formatter.string(from: Date())).json")
-            do {
-                try data.write(to: url, options: .atomic)
-            } catch {
-                presentText(BananaAboutStrings.exportFailed)
-                return
-            }
-            let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-            activity.completionWithItemsHandler = { _, _, _, _ in
-                let _ = try? FileManager.default.removeItem(at: url)
-            }
-            forkExtrasPresentNativeController(activity, context: context)
-        },
-        importSettings: {
-            BananaSettingsFilePicker.present(context: context, completion: { url in
-                guard let url, let data = try? Data(contentsOf: url) else {
+            let ticket = backupOwner.begin()
+            let snapshot = context.sharedContext.immediateForkExtrasSettings
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let data = BananaSettingsBackup.exportData(snapshot) else {
+                    DispatchQueue.main.async { backupOwner.perform(ticket) { presentText(BananaAboutStrings.exportFailed) } }
                     return
                 }
-                confirmImport(data)
+                do {
+                    let file = try BananaSettingsShareFile.create(data: data)
+                    DispatchQueue.main.async { backupOwner.perform(ticket) { presentShareImpl?(file) } }
+                } catch {
+                    let tooLarge = (error as? BananaSettingsBackupIO.Failure) == .tooLarge
+                    DispatchQueue.main.async {
+                        backupOwner.perform(ticket) { presentText(tooLarge ? BananaAboutStrings.exportTooLarge : BananaAboutStrings.exportFailed) }
+                    }
+                }
+            }
+        },
+        importSettings: {
+            let ticket = backupOwner.begin(picking: true)
+            BananaSettingsFilePicker.present(context: context, completion: { url in
+                guard let url else {
+                    backupOwner.pickerReturned(ticket, action: nil) // Cancellation is intentionally silent.
+                    return
+                }
+                backupOwner.pickerReturned(ticket) { confirmImport(url, ticket: ticket) }
             })
         },
         updateResetCache: { value in
@@ -529,11 +558,25 @@ func bananaAboutController(context: AccountContext) -> ViewController {
     }
     |> afterDisposed {
         actionsDisposable.dispose()
+        DispatchQueue.main.async { backupOwner.invalidate() }
     }
 
     let controller = ItemListController(context: context, state: signal)
+    backupOwner.screenState = { [weak controller] in
+        guard let controller, let navigation = controller.navigationController as? NavigationController,
+              navigation.topViewController === controller, !controller.isBeingDismissed else { return .detached }
+        return controller.isViewLoaded && controller.view.window != nil ? .visible : .covered
+    }
+    controller.didAppear = { _ in backupOwner.appeared() }
+    controller.didDisappear = { _ in backupOwner.disappeared() }
     presentControllerImpl = { [weak controller] presented in
         controller?.present(presented, in: .window(.root))
+    }
+    presentShareImpl = { [weak controller] file in
+        guard let controller, controller.isViewLoaded, controller.view.window != nil else { return }
+        let activity = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+        activity.completionWithItemsHandler = { _, _, _, _ in file.discard() }
+        forkExtrasPresentNativeController(activity, context: context)
     }
     return controller
 }

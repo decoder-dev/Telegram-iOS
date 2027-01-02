@@ -117,11 +117,145 @@ class Backup(unittest.TestCase):
     def test_import_previews_and_applies_through_the_shared_settings(self):
         source = read(ABOUT)
         self.assertIn('BananaAboutStrings.changeCount(count)', source)
-        self.assertIn('updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in\n                        return BananaSettingsBackup.apply(values, to: current, includingProtective: includingProtective)', source)
+        self.assertRegex(source, re.escape('updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in') + r'\s+' + re.escape('return BananaSettingsBackup.apply(values, to: current, includingProtective: includingProtective)'))
         # A file that changes protective switches says so, and keeping them is the default action.
-        self.assertIn('if protectiveCount == 0 {', source)
-        self.assertIn('TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importWithoutProtective, action: {\n                            importValues(includingProtective: false)', source)
+        self.assertIn('BananaSettingsBackup.valuesForConfirmedPreview(values, from: current, to: $0)', source)
+        self.assertIn('guard let values = confirmedValues else', source)
+        zero, consent = source.split('if protectiveCount == 0 {', 1)[1].split('// The protective switches change only when', 1)
+        self.assertIn('importValues(includingProtective: false)', zero)
+        self.assertNotIn('importValues(includingProtective: true)', zero)
+        self.assertRegex(consent, r'BananaAboutStrings\.importAll, action: \{\s+importValues\(includingProtective: true\)')
+        self.assertRegex(source, re.escape('TextAlertAction(type: .defaultAction, title: BananaAboutStrings.importWithoutProtective, action: {') + r'\s+' + re.escape('importValues(includingProtective: false)'))
         self.assertIn('forkExtrasPresentNativeController(activity, context: context)', source)
+
+
+    def test_backup_io_stays_off_main_and_picker_cancel_is_quiet(self):
+        source = read(ABOUT)
+        load = source.split('func confirmImport(_ url: URL, ticket: UUID)', 1)[1].split('let arguments =', 1)[0]
+        self.assertLess(load.index('DispatchQueue.global(qos: .userInitiated).async'), load.index('data = try BananaSettingsBackupIO.read(url)'))
+        self.assertIn('backupOwner.perform(ticket) { presentText(tooLarge ? BananaAboutStrings.importTooLarge : BananaAboutStrings.importReadFailed) }', load)
+        export = source.split('        exportSettings: {', 1)[1].split('        importSettings: {', 1)[0]
+        self.assertLess(export.index('DispatchQueue.global(qos: .userInitiated).async'), export.index('BananaSettingsBackup.exportData(snapshot)'))
+        self.assertIn('DispatchQueue.main.async { backupOwner.perform(ticket) { presentShareImpl?(file) } }', export)
+        picker = source.split('        importSettings: {', 1)[1].split('        updateResetCache:', 1)[0]
+        self.assertIn('backupOwner.pickerReturned(ticket, action: nil)', picker)
+        self.assertIn('backupOwner.pickerReturned(ticket) { confirmImport(url, ticket: ticket) }', picker)
+        self.assertIn('map { $0.primary === context }', source)
+        self.assertIn('navigation.topViewController === controller', source)
+        self.assertIn('controller.didDisappear = { _ in backupOwner.disappeared() }', source)
+        self.assertIn('backupOwner.perform(ticket) { presentText(BananaAboutStrings.imported) }', source)
+        self.assertNotIn('Data(contentsOf:', picker)
+        share = source.split('presentShareImpl = { [weak controller]', 1)[1]
+        self.assertIn('controller.view.window != nil', share)
+        self.assertIn('activityItems: [file.url]', share)
+        self.assertIn('activity.completionWithItemsHandler = { _, _, _, _ in file.discard() }', share)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift toolchain required')
+    def test_concurrent_shares_do_not_overwrite_or_remove_each_other(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = pathlib.Path(work)
+            harness = directory / 'main.swift'
+            harness.write_text(r'''import Foundation
+let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let date = Date(timeIntervalSince1970: 1_700_000_000)
+let bytesA = Data([1, 2]), bytesB = Data([3, 4])
+let first = try BananaSettingsShareFile.create(data: bytesA, in: base, date: date)
+let second = try BananaSettingsShareFile.create(data: bytesB, in: base, date: date)
+precondition(first.url != second.url && first.url.lastPathComponent == second.url.lastPathComponent)
+let a = try Data(contentsOf: first.url), b = try Data(contentsOf: second.url)
+precondition(a == bytesA && b == bytesB)
+first.discard()
+first.discard()
+precondition(!FileManager.default.fileExists(atPath: first.url.deletingLastPathComponent().path))
+let stillB = try Data(contentsOf: second.url)
+precondition(stillB == bytesB)
+func droppedShare() throws -> URL {
+    let file = try BananaSettingsShareFile.create(data: bytesA, in: base, date: date)
+    return file.url.deletingLastPathComponent()
+}
+let dropped = try droppedShare()
+precondition(!FileManager.default.fileExists(atPath: dropped.path))
+second.discard()
+let remaining = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)
+precondition(remaining.isEmpty)
+// The file itself stays untouched on rejection. Short reads and growth are checked against
+// bytes actually received rather than trusting the initial metadata.
+let input = base.appendingPathComponent("fixture.json")
+try Data(repeating: 7, count: 32).write(to: input)
+let exact = try BananaSettingsBackupIO.read(input, limit: 32)
+precondition(exact.count == 32)
+try Data(repeating: 9, count: 33).write(to: input)
+do { _ = try BananaSettingsBackupIO.read(input, limit: 32); fatalError("oversized file accepted") }
+catch BananaSettingsBackupIO.Failure.tooLarge {}
+let untouched = try Data(contentsOf: input)
+precondition(untouched.count == 33)
+try FileManager.default.removeItem(at: input)
+var chunks = [Data([1]), Data([2, 3]), Data([4])]
+do {
+    _ = try BananaSettingsBackupIO.boundedRead(limit: 3) { request in
+        precondition(request > 0 && request <= 3)
+        return chunks.isEmpty ? nil : chunks.removeFirst()
+    }
+    fatalError("growth was accepted")
+} catch BananaSettingsBackupIO.Failure.tooLarge {}
+try BananaSettingsBackupIO.checkSize(BananaSettingsBackupIO.maximumBytes)
+do {
+    _ = try BananaSettingsShareFile.create(data: Data(repeating: 1, count: BananaSettingsBackupIO.maximumBytes + 1), in: base)
+    fatalError("unrestorable export emitted")
+} catch BananaSettingsBackupIO.Failure.tooLarge {}
+let leftovers = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)
+precondition(leftovers.isEmpty)
+
+// A legitimate full-screen document picker may obscure its owner. Actual dismissal,
+// account changes (including away and back), cancellation, and supersession invalidate.
+var state = BananaSettingsBackupOwner.ScreenState.visible
+let gate = BananaSettingsBackupOwner()
+gate.screenState = { state }
+var hits = 0
+let firstPick = gate.begin(picking: true)
+state = .covered; gate.disappeared()
+gate.pickerReturned(firstPick) { hits += 1 }
+precondition(hits == 0)
+gate.accountChanged(matches: true)
+precondition(hits == 0)
+state = .visible; gate.appeared()
+precondition(hits == 1)
+gate.perform(firstPick) { hits += 1 }
+precondition(hits == 2)
+let superseded = gate.begin()
+let current = gate.begin()
+gate.perform(superseded) { fatalError("superseded") }
+gate.perform(current) { hits += 1 }
+gate.accountChanged(matches: false); gate.accountChanged(matches: true)
+gate.perform(current) { fatalError("stale account") }
+let detached = gate.begin()
+state = .detached; gate.disappeared()
+state = .visible; gate.appeared()
+gate.perform(detached) { fatalError("stale screen") }
+let cancel = gate.begin(picking: true)
+gate.pickerReturned(cancel, action: nil)
+gate.perform(cancel) { fatalError("cancelled") }
+precondition(hits == 3)
+let popover = gate.begin(picking: true)
+gate.pickerReturned(popover) { hits += 1 }
+gate.perform(popover) { hits += 1 }
+precondition(hits == 5)
+gate.accountChanged(matches: false)
+let inactive = gate.begin()
+gate.accountChanged(matches: true)
+gate.perform(inactive) { fatalError("operation started for an inactive account") }
+let pending = gate.begin(picking: true)
+state = .covered; gate.disappeared()
+gate.pickerReturned(pending) { fatalError("stale deferred picker") }
+gate.accountChanged(matches: false); gate.accountChanged(matches: true)
+state = .visible; gate.appeared()
+precondition(hits == 5)
+''')
+            output = directory / 'verify'
+            exports = directory / 'exports'
+            exports.mkdir()
+            subprocess.run(['swiftc', str(ROOT / 'submodules/SettingsUI/Sources/BananaSettingsShareFile.swift'), str(harness), '-o', str(output)], check=True)
+            subprocess.run([str(output), str(exports)], check=True)
 
 
 class DiagnosticPrivacy(unittest.TestCase):

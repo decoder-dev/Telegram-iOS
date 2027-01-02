@@ -110,6 +110,13 @@ enum BananaSettingsBackup {
         return settings(from: object) ?? current
     }
 
+    /// An explicit "Import all" authorizes only the protective changes counted in this preview.
+    /// Do not undo a newly enabled protection while the confirmation alert is on screen.
+    static func valuesForConfirmedPreview(_ values: [String: Any], from current: ForkExtrasSettings, to preview: ForkExtrasSettings) -> [String: Any] {
+        let shown = Set(changedKeys(from: current, to: preview).filter(isProtective))
+        return values.filter { !isProtective($0.key) || shown.contains($0.key) }
+    }
+
     /// How many settings differ, as stored, between two values.
     static func changeCount(from current: ForkExtrasSettings, to updated: ForkExtrasSettings) -> Int {
         return changedKeys(from: current, to: updated).count
