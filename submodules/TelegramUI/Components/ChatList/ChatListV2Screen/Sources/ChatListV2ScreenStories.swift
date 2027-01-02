@@ -105,7 +105,7 @@ extension ChatListV2Screen {
             }
             self.shared.rawStorySubscriptions = storySubscriptions
             self.applyStorySubscriptions(storySubscriptions)
-            self.shared.onStoriesUpdated?(self.didAppearOnce ? ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)) : .immediate)
+            self.shared.onStoriesUpdated?(self.didAppearOnce && !UIAccessibility.isReduceMotionEnabled ? ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)) : .immediate)
             if !self.shared.storiesShown {
                 self.componentView?.storiesVanished()
             }
@@ -692,12 +692,10 @@ extension ChatListV2Screen {
     func applyStorySubscriptions(_ raw: EngineStorySubscriptions) {
         let isArchive = self.location == .chatList(groupId: .archive)
         let orderedIds = chatListV2OrderedStoryPeers(raw: raw.items.map(\.peer.id), fixed: self.shared.fixedStoryOrder, keepsFixedOrder: self.shared.shouldFixStoryOrder)
-        var items: [EngineStorySubscriptions.Item] = []
-        for id in orderedIds {
-            if let item = raw.items.first(where: { $0.peer.id == id }) {
-                items.append(item)
-            }
-        }
+        // The first occurrence wins exactly as before, without searching the entire
+        // story list once for every ordered/reordered peer.
+        let firstByPeer = Dictionary(raw.items.map { ($0.peer.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = orderedIds.compactMap { firstByPeer[$0] }
         let ordered = EngineStorySubscriptions(accountItem: raw.accountItem, items: items, hasMoreToken: raw.hasMoreToken)
         self.shared.fixedStoryOrder = items.map(\.peer.id)
         if shouldDisplayStoriesInChatListHeader(storySubscriptions: raw, isHidden: isArchive) {

@@ -84,6 +84,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     var didBeginSelectingChatsWhileEditing = false
     /// "Show Unread" (reference 6.3).
     var isUnreadOnly = false
+    // Header layout records the last applied folder badge preference; only refresh on
+    // returning from Settings if it actually changed, even with the same unread data.
+    var lastFolderBadgeHidden = ForkExtrasHotFlags.hideFolderUnreadCount
     /// The first folders update was applied and the selected page has rows (CLC: `mainReady`).
     let foldersReady = Promise<Bool>()
     let isReorderingTabsValue = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -499,6 +502,10 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         self.updateSideListTopicIcons()
         self.didAppearOnce = true
         self.componentView?.setIsShown(true)
+        if case .chatList(.root) = self.location, self.lastFolderBadgeHidden != ForkExtrasHotFlags.hideFolderUnreadCount {
+            self.lastFolderBadgeHidden = ForkExtrasHotFlags.hideFolderUnreadCount
+            self.headerContentUpdated(transition: .immediate)
+        }
         if case .chatList(.root) = self.location, !self.previewing, !self.isSideList, self.makeSmartShelfDestination != nil {
             self.smartShelf.start(page: self.shared.rootPageData, eligible: self.canShowSmartShelf)
         }
@@ -508,6 +515,14 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Invalidate an async search that has not mounted yet. A search already mounted
+        // retains its existing navigate/back behavior, as on the old renderer.
+        if self.v2SearchDisplayController == nil {
+            // The MainActor task may have been scheduled but not begun yet. Invalidate
+            // the request token even while isActivatingSearch is still false.
+            self.searchActivationId &+= 1
+            self.isActivatingSearch = false
+        }
         self.smartShelf.stop()
         // A pending delete is sent the moment the user opens a chat, switches tab or pops the screen (CLC:2728-2736).
         self.dismissAllUndoControllers()

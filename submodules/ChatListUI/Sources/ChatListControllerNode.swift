@@ -1342,6 +1342,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     private var folderSettingsDisposable: Disposable?
     private var foldersAtBottom = false
+    private var folderUnreadCountsHidden = false
     private var bottomFoldersPanel: ComponentView<Empty>?
     private var bottomFoldersInset: CGFloat = 0.0
 
@@ -1422,12 +1423,14 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         super.init()
         self.foldersAtBottom = context.sharedContext.immediateForkExtrasSettings.bottomChatFoldersEnabled
+        self.folderUnreadCountsHidden = context.sharedContext.immediateForkExtrasSettings.hideFolderUnreadCount
         self.folderSettingsDisposable = (forkExtrasSettings(accountManager: context.sharedContext.accountManager)
-        |> map { $0.bottomChatFoldersEnabled }
-        |> distinctUntilChanged
-        |> deliverOnMainQueue).start(next: { [weak self] enabled in
-            guard let self, self.foldersAtBottom != enabled else { return }
+        |> map { ($0.bottomChatFoldersEnabled, $0.hideFolderUnreadCount) }
+        |> distinctUntilChanged(isEqual: { $0 == $1 })
+        |> deliverOnMainQueue).start(next: { [weak self] enabled, hideUnread in
+            guard let self, self.foldersAtBottom != enabled || self.folderUnreadCountsHidden != hideUnread else { return }
             self.foldersAtBottom = enabled
+            self.folderUnreadCountsHidden = hideUnread
             self.controller?.requestLayout(transition: .immediate)
         })
 
@@ -1847,7 +1850,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         case let .filter(idValue, text, unread):
                             id = AnyHashable(idValue)
                             title = HorizontalTabsComponent.Tab.Title(text: text.text, entities: text.entities, enableAnimations: text.enableAnimations)
-                            if unread.value != 0 && !ForkExtrasHotFlags.hideFolderUnreadCount {
+                            if unread.value != 0 && !self.folderUnreadCountsHidden {
                                 badge = HorizontalTabsComponent.Tab.Badge(
                                     title: "\(unread.value)",
                                     isAccent: unread.hasUnmuted
@@ -2211,6 +2214,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     func scrollToStories(animated: Bool) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         if self.inlineStackContainerNode != nil {
             return
         }

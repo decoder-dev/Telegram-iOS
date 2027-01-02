@@ -247,6 +247,21 @@ extension ChatListV2Screen {
             ))
         }
 
+        // The active unread-only mode must always offer its exit, even if the last
+        // custom folder was removed (or the root has only one tab).
+        if self.isUnreadOnly {
+            panels.insert(HeaderPanelContainerComponent.Panel(
+                key: "unreadOnly",
+                orderIndex: -1,
+                component: AnyComponent(ChatListUnreadOnlyPanelComponent(
+                    theme: presentationData.theme,
+                    strings: presentationData.strings,
+                    action: { [weak self] in
+                        self?.setIsUnreadOnly(false)
+                    }
+                ))
+            ), at: 0)
+        }
         guard let folders = self.shared.folders, folders.tabEntries.count > 1 else {
             if panels.isEmpty {
                 return nil
@@ -267,6 +282,8 @@ extension ChatListV2Screen {
         }
         let isEditing = self.isReorderingFolders || (self.shared.currentPageData.interactionHost.currentState.editing && !self.didBeginSelectingChatsWhileEditing)
 
+        let hideFolderUnreadCount = ForkExtrasHotFlags.hideFolderUnreadCount
+        self.lastFolderBadgeHidden = hideFolderUnreadCount
         let tabs = AnyComponent(HorizontalTabsComponent(
             context: self.context,
             theme: presentationData.theme,
@@ -284,7 +301,7 @@ extension ChatListV2Screen {
                 case let .filter(idValue, text, unread):
                     id = AnyHashable(idValue)
                     title = HorizontalTabsComponent.Tab.Title(text: text.text, entities: text.entities, enableAnimations: text.enableAnimations)
-                    if unread.value != 0 {
+                    if unread.value != 0 && !hideFolderUnreadCount {
                         badge = HorizontalTabsComponent.Tab.Badge(title: "\(unread.value)", isAccent: unread.hasUnmuted)
                         accessibilityValue = presentationData.strings.VoiceOver_Chat_UnreadMessages(Int32(clamping: unread.value))
                     }
@@ -325,19 +342,6 @@ extension ChatListV2Screen {
             liftWhileSwitching: false,
             listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
         ))
-        if self.isUnreadOnly {
-            panels.insert(HeaderPanelContainerComponent.Panel(
-                key: "unreadOnly",
-                orderIndex: -1,
-                component: AnyComponent(ChatListUnreadOnlyPanelComponent(
-                    theme: presentationData.theme,
-                    strings: presentationData.strings,
-                    action: { [weak self] in
-                        self?.setIsUnreadOnly(false)
-                    }
-                ))
-            ), at: 0)
-        }
         return AnyComponent(HeaderPanelContainerComponent(
             theme: presentationData.theme,
             tabs: tabs,

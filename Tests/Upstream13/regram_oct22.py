@@ -63,7 +63,14 @@ class InviteRevocation(unittest.TestCase):
 class FolderBadges(unittest.TestCase):
     def test_both_tab_implementations_honour_the_switch(self):
         node = read('submodules/ChatListUI/Sources/ChatListControllerNode.swift')
-        self.assertIn('unread.value != 0 && !ForkExtrasHotFlags.hideFolderUnreadCount', node)
+        self.assertIn('unread.value != 0 && !self.folderUnreadCountsHidden', node)
+        self.assertIn('self.folderUnreadCountsHidden = context.sharedContext.immediateForkExtrasSettings.hideFolderUnreadCount', node)
+        self.assertIn('map { ($0.bottomChatFoldersEnabled, $0.hideFolderUnreadCount) }', node)
+        v2 = read('submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenFolders.swift')
+        self.assertIn('let hideFolderUnreadCount = ForkExtrasHotFlags.hideFolderUnreadCount', v2)
+        self.assertIn('if unread.value != 0 && !hideFolderUnreadCount {', v2)
+        badge = v2.split('if unread.value != 0 && !hideFolderUnreadCount {', 1)[1].split('}', 1)[0]
+        self.assertIn('accessibilityValue = presentationData.strings.VoiceOver_Chat_UnreadMessages', badge)
         tabs = read('submodules/TelegramUI/Components/ChatList/ChatListFilterTabContainerNode/Sources/ChatListFilterTabContainerNode.swift')
         self.assertIn('var unreadCount: Int', tabs)
         self.assertIn('ForkExtrasHotFlags.hideFolderUnreadCount {\n                unreadCount = 0', tabs)

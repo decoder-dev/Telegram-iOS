@@ -7,6 +7,7 @@ import SideColumnLayout
 import TelegramCore
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import ViewControllerComponent
 import ChatListUI
 import CoreList
@@ -264,6 +265,7 @@ final class ChatListV2ScreenComponent: Component {
         }
 
         deinit {
+            self.pinnedTintLink?.invalidate()
             self.contentsReadyDisposable?.dispose()
             self.pendingSwitchDisposable.dispose()
         }
@@ -351,6 +353,7 @@ final class ChatListV2ScreenComponent: Component {
         /// The strip opened by the app (`ChatListControllerNode.scrollToStories`): as a pull from the top, the list at
         /// the strip's full height.
         func scrollToStories(animated: Bool) {
+            let animated = animated && !UIAccessibility.isReduceMotionEnabled
             guard let component = self.component, component.shared.storiesShown, let page = self.page else {
                 return
             }
@@ -976,7 +979,7 @@ final class ChatListV2ScreenComponent: Component {
             }
             let directions = chatListV2PagerDirections(
                 folderCount: order.count,
-                storyPostingAvailable: (self.environment?.controller() as? ChatListV2Screen)?.isStoryPostingAvailable ?? false,
+                storyPostingAvailable: ((self.environment?.controller() as? ChatListV2Screen)?.isStoryPostingAvailable ?? false) && !component.context.sharedContext.immediateForkExtrasSettings.disableStoryCameraSwipe,
                 hasActiveCall: component.context.sharedContext.callManager?.hasActiveCall ?? false,
                 isRoot: isRoot,
                 offset: page.listView.offset,
@@ -1069,7 +1072,7 @@ final class ChatListV2ScreenComponent: Component {
                 isCompact: self.environment?.metrics.widthClass == .compact,
                 firstFolderSelected: order.first == component.shared.selectedFolder,
                 allowsRightward: !recognizer.currentAllowedDirections.intersection(.right).isEmpty,
-                storyPostingAvailable: screen.isStoryPostingAvailable,
+                storyPostingAvailable: screen.isStoryPostingAvailable && !component.context.sharedContext.immediateForkExtrasSettings.disableStoryCameraSwipe,
                 hasActiveCall: component.context.sharedContext.callManager?.hasActiveCall ?? false
             )
             let hasLiveStream = canOpenStoryCamera && screen.chatListHeaderView()?.storyPeerListView()?.isLiveStreaming == true
@@ -1528,6 +1531,16 @@ final class ChatListV2ScreenComponent: Component {
         /// The link follows the rows every display frame (the display's maximum rate) until they stop and `duration` (an
         /// animated pass's, stretched as Slow Animations stretch CoreList's) has passed.
         private func trackPinnedTint(for duration: Double) {
+            guard self.isShown, self.window != nil, UIApplication.shared.applicationState == .active else {
+                self.pinnedTintTracking = ChatListV2LiveTracking()
+                self.stopPinnedTintLink()
+                return
+            }
+            if UIAccessibility.isReduceMotionEnabled {
+                self.stopPinnedTintLink()
+                self.pinnedFractionMaybeChanged(transition: .immediate)
+                return
+            }
             self.pinnedTintTracking.extend(until: CACurrentMediaTime() + duration * UIView.animationDurationFactor() + 0.05)
             if self.pinnedTintLink == nil {
                 self.pinnedTintLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
@@ -1542,6 +1555,16 @@ final class ChatListV2ScreenComponent: Component {
         }
 
         private func pinnedTintTick() {
+            guard self.isShown, self.window != nil, UIApplication.shared.applicationState == .active else {
+                self.pinnedTintTracking = ChatListV2LiveTracking()
+                self.stopPinnedTintLink()
+                return
+            }
+            if UIAccessibility.isReduceMotionEnabled {
+                self.stopPinnedTintLink()
+                self.pinnedFractionMaybeChanged(transition: .immediate)
+                return
+            }
             self.pinnedFractionMaybeChanged(transition: .immediate, live: true)
             let isMoving = (self.page?.listView.isMoving ?? false) || (self.inlinePage?.listView.isMoving ?? false)
             if !self.pinnedTintTracking.continues(at: CACurrentMediaTime(), isMoving: isMoving) {
@@ -1595,12 +1618,20 @@ final class ChatListV2ScreenComponent: Component {
                 return
             }
             self.isShown = isShown
+            if !isShown {
+                self.stopPinnedTintLink()
+                self.pinnedTintTracking = ChatListV2LiveTracking()
+            }
             self.page?.setIsShown(isShown)
             self.inlinePage?.setIsShown(isShown)
             if isShown && !self.hasAppeared {
                 // The neighbours load once the screen has appeared.
                 self.hasAppeared = true
                 self.updatePages(transition: .immediate)
+            }
+            if isShown {
+                // Reconcile the current tint once, even when no list offset changed while covered.
+                self.pinnedFractionMaybeChanged(transition: .immediate)
             }
         }
 

@@ -25,8 +25,10 @@ final class ChatListV2HeaderModel {
     let location: ChatListControllerLocation
     weak var screen: ChatListV2Screen?
 
+    private weak var presentedProxySettingsController: ViewController?
     private var proxyUnavailableTooltipController: TooltipController?
     private var didShowProxyUnavailableTooltipController = false
+    private var previousHidesStories = BananaChatListHeader.current.hidesStories
 
     private var networkStatusAnnouncementTimer: Foundation.Timer?
     private var pendingNetworkStatusAnnouncement: String?
@@ -132,6 +134,17 @@ final class ChatListV2HeaderModel {
         |> distinctUntilChanged
 
         let presentationDataSignal = context.sharedContext.presentationData
+        // The title shares the legacy local appearance contract; an option change reprojects
+        // the current cached status instead of waiting for a new network or peer event.
+        let headerAppearanceChanges: Signal<Int, NoError> = Signal { subscriber in
+            subscriber.putNext(0)
+            let observer = NotificationCenter.default.addObserver(forName: BananaChatListHeader.didChangeNotification, object: nil, queue: .main) { _ in
+                subscriber.putNext(0)
+            }
+            return ActionDisposable { NotificationCenter.default.removeObserver(observer) }
+        }
+        let chatListPresentationDataSignal = combineLatest(presentationDataSignal, headerAppearanceChanges)
+        |> map { presentationData, _ in presentationData }
         // The current page's state (`ChatListContainerNode.currentItemState`), with its folder.
         let stateAndFilterId = currentHost
         |> mapToSignal { host -> Signal<(state: ChatListNodeState, filterId: Int32?), NoError> in
@@ -152,7 +165,7 @@ final class ChatListV2HeaderModel {
                     stateAndFilterId,
                     isReorderingTabs,
                     peerStatus,
-                    presentationDataSignal,
+                    chatListPresentationDataSignal,
                     storyPostingAvailable
                 ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAvailable in
                     guard let self else {
@@ -789,10 +802,15 @@ final class ChatListV2HeaderModel {
                 self.proxyButton = NavigationBarComponent.Button(id: "proxy",
                     content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
                     action: { [weak self] _ in
-                        guard let self, let screen = self.screen else {
+                        guard let self, let screen = self.screen, let navigationController = screen.navigationController as? NavigationController else {
                             return
                         }
-                        (screen.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
+                        if let presented = self.presentedProxySettingsController, navigationController.viewControllers.contains(where: { $0 === presented }) {
+                            return
+                        }
+                        let controller = self.context.sharedContext.makeProxySettingsController(context: self.context)
+                        self.presentedProxySettingsController = controller
+                        navigationController.pushViewController(controller)
                     },
                     accessibilityValue: proxyAccessibilityValue
                 )
@@ -803,6 +821,15 @@ final class ChatListV2HeaderModel {
                 self.proxyButton = nil
             }
             
+            // Match the existing legacy appearance toggles; the shield's own status and the
+            // selection title are not hidden by these preferences.
+            if isRoot && BananaChatListHeader.current.hidesConnectionStatus {
+                titleContent.text = defaultTitle
+                titleContent.activity = false
+            }
+            if isRoot && BananaChatListHeader.current.hidesEmojiStatus {
+                titleContent.peerStatus = nil
+            }
             self.chatListTitle = titleContent
             if isRoot {
                 self.updateNetworkStatusAnnouncement(status: titleContent.activity ? titleContent.text : nil)
@@ -839,8 +866,23 @@ final class ChatListV2HeaderModel {
         // The header takes this content before ready lets a push start: a push lifts the header as it is then and holds
         // it until the push ends. Content for a screen not shown yet is laid out at once.
         let isFirstUpdate = !self.didSetReady
-        self.screen?.headerContentUpdated(transition: self.parentIsShown ? .animated(duration: 0.45, curve: .spring) : .immediate)
-        
+        // The shared bar already hides the story view with this preference; update the
+        // corresponding list state/inset too, without waiting for a story-server emission.
+        var storyStripVanished = false
+        let hidesStories = BananaChatListHeader.current.hidesStories
+        if self.previousHidesStories != hidesStories {
+            self.previousHidesStories = hidesStories
+            if let screen = self.screen, let raw = screen.shared.rawStorySubscriptions {
+                let wasShown = screen.shared.storiesShown
+                screen.applyStorySubscriptions(raw)
+                storyStripVanished = wasShown && !screen.shared.storiesShown
+            }
+        }
+        self.screen?.headerContentUpdated(transition: self.parentIsShown && !UIAccessibility.isReduceMotionEnabled ? .animated(duration: 0.45, curve: .spring) : .immediate)
+        if storyStripVanished {
+            self.screen?.componentView?.storiesVanished()
+        }
+
         if isFirstUpdate {
             self.didSetReady = true
             self.ready.set(.single(true))

@@ -36,11 +36,12 @@ extension ChatListV2Screen {
 
     func activateSearch(filter: ChatListSearchFilter, query: String?, searchContentNode: NavigationBarSearchContentNode?) {
         let requestedLocation = self.effectiveLocation
+        let requestedActivationId = self.searchActivationId
         guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) else {
             return
         }
         Task { @MainActor [weak self] in
-            guard let self, !self.isActivatingSearch, !self.scopeContentBlocked, self.effectiveLocation == requestedLocation, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else {
+            guard let self, !self.isActivatingSearch, !self.scopeContentBlocked, self.searchActivationId == requestedActivationId, self.effectiveLocation == requestedLocation, ArchiveLockSession.shared.authorizationGeneration(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId) == generation else {
                 return
             }
             self.searchActivationId &+= 1
@@ -49,6 +50,11 @@ extension ChatListV2Screen {
             defer {
                 if self.searchActivationId == activation {
                     self.isActivatingSearch = false
+                    if self.v2SearchDisplayController == nil, self.canShowSmartShelf {
+                        // A failed preparation must restore the ordinary root header even if
+                        // no unrelated presentation or data event follows it.
+                        self.headerContentUpdated(transition: .immediate)
+                    }
                 }
             }
             @MainActor
@@ -167,9 +173,13 @@ extension ChatListV2Screen {
 
     public func deactivateSearch(animated: Bool) {
         self.searchActivationId &+= 1
+        let wasActivating = self.isActivatingSearch
         self.isActivatingSearch = false
         let animated = animated && !UIAccessibility.isReduceMotionEnabled
         guard let v2SearchDisplayController = self.v2SearchDisplayController else {
+            if wasActivating, self.canShowSmartShelf {
+                self.headerContentUpdated(transition: .immediate)
+            }
             return
         }
         // The tags show no selection out of the search.
