@@ -1,0 +1,113 @@
+name: BananaGram 13.6 supplemental full quality XCTest (free ARM64)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# Additive test target lanes. Manual exact public main only; never publishing.
+jobs:
+  native:
+    if: github.repository == 'decoder-dev/Telegram-iOS' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.event_name == 'workflow_dispatch'
+    name: Native ${{ matrix.lane }}
+    runs-on: macos-26
+    timeout-minutes: 320
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        # proxycore covers only ProxySettingsTests; never a whole-Core XCTest claim.
+        lane: [appearance, calls, voip, settings, composer, intents, proxycore]
+    env:
+      BANANA_NATIVE_RUNNER_LABEL: macos-26
+      BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}
+      BAZEL_DISK_CACHE_MAX_SIZE: 3G
+      BAZEL_REPO_CACHE_MAX_SIZE: 1G
+      BANANA_STRICT_GITHUB_CACHE: '1'
+    steps:
+      - name: Checkout exact public candidate
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+      - name: Check free public GitHub-hosted ARM64 provenance
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: python3 -u build-system/qa/run_full_quality_unit.py --lane "$LANE" --check-provider
+      - name: Select installed exact Xcode 26.6 and verify the pinned runtime/model
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          selected=/Applications/Xcode_26.6.app/Contents/Developer
+          test -d "$selected"
+          sudo xcode-select --switch "$selected"
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
+          xcodebuild -version | grep -Fx 'Build version 17F113'
+          python3 -u build-system/qa/run_full_quality_unit.py --lane "$LANE" --preflight-only
+      - name: Free only known unused disk on the disposable hosted VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
+          xcodebuild -version | grep -Fx 'Build version 17F113'
+          df -h /
+          # Keep selected Xcode, all 26.x toolchains and all simulator runtimes.
+          # Same unused Android/PowerShell and pre-26 Xcode cleanup category as existing simulator workflow.
+          sudo rm -rf /usr/local/lib/android /Users/runner/Library/Android /usr/local/share/powershell || true
+          for app in /Applications/Xcode_1*.app /Applications/Xcode_2[0-5]*.app; do
+            if [ -d "$app" ] && [ ! -L "$app" ]; then sudo rm -rf -- "$app"; fi
+          done
+          df -h /
+      - name: Restore shared pinned-toolchain build and dependency cache
+        id: shared-cache
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}
+          restore-keys: |
+            banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-
+      - name: Validate and bound restored cache roots
+        run: python3 build-system/qa/hosted_cache.py restore
+      - name: Execute supplemental native XCTest selection (no native-test cache or retries)
+        id: native
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: python3 -u build-system/qa/run_full_quality_unit.py --lane "$LANE"
+      - name: Upload only exact evidence ZIP and SHA256
+        if: always() && steps.native.outcome != 'skipped' && steps.native.outcome != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BananaGram-full-quality-unit-${{ matrix.lane }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/BananaGram-${{ github.sha }}-full-quality-unit-${{ matrix.lane }}.zip
+            artifacts/BananaGram-${{ github.sha }}-full-quality-unit-${{ matrix.lane }}.zip.sha256
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
+          retention-days: 1
+      - name: Bound compiled cache before optional save
+        id: save-ready
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' && steps.native.outcome != '' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        run: python3 build-system/qa/hosted_cache.py save
+      - name: Save reusable cache once per exact source/toolchain
+        if: ${{ !cancelled() && steps.save-ready.outcome == 'success' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}
