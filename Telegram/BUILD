@@ -1601,6 +1601,7 @@ swift_library(
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+        "//submodules/AppLockState:AppLockState",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/AvatarPlaceholderColors",
         "//submodules/AvatarPlaceholderColors:AvatarPlaceholderColorsTestSupport",

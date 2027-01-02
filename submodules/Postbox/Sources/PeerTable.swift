@@ -34,6 +34,11 @@ final class PeerTable: Table {
         }
     }
     
+    func getFresh(_ id: PeerId) -> Peer? {
+        if updatedInitialPeers.index(forKey: id) != nil { return cachedPeers[id] }
+        return valueBox.get(table, key: key(id)).flatMap { PostboxDecoder(buffer: $0).decodeRootObject() as? Peer }
+    }
+
     func get(_ id: PeerId) -> Peer? {
         if let peer = self.cachedPeers[id] {
             return peer

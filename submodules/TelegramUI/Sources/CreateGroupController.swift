@@ -423,7 +423,7 @@ private func createGroupEntries(presentationData: PresentationData, state: Creat
     return entries
 }
 
-public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId], initialTitle: String? = nil, mode: CreateGroupMode = .generic, willComplete: @escaping (String, @escaping () -> Void) -> Void = { _, complete in complete() }, completion: ((PeerId, @escaping () -> Void) -> Void)? = nil) -> ViewController {
+public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId], initialTitle: String? = nil, mode: CreateGroupMode = .generic, authorizeExternalShare: (() -> Signal<Bool, NoError>)? = nil, willComplete: @escaping (String, @escaping () -> Void) -> Void = { _, complete in complete() }, completion: ((PeerId, @escaping () -> Void) -> Void)? = nil) -> ViewController {
     let initialState = CreateGroupState(creating: false, editingName: .title(title: initialTitle ?? "", type: .group), avatar: nil, autoremoveTimeout: nil, editingPublicLinkText: nil, addressNameValidationStatus: nil)
     let statePromise = ValuePromise(initialState, ignoreRepeated: true)
     let stateValue = Atomic(value: initialState)
@@ -623,6 +623,13 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                         }
                     }
                     
+                    if let authorizeExternalShare {
+                        let operation = createSignal
+                        createSignal = authorizeExternalShare() |> take(1) |> castError(CreateGroupError.self)
+                        |> mapToSignal { allowed -> Signal<CreateGroupResult?, CreateGroupError> in
+                            return allowed ? operation : .fail(.generic)
+                        }
+                    }
                     let _ = createSignal
                     let _ = replaceControllerImpl
                     let _ = dismissImpl

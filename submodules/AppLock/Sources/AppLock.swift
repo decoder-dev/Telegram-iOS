@@ -395,6 +395,11 @@ public final class AppLockContextImpl: AppLockContext {
             let updatedState = f(self.currentStateValue)
             if updatedState != self.currentStateValue {
                 let wasLocked = isAppLocked(state: self.currentStateValue)
+                // Updating a foreground activity timestamp alone must not interrupt an external share.
+                let privacyChanged = self.currentStateValue.isManuallyLocked != updatedState.isManuallyLocked
+                    || self.currentStateValue.autolockTimeout != updatedState.autolockTimeout
+                    || wasLocked != isAppLocked(state: updatedState)
+                if privacyChanged { SharePresentationBoundary.invalidate() }
                 self.currentStateValue = updatedState
                 self.currentState.set(.single(updatedState))
                 
@@ -406,6 +411,7 @@ public final class AppLockContextImpl: AppLockContext {
                     if let data = try? JSONEncoder().encode(updatedState) {
                         let _ = try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
                     }
+                    if privacyChanged { SharePresentationBoundary.invalidate() }
                     if reloadWidgets {
                         reloadWidgetTimelinesAfterLockStateChange()
                     }

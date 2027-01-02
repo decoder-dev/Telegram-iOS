@@ -51,6 +51,133 @@ private enum ShareAuthorizationError {
     case unauthorized
 }
 
+/// Read the on-disk record snapshot as well as the AccountManager transaction:
+/// the extension's long-lived manager may retain an obsolete current record.
+/// Hidden policy parsing is the same strict persisted policy used for WidgetKit.
+private func shareVisibleAccounts(accountManager: AccountManager<TelegramAccountManagerTypes>, rootPath: String, expectedPrimary: AccountRecordId, candidates: Set<Int64>, permitsLock: ((PostboxAccessChallengeData) -> Bool)? = nil) -> Signal<Set<Int64>, NoError> {
+    return accountManager.transaction { transaction in
+        guard let (current, _) = transaction.getCurrent(), current == expectedPrimary,
+              let snapshot = AccountManager<TelegramAccountManagerTypes>.sharePresentationSnapshot(basePath: rootPath + "/accounts-metadata"),
+              transaction.getAccessChallengeData() == snapshot.challenge,
+              permitsLock?(snapshot.challenge) ?? true else {
+            return []
+        }
+        return shareExtensionVisibleAccountIds(expectedPrimary: expectedPrimary, currentId: snapshot.currentId,
+            records: snapshot.records, hiddenEntry: transaction.getFreshSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings), candidates: candidates)
+    }
+}
+
+/// The common share coordinator supports other in-app providers that complete
+/// without a status. An OS share must emit an explicit successful send status,
+/// never turn an empty/cancelled preparation into a success indication.
+private func requireExplicitShareDone(_ signal: Signal<ShareControllerExternalStatus, ShareControllerError>) -> Signal<ShareControllerExternalStatus, ShareControllerError> {
+    return Signal { subscriber in
+        let done = Atomic<Bool>(value: false)
+        return signal.start(next: { status in
+            if case .done = status { let _ = done.swap(true) }
+            subscriber.putNext(status)
+        }, error: subscriber.putError, completed: {
+            if done.with({ $0 }) {
+                subscriber.putCompletion()
+            } else {
+                subscriber.putError(.generic)
+            }
+        })
+    }
+}
+
+/// Process-local, extension-only authorization. It does not modify global
+/// app-lock state, grant Archive unlocks, or reveal hidden accounts.
+private final class ShareExtensionAuthorization {
+    let primary: AccountRecordId
+    private let rootPath: String
+    private let accountManager: AccountManager<TelegramAccountManagerTypes>
+    private let boundary: SharePresentationBoundary.Observation
+    private let admittedAccounts: Set<Int64>
+    private let verified = Atomic<(ShareExtensionLockSnapshot, PostboxAccessChallengeData)?>(value: nil)
+
+    init(primary: AccountRecordId, rootPath: String, accountManager: AccountManager<TelegramAccountManagerTypes>, admittedAccounts: Set<Int64>, boundary: SharePresentationBoundary.Observation) {
+        self.boundary = boundary
+        self.primary = primary
+        self.rootPath = rootPath
+        self.accountManager = accountManager
+        self.admittedAccounts = admittedAccounts
+    }
+
+    func recordVerifiedChallenge(original: ShareExtensionLockSnapshot, challenge: PostboxAccessChallengeData) {
+        let current = ShareExtensionLockSnapshot.read(rootPath: self.rootPath)
+        guard current.matchesVerifiedChallenge(original: original, hasPasscode: challenge.isLockable) else { return }
+        let _ = self.verified.swap((original, challenge))
+    }
+
+    func visibleAccounts(candidates: Set<Int64>) -> Signal<Set<Int64>, NoError> {
+        guard self.boundary.isCurrent else { return .single([]) }
+        return shareVisibleAccounts(accountManager: self.accountManager, rootPath: self.rootPath, expectedPrimary: self.primary, candidates: candidates.union([self.primary.int64]).intersection(self.admittedAccounts), permitsLock: { challenge in
+            let current = ShareExtensionLockSnapshot.read(rootPath: self.rootPath)
+            if current.permitsWithoutChallenge(hasPasscode: challenge.isLockable) { return true }
+            return self.verified.with { receipt in
+                guard let receipt, receipt.1 == challenge else { return false }
+                return current.matchesVerifiedChallenge(original: receipt.0, hasPasscode: challenge.isLockable)
+            }
+        })
+        |> map { self.boundary.isCurrent ? $0 : [] }
+    }
+
+    /// The display aliases are input data too: a redacted regular user must not return
+    /// through a secret chat avatar or a linked monoforum name. Recheck actual Postbox
+    /// peers, not just the peer object delivered by a search provider.
+    func candidateIds(account: ShareControllerAccountContext, requested: Set<EnginePeer.Id>, threadIds: [EnginePeer.Id: Int64] = [:]) -> Signal<Set<EnginePeer.Id>?, NoError> {
+        let id = account.accountId.int64
+        return self.visibleAccounts(candidates: [id])
+        |> mapToSignal { visible -> Signal<Set<EnginePeer.Id>?, NoError> in
+            guard visible.contains(id) else { return .single(nil) }
+            return account.stateManager.postbox.transaction { transaction -> Set<EnginePeer.Id>? in
+                guard self.boundary.isCurrent, let policy = shareArchiveCandidatePolicy(transaction: transaction, accountPeerId: account.accountPeerId) else { return nil }
+                var aliases: [EnginePeer.Id: Set<EnginePeer.Id>] = [:]
+                for id in requested {
+                    guard let raw = transaction.getFreshPeer(id) else { continue }
+                    var ids: Set<EnginePeer.Id> = [id]
+                    switch EnginePeer(raw) {
+                    case let .secretChat(chat): ids.insert(chat.regularPeerId)
+                    case let .channel(channel) where channel.isMonoForum:
+                        if let linked = channel.linkedMonoforumId { ids.insert(linked) }
+                        if let thread = threadIds[id] { ids.insert(EnginePeer.Id(thread)) }
+                    default: break
+                    }
+                    aliases[id] = ids
+                }
+                let visible = shareArchiveCandidateIds(transaction: transaction, accountPeerId: account.accountPeerId, policy: policy, candidates: Set(aliases.values.flatMap { $0 }))
+                return Set(aliases.compactMap { id, group in group.isSubset(of: visible) ? id : nil })
+            }
+            |> mapToSignal { ids -> Signal<Set<EnginePeer.Id>?, NoError> in
+                guard let ids else { return .single(nil) }
+                return self.visibleAccounts(candidates: [id]) |> map { $0.contains(id) ? ids : nil }
+            }
+        }
+    }
+
+    func permits(account: ShareControllerAccountContext, peerIds: [EnginePeer.Id], threadIds: [EnginePeer.Id: Int64] = [:]) -> Signal<Bool, NoError> {
+        let requested = Set(peerIds)
+        return self.candidateIds(account: account, requested: requested, threadIds: threadIds)
+        |> map { visible in visible.map { requested.isSubset(of: $0) } ?? false }
+    }
+
+    var presentationIsCurrent: Bool { return self.boundary.isCurrent }
+
+    /// System navigation that owns its own (non-projectable) recipient picker is available
+    /// only for unprotected accounts. Protected accounts still use the normal filtered share.
+    func allowsUnfilteredPicker(account: ShareControllerAccountContext) -> Signal<Bool, NoError> {
+        return self.permits(account: account, peerIds: [])
+        |> mapToSignal { allowed -> Signal<Bool, NoError> in
+            guard allowed else { return .single(false) }
+            return account.stateManager.postbox.transaction { tx in
+                guard self.boundary.isCurrent, let policy = shareArchiveCandidatePolicy(transaction: tx, accountPeerId: account.accountPeerId) else { return false }
+                return !policy.isPasswordConfigured
+            }
+        }
+    }
+}
+
 private final class ShareControllerExtensionEnvironment: ShareControllerEnvironment {
     private let base: ShareControllerAppEnvironment
     private let accounts: [AccountContext]
@@ -88,7 +215,16 @@ private final class ShareControllerExtensionEnvironment: ShareControllerEnvironm
     }
 
     func donateSendMessageIntent(account: ShareControllerAccountContext, peerIds: [EnginePeer.Id]) {
-        self.base.donateSendMessageIntent(account: account, peerIds: peerIds)
+        // The generic coordinator calls this before the external send callback.
+        // Donate only once that callback actually succeeds and passes a fresh gate.
+    }
+
+    func donateAfterAuthorizedSend(account: ShareControllerAccountContext, peerIds: [EnginePeer.Id], threadIds: [EnginePeer.Id: Int64], authorization: ShareExtensionAuthorization) {
+        let _ = (authorization.permits(account: account, peerIds: peerIds, threadIds: threadIds)
+        |> deliverOnMainQueue).start(next: { [weak self] allowed in
+            guard allowed else { return }
+            self?.base.donateSendMessageIntent(account: account, peerIds: peerIds)
+        })
     }
 }
 
@@ -154,6 +290,7 @@ public class ShareRootControllerImpl {
     private var currentShareController: ShareScreen?
     private var currentPasscodeController: ViewController?
     private var isDismissed = false
+    private var privacyObservation: SharePresentationBoundary.Observation?
     
     private let disposable = MetaDisposable()
     private let passcodeDisposable = MetaDisposable()
@@ -207,6 +344,7 @@ public class ShareRootControllerImpl {
     }
     
     public func viewWillDisappear() {
+        self.privacyObservation?.revokeLocally()
         self.isDismissed = true
         self.disposable.dispose()
         self.passcodeDisposable.dispose()
@@ -402,54 +540,47 @@ public class ShareRootControllerImpl {
             |> take(1)
             |> castError(ShareAuthorizationError.self)
             |> mapToSignal { view -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
-                // Fork: with no signed-in account the extension reports "unauthorized" instead of waiting for a context forever.
-                let hasSignedInAccount = view.records.contains(where: { record in
-                    return !record.attributes.contains(where: { attribute in
-                        if case .loggedOut = attribute {
-                            return true
-                        } else {
-                            return false
-                        }
-                    })
-                })
-                if !hasSignedInAccount {
-                    return .fail(.unauthorized)
-                }
-                
-                return initializationData.makeTempContext(
-                    accountManager, appLockContext, applicationBindings, initialPresentationDataAndSettings!, networkArguments
-                )
-                |> mapToSignal { context in
-                    context.sharedContext.activeAccountContexts
-                    |> filter { $0.primary != nil }
-                    |> take(1)
-                    |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> in
-                        guard let primary = accounts.primary else { return .complete() }
-                        let contexts = accounts.accounts.map { $0.1 }
-                        let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext, accounts: contexts)
-                        let hiddenAccounts = hiddenAccountsSettings(accountManager: primary.sharedContext.accountManager) |> take(1)
-                        return combineLatest(hiddenAccounts, combineLatest(contexts.map { accountContext in
-                            accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))
-                            |> map { peer -> (AccountContext, EnginePeer)? in
-                                return peer.flatMap { (accountContext, $0) }
-                            }
-                        }))
-                        |> map { hiddenAccounts, accounts -> [ShareControllerSwitchableAccount?] in
-                            return accounts.map { item -> ShareControllerSwitchableAccount? in
-                                guard let (accountContext, peer) = item else { return nil }
-                                // A hidden account is never offered here: the extension has no Settings × 10 to reveal it.
-                                if accountContext.account.id != primary.account.id, hiddenAccounts.isHidden(accountContext.account.id.int64) {
-                                    return nil
+                guard let expectedPrimary = view.currentRecord?.id else { return .fail(.unauthorized) }
+                return shareVisibleAccounts(accountManager: accountManager, rootPath: rootPath, expectedPrimary: expectedPrimary, candidates: Set(view.records.map { $0.id.int64 }))
+                |> castError(ShareAuthorizationError.self)
+                |> mapToSignal { visible -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                    guard visible.contains(expectedPrimary.int64) else { return .fail(.unauthorized) }
+                    return initializationData.makeTempContext(
+                        accountManager, appLockContext, applicationBindings, initialPresentationDataAndSettings!, networkArguments
+                    )
+                    |> castError(ShareAuthorizationError.self)
+                    |> mapToSignal { context -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                        return context.sharedContext.activeAccountContexts
+                        |> filter { $0.primary != nil }
+                        |> take(1)
+                        |> castError(ShareAuthorizationError.self)
+                        |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                            guard let primary = accounts.primary, primary.account.id == expectedPrimary else { return .fail(.unauthorized) }
+                            let contexts = accounts.accounts.map { $0.1 }.filter { visible.contains($0.account.id.int64) }
+                            return combineLatest(contexts.map { accountContext in
+                                accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))
+                                |> map { peer -> (AccountContext, EnginePeer)? in
+                                    return peer.flatMap { (accountContext, $0) }
                                 }
-                                return ShareControllerSwitchableAccount(account: ShareControllerAppAccountContext(context: accountContext), peer: peer)
+                            })
+                            |> castError(ShareAuthorizationError.self)
+                            |> mapToSignal { candidates -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                                return shareVisibleAccounts(accountManager: accountManager, rootPath: rootPath, expectedPrimary: expectedPrimary, candidates: Set(contexts.map { $0.account.id.int64 }))
+                                |> castError(ShareAuthorizationError.self)
+                                |> mapToSignal { currentVisible -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                                    guard currentVisible.contains(expectedPrimary.int64) else { return .fail(.unauthorized) }
+                                    let accounts = candidates.compactMap { item -> ShareControllerSwitchableAccount? in
+                                        guard let (accountContext, peer) = item, currentVisible.contains(accountContext.account.id.int64) else { return nil }
+                                        return ShareControllerSwitchableAccount(account: ShareControllerAppAccountContext(context: accountContext), peer: peer)
+                                    }
+                                    let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext,
+                                        accounts: contexts.filter { currentVisible.contains($0.account.id.int64) })
+                                    return .single((environment, ShareControllerAppAccountContext(context: primary), accounts))
+                                }
                             }
-                        }
-                        |> map { accounts in
-                            return (environment, ShareControllerAppAccountContext(context: primary), accounts.compactMap { $0 })
                         }
                     }
                 }
-                |> castError(ShareAuthorizationError.self)
             }
 
             let applicationInterface: Signal<(ShareControllerEnvironment, ShareControllerAccountContext, PostboxAccessChallengeData, [ShareControllerSwitchableAccount]), ShareAuthorizationError> = accountData
@@ -480,19 +611,46 @@ public class ShareRootControllerImpl {
                     return ContextMenuControllerImpl(arguments)
                 }
                 
-                let displayShare: () -> Void = {
+                let allCandidateIds = Set(otherAccounts.map { $0.account.accountId.int64 }).union([context.accountId.int64])
+                let cancelUnauthorized: () -> Void = { [weak self, weak view] in
+                    guard let self, !self.isDismissed else { return }
+                    // Covers the entire extension host, not just its peer grid: menus, sheets,
+                    // selected tokens, snapshots and VoiceOver vanish before dismissal.
+                    self.privacyObservation?.revokeLocally()
+                    self.isDismissed = true
+                    view?.accessibilityElementsHidden = true
+                    view?.isUserInteractionEnabled = false
+                    view?.isHidden = true
+                    self.disposable.dispose()
+                    self.passcodeDisposable.dispose()
+                    self.getExtensionContext()?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                }
+                guard let boundary = SharePresentationBoundary.Observation(onInvalidation: cancelUnauthorized), boundary.isCurrent else { cancelUnauthorized(); return }
+                self?.privacyObservation = boundary
+                let authorization = ShareExtensionAuthorization(primary: context.accountId, rootPath: rootPath, accountManager: accountManager, admittedAccounts: allCandidateIds, boundary: boundary)
+                let displayAuthorizedShare: () -> Void = {
+                    guard boundary.isCurrent else { cancelUnauthorized(); return }
+                    self?.observer1 = NotificationCenter.default.addObserver(forName: .NSExtensionHostWillResignActive, object: nil, queue: .main) { _ in cancelUnauthorized() }
+                    self?.observer2 = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { _ in cancelUnauthorized() }
+                    let currentLock = ShareExtensionLockSnapshot.read(rootPath: rootPath)
+                    if currentLock.permitsWithoutChallenge(hasPasscode: accessChallengeData.isLockable), let delay = currentLock.remainingUntilAutomaticLock {
+                        Queue.mainQueue().after(delay, { [weak self] in
+                            guard let self, !self.isDismissed else { return }
+                            cancelUnauthorized()
+                        })
+                    }
                     var cancelImpl: (() -> Void)?
-                    
-                    let beginShare: () -> Void = {
-                        let requestUserInteraction: ([UnpreparedShareItemContent]) -> Signal<[PreparedShareItemContent], NoError> = { content in
+
+                    let beginShareImpl: (Set<Int64>) -> Void = { visibleAccounts in
+                        let requestUserInteraction: ([UnpreparedShareItemContent], ShareControllerAccountContext) -> Signal<[PreparedShareItemContent], ShareControllerError> = { content, selectedAccount in
                             return Signal { [weak self] subscriber in
-                                switch content[0] {
+                                guard let first = content.first else { subscriber.putError(.generic); return EmptyDisposable }
+                                switch first {
                                     case let .contact(data):
-                                        let controller = deviceContactInfoController(context: context, environment: environment, subject: .filter(peer: nil, contactId: nil, contactData: data, completion: { peer, contactData in
-                                            let phone = contactData.basicData.phoneNumbers[0].value
-                                            if let vCardData = contactData.serializedVCard() {
-                                                subscriber.putNext([.media(.media(.standalone(media: TelegramMediaContact(firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: phone, peerId: nil, vCardData: vCardData))))])
-                                            }
+                                        let controller = deviceContactInfoController(context: selectedAccount, environment: environment, subject: .filter(peer: nil, contactId: nil, contactData: data, completion: { peer, contactData in
+                                            guard let phone = contactData.basicData.phoneNumbers.first?.value else { subscriber.putError(.generic); return }
+                                            guard let vCardData = contactData.serializedVCard() else { subscriber.putError(.generic); return }
+                                            subscriber.putNext([.media(.media(.standalone(media: TelegramMediaContact(firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: phone, peerId: nil, vCardData: vCardData))))])
                                             subscriber.putCompletion()
                                         }), completed: nil, cancelled: {
                                             cancelImpl?()
@@ -509,13 +667,25 @@ public class ShareRootControllerImpl {
                         }
                         
                         let sentItems: ([EnginePeer.Id], [EnginePeer.Id: Int64], [EnginePeer.Id: StarsAmount], [PreparedShareItemContent], ShareControllerAccountContext, Bool, String) -> Signal<ShareControllerExternalStatus, ShareControllerError> = { peerIds, threadIds, requireStars, contents, account, silently, additionalText in
-                            let sentItems = sentShareItems(accountPeerId: account.accountPeerId, postbox: account.stateManager.postbox, network: account.stateManager.network, stateManager: account.stateManager, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: nil), to: peerIds, threadIds: threadIds, requireStars: requireStars, items: contents, silently: silently, additionalText: additionalText)
-                            |> mapError { _ -> ShareControllerError in .generic }
-                            return sentItems
-                            |> map { value -> ShareControllerExternalStatus in
-                                return .progress(value)
+                            guard !peerIds.isEmpty, !contents.isEmpty else { return .fail(.generic) }
+                            return authorization.permits(account: account, peerIds: peerIds, threadIds: threadIds)
+                            |> castError(ShareControllerError.self)
+                            |> mapToSignal { permitted -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                guard permitted else { return .fail(.generic) }
+                                return sentShareItems(accountPeerId: account.accountPeerId, postbox: account.stateManager.postbox, network: account.stateManager.network, stateManager: account.stateManager, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: nil), to: peerIds, threadIds: threadIds, requireStars: requireStars, items: contents, silently: silently, additionalText: additionalText, presentationIsCurrent: { authorization.presentationIsCurrent }, authorizePeer: { peerId in
+                                    authorization.permits(account: account, peerIds: [peerId], threadIds: threadIds)
+                                })
+                                |> mapError { _ -> ShareControllerError in .generic }
+                                |> map { value -> ShareControllerExternalStatus in
+                                    return .progress(value)
+                                }
+                                |> then(.single(.done))
+                                |> afterNext { status in
+                                    if case .done = status, let environment = environment as? ShareControllerExtensionEnvironment {
+                                        environment.donateAfterAuthorizedSend(account: account, peerIds: peerIds, threadIds: threadIds, authorization: authorization)
+                                    }
+                                }
                             }
-                            |> then(.single(.done))
                         }
                          
                         let extensionItems = self?.getExtensionContext()?.inputItems as? [NSExtensionItem] ?? []
@@ -524,52 +694,86 @@ public class ShareRootControllerImpl {
                         guard let appContext = context as? ShareControllerAppAccountContext else { return }
                         let shareController = ShareScreen(context: appContext.context, subject: .fromExternal(itemCount, { peerIds, threadIds, requireStars, additionalText, account, silently in
                             if let strongSelf = self, let inputItems = strongSelf.getExtensionContext()?.inputItems, !inputItems.isEmpty, !peerIds.isEmpty {
-                                let rawSignals = TGItemProviderSignals.itemSignals(forInputItems: inputItems)!
-                                return preparedShareItems(postbox: account.stateManager.postbox, network: account.stateManager.network, to: peerIds[0], dataItems: rawSignals)
-                                |> map(Optional.init)
-                                |> `catch` { error -> Signal<PreparedShareItems?, ShareControllerError> in
-                                    switch error {
-                                        case .generic:
+                                return requireExplicitShareDone(authorization.permits(account: account, peerIds: peerIds, threadIds: threadIds)
+                                |> castError(ShareControllerError.self)
+                                |> mapToSignal { permitted -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                    guard permitted else { return .fail(.generic) }
+                                    guard let rawSignals = TGItemProviderSignals.itemSignals(forInputItems: inputItems) else { return .fail(.generic) }
+                                    let preparationFinished = Atomic<Bool>(value: false)
+                                    return preparedShareItems(postbox: account.stateManager.postbox, network: account.stateManager.network, to: peerIds[0], dataItems: rawSignals)
+                                    |> filter { state in
+                                        // Once preparation selected a terminal path, later item
+                                        // emissions must not cancel/restart an already-authorized send.
+                                        guard !preparationFinished.with({ $0 }) else { return false }
+                                        switch state {
+                                        case .done, .userInteractionRequired:
+                                            return !preparationFinished.swap(true)
+                                        case .preparing, .progress:
+                                            return true
+                                        }
+                                    }
+                                    |> map(Optional.init)
+                                    |> `catch` { error -> Signal<PreparedShareItems?, ShareControllerError> in
+                                        switch error {
+                                            case .generic:
+                                                return .fail(.generic)
+                                            case let .fileTooBig(size):
+                                                return .fail(.fileTooBig(size))
+                                        }
+                                    }
+                                    |> mapToSignal { state -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                        guard let state = state else {
                                             return .fail(.generic)
-                                        case let .fileTooBig(size):
-                                            return .fail(.fileTooBig(size))
-                                    }
-                                }
-                                |> mapToSignal { state -> Signal<ShareControllerExternalStatus, ShareControllerError> in
-                                    guard let state = state else {
-                                        return .single(.done)
-                                    }
-                                    switch state {
-                                    case let .preparing(long):
-                                        return .single(.preparing(long))
-                                    case let .progress(value):
-                                        return .single(.progress(value))
-                                    case let .userInteractionRequired(value):
-                                        return requestUserInteraction(value)
-                                        |> castError(ShareControllerError.self)
-                                        |> mapToSignal { contents -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                        }
+                                        switch state {
+                                        case let .preparing(long):
+                                            return .single(.preparing(long))
+                                        case let .progress(value):
+                                            return .single(.progress(value))
+                                        case let .userInteractionRequired(value):
+                                            return authorization.permits(account: account, peerIds: peerIds)
+                                            |> castError(ShareControllerError.self)
+                                            |> mapToSignal { permitted -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                                guard permitted else { return .fail(.generic) }
+                                                return requestUserInteraction(value, account)
+                                                |> mapToSignal { contents -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                                    return sentItems(peerIds, threadIds, requireStars, contents, account, silently, additionalText)
+                                                }
+                                            }
+                                        case let .done(contents):
                                             return sentItems(peerIds, threadIds, requireStars, contents, account, silently, additionalText)
                                         }
-                                    case let .done(contents):
-                                        return sentItems(peerIds, threadIds, requireStars, contents, account, silently, additionalText)
                                     }
-                                }
+                                })
                             } else {
-                                return .single(.done)
+                                return .fail(.generic)
                             }
                         }), externalShare: false, externalConfiguration: ShareScreenExternalConfiguration(environment: environment, accounts: otherAccounts.compactMap { account in
-                            guard let context = account.account as? ShareControllerAppAccountContext else { return nil }
+                            guard visibleAccounts.contains(account.account.accountId.int64),
+                                  let context = account.account as? ShareControllerAppAccountContext else { return nil }
                             return (context: context.context, peer: account.peer)
-                        }, immediatePeerId: immediatePeerId))
+                        }, immediatePeerId: immediatePeerId, primaryAccountId: context.accountId,
+                            authorizeAccounts: { authorization.visibleAccounts(candidates: allCandidateIds) },
+                            authorizePeers: { context, peerIds in
+                                authorization.permits(account: ShareControllerAppAccountContext(context: context), peerIds: peerIds)
+                            }, visiblePeerIds: { context, ids in
+                                authorization.candidateIds(account: ShareControllerAppAccountContext(context: context), requested: ids) |> map { $0 ?? [] }
+                            }, allowsUnfilteredPicker: { context in
+                                authorization.allowsUnfilteredPicker(account: ShareControllerAppAccountContext(context: context))
+                            }, presentationIsCurrent: {
+                                guard boundary.isCurrent else { cancelUnauthorized(); return false }
+                                return true
+                            }))
                         shareController.presentationArguments = ViewControllerPresentationArguments(presentationAnimation: .modalSheet)
                         shareController.dismissed = {
                             //inForeground.set(false)
                             self?.getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
                         }
                         
-                        var canShareToStory = true
+                        var canShareToStory = false
                         var canSendInHighQuality = false
                         if let inputItems = self?.getExtensionContext()?.inputItems, inputItems.count == 1, let item = inputItems[0] as? NSExtensionItem, let attachments = item.attachments {
+                            canShareToStory = !attachments.isEmpty
                             for attachment in attachments {
                                 if attachment.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                                     canSendInHighQuality = true
@@ -586,55 +790,60 @@ public class ShareRootControllerImpl {
                                 guard let self else {
                                     return
                                 }
+                                let _ = (authorization.permits(account: context, peerIds: [])
+                                |> deliverOnMainQueue).startStandalone(next: { permitted in
+                                guard permitted else { return }
                                 if let inputItems = self.getExtensionContext()?.inputItems, inputItems.count == 1, let item = inputItems[0] as? NSExtensionItem, let attachments = item.attachments {
                                     let sessionId = Int64.random(in: 1000000 ..< .max)
                                     
                                     let storiesPath = rootPath + "/share/stories/\(sessionId)"
-                                    let _ = try? FileManager.default.createDirectory(atPath: storiesPath, withIntermediateDirectories: true, attributes: nil)
-                                    var index = 0
-                                    
+                                    do {
+                                        try FileManager.default.createDirectory(atPath: rootPath + "/share/stories", withIntermediateDirectories: true)
+                                        try FileManager.default.createDirectory(atPath: storiesPath, withIntermediateDirectories: false)
+                                    } catch { cancelUnauthorized(); return }
+                                    let succeeded = Atomic<Int>(value: 0)
                                     let dispatchGroup = DispatchGroup()
-                                    
-                                    for attachment in attachments {
-                                        let fileIndex = index
-                                        if attachment.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                                            dispatchGroup.enter()
-                                            attachment.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { url, _ in
-                                                if let url, let imageData = try? Data(contentsOf: url) {
-                                                    let filePath = storiesPath + "/\(fileIndex).jpg"
-                                                    try? FileManager.default.removeItem(atPath: filePath)
-                                                    
-                                                    do {
-                                                        try imageData.write(to: URL(fileURLWithPath: filePath))
-                                                    } catch {
-                                                        print("Error: \(error)")
-                                                    }
-                                                }
-                                                dispatchGroup.leave()
-                                            })
-                                        } else if attachment.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                                            dispatchGroup.enter()
-                                            attachment.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier, completionHandler: { url, _ in
-                                                if let url {
-                                                    let filePath = storiesPath + "/\(fileIndex).mp4"
-                                                    try? FileManager.default.removeItem(atPath: filePath)
-                                                    
-                                                    do {
-                                                        try FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: filePath))
-                                                    } catch {
-                                                        print("Error: \(error)")
-                                                    }
-                                                }
-                                                dispatchGroup.leave()
-                                            })
-                                        }
-                                        index += 1
+                                    for (index, attachment) in attachments.enumerated() {
+                                        let image = attachment.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                                        guard image || attachment.hasItemConformingToTypeIdentifier(UTType.movie.identifier) else { continue }
+                                        let file = URL(fileURLWithPath: storiesPath).appendingPathComponent("\(index)." + (image ? "jpg" : "mp4"))
+                                        dispatchGroup.enter()
+                                        attachment.loadFileRepresentation(forTypeIdentifier: image ? UTType.image.identifier : UTType.movie.identifier, completionHandler: { source, error in
+                                            defer { dispatchGroup.leave() }
+                                            guard error == nil, let source else { return }
+                                            do {
+                                                try FileManager.default.copyItem(at: source, to: file)
+                                                let _ = succeeded.modify { $0 + 1 }
+                                            } catch { return }
+                                        })
                                     }
-                                    
                                     dispatchGroup.notify(queue: .main) {
-                                        self.openUrl("tg://shareStory?session=\(sessionId)")
+                                        let _ = (authorization.permits(account: context, peerIds: [])
+                                        |> deliverOnMainQueue).startStandalone(next: { stillPermitted in
+                                            if stillPermitted && !attachments.isEmpty && succeeded.with({ $0 }) == attachments.count {
+                                                do {
+                                                    guard let epoch = SharePresentationBoundary.storyGeneration(metadataPath: rootPath + "/accounts-metadata", create: true), boundary.isCurrent else {
+                                                        throw NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
+                                                    }
+                                                    try ShareStoryHandoff(account: context.accountId.int64, peer: context.accountPeerId.toInt64(), session: sessionId, epoch: epoch).write(directory: URL(fileURLWithPath: storiesPath))
+                                                    guard boundary.isCurrent,
+                                                          SharePresentationBoundary.storyGeneration(metadataPath: rootPath + "/accounts-metadata") == epoch,
+                                                          boundary.isCurrent else { throw NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError) }
+                                                    self.openUrl("tg://shareStory?session=\(sessionId)")
+                                                    self.getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                                                } catch {
+                                                    try? FileManager.default.removeItem(atPath: storiesPath)
+                                                    cancelUnauthorized()
+                                                }
+                                            } else {
+                                                // Remove only this extension-created temporary share.
+                                                try? FileManager.default.removeItem(atPath: storiesPath)
+                                                cancelUnauthorized()
+                                            }
+                                        })
                                     }
                                 }
+                                })
                             }
                         }
                         /*shareController.debugAction = {
@@ -675,6 +884,14 @@ public class ShareRootControllerImpl {
                         }
                     }
                     
+                    let beginShare: () -> Void = { [weak self] in
+                        let _ = (authorization.visibleAccounts(candidates: allCandidateIds)
+                        |> deliverOnMainQueue).startStandalone(next: { visible in
+                            guard let self, !self.isDismissed else { return }
+                            guard visible.contains(context.accountId.int64) else { cancelUnauthorized(); return }
+                            beginShareImpl(visible)
+                        })
+                    }
                     if let strongSelf = self, let inputItems = strongSelf.getExtensionContext()?.inputItems, inputItems.count == 1, let item = inputItems[0] as? NSExtensionItem, let attachments = item.attachments {
                         for attachment in attachments {
                             if attachment.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -848,6 +1065,7 @@ public class ShareRootControllerImpl {
                                                     mainFileHeader: mainFileHeader,
                                                     mainFile: mainFile,
                                                     otherEntries: otherEntries,
+                                                    authorization: authorization,
                                                     beginShare: beginShare
                                                 )
                                             } else {
@@ -868,20 +1086,24 @@ public class ShareRootControllerImpl {
                     }
                 }
                 
-                guard self?.isDismissed == false else {
-                    return
+                let displayShare: () -> Void = { [weak self] in
+                    let _ = (authorization.visibleAccounts(candidates: allCandidateIds)
+                    |> deliverOnMainQueue).startStandalone(next: { visible in
+                        guard let self, !self.isDismissed else { return }
+                        guard visible.contains(context.accountId.int64) else { cancelUnauthorized(); return }
+                        displayAuthorizedShare()
+                    })
                 }
 
-                var requiresPasscode = accessChallengeData.isLockable
-                if requiresPasscode,
-                   let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))),
-                   let state = try? JSONDecoder().decode(LockState.self, from: data) {
-                    requiresPasscode = isAppLocked(state: state)
-                }
-                if !requiresPasscode {
+                guard self?.isDismissed == false else { return }
+                let lockSnapshot = ShareExtensionLockSnapshot.read(rootPath: rootPath)
+                if lockSnapshot.permitsWithoutChallenge(hasPasscode: accessChallengeData.isLockable) {
                     displayShare()
                     return
                 }
+                // A real configured challenge, not an automatically completed
+                // .none challenge, can create the extension-local receipt.
+                guard accessChallengeData.isLockable else { cancelUnauthorized(); return }
 
                 let modalPresentation: Bool
                 if #available(iOSApplicationExtension 13.0, iOS 13.0, *) {
@@ -902,6 +1124,7 @@ public class ShareRootControllerImpl {
                     completion: { [weak self] value in
                         guard let self, !self.isDismissed else { return }
                         if value {
+                            authorization.recordVerifiedChallenge(original: lockSnapshot, challenge: accessChallengeData)
                             displayShare()
                         } else {
                             Queue.mainQueue().after(0.5, { [weak self] in
@@ -967,31 +1190,75 @@ private func attemptChatImport(
     mainFileHeader: String,
     mainFile: EngineTempBoxFile,
     otherEntries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)],
+    authorization: ShareExtensionAuthorization,
     beginShare: @escaping () -> Void
 ) {
-    let _ = (makeTempContext(
-        accountManager,
-        appLockContext,
-        applicationBindings,
-        initialPresentationDataAndSettings,
-        networkInitializationArguments
-    )
+    let expectedPrimary = context.accountId
+    let _ = (authorization.permits(account: context, peerIds: [])
+    |> mapToSignal { permitted -> Signal<AccountContext, NoError> in
+        guard permitted else {
+            Queue.mainQueue().async { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil) }
+            return .complete()
+        }
+        return makeTempContext(accountManager, appLockContext, applicationBindings, initialPresentationDataAndSettings, networkInitializationArguments)
+    }
+    |> mapToSignal { newContext -> Signal<AccountContext, NoError> in
+        guard newContext.account.id == expectedPrimary else {
+            Queue.mainQueue().async { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil) }
+            return .complete()
+        }
+        return authorization.permits(account: ShareControllerAppAccountContext(context: newContext), peerIds: [])
+        |> mapToSignal { permitted -> Signal<AccountContext, NoError> in
+            guard permitted else {
+                Queue.mainQueue().async { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil) }
+                return .complete()
+            }
+            return .single(newContext)
+        }
+    }
     |> deliverOnMainQueue).start(next: { [mainWindow] context in
         context.account.resetStateManagement()
         context.account.shouldBeServiceTaskMaster.set(.single(.now))
         
+        let importAccount = ShareControllerAppAccountContext(context: context)
+        func checkedImportPeer(_ peerId: EnginePeer.Id) -> Signal<TelegramEngine.HistoryImport.CheckPeerImportResult, TelegramEngine.HistoryImport.CheckPeerImportError> {
+            return authorization.permits(account: importAccount, peerIds: [peerId])
+            |> castError(TelegramEngine.HistoryImport.CheckPeerImportError.self)
+            |> mapToSignal { permitted -> Signal<TelegramEngine.HistoryImport.CheckPeerImportResult, TelegramEngine.HistoryImport.CheckPeerImportError> in
+                guard permitted else { return .fail(.generic) }
+                return context.engine.historyImport.checkPeerImport(peerId: peerId)
+                |> mapToSignal { result -> Signal<TelegramEngine.HistoryImport.CheckPeerImportResult, TelegramEngine.HistoryImport.CheckPeerImportError> in
+                    return authorization.permits(account: importAccount, peerIds: [peerId])
+                    |> castError(TelegramEngine.HistoryImport.CheckPeerImportError.self)
+                    |> mapToSignal { permitted in permitted ? .single(result) : .fail(.generic) }
+                }
+            }
+        }
         let _ = (TelegramEngine.HistoryImport(postbox: context.account.stateManager.postbox, network: context.account.stateManager.network).getInfo(header: mainFileHeader)
-        |> deliverOnMainQueue).start(next: { [weak mainWindow] parseInfo in
+        |> mapToSignal { parseInfo -> Signal<TelegramEngine.HistoryImport.ParsedInfo, TelegramEngine.HistoryImport.GetInfoError> in
+            return authorization.permits(account: importAccount, peerIds: [])
+            |> castError(TelegramEngine.HistoryImport.GetInfoError.self)
+            |> mapToSignal { permitted in permitted ? .single(parseInfo) : .fail(.generic) }
+        }
+        |> mapToSignal { info in authorization.allowsUnfilteredPicker(account: importAccount) |> map { (info, $0) } }
+        |> deliverOnMainQueue).start(next: { [weak mainWindow] parseInfo, normalPicker in
+            func importPicker(_ params: PeerSelectionControllerParams, direct: Bool = false) -> PeerSelectionController {
+                if normalPicker { return direct ? PeerSelectionControllerImpl(params) : context.sharedContext.makePeerSelectionController(params) }
+                let mode: ShareFilteredPeerPicker.Mode = params.filter.contains(.onlyGroups) ? .importGroup : (params.filter.contains(.onlyPrivateChats) ? .importUser : .importEither)
+                return ShareFilteredPeerPicker(context: context, mode: mode, title: presentationData.strings.ChatImport_Title, visible: { ids in
+                    authorization.candidateIds(account: importAccount, requested: ids) |> map { $0 ?? [] }
+                }, current: { authorization.presentationIsCurrent }, create: params.createNewGroup)
+            }
             switch parseInfo {
             case let .group(groupTitle):
                 var attemptSelectionImpl: ((EnginePeer) -> Void)?
                 var createNewGroupImpl: (() -> Void)?
                 
-                let controller = PeerSelectionControllerImpl(PeerSelectionControllerParams(context: context, filter: [.onlyGroups, .onlyManageable, .excludeDisabled, .doNotSearchMessages], hasContactSelector: false, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
+                let controller = importPicker(PeerSelectionControllerParams(context: context, filter: [.onlyGroups, .onlyManageable, .excludeDisabled, .doNotSearchMessages], hasContactSelector: false, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
                     attemptSelectionImpl?(peer)
                 }, createNewGroup: {
                     createNewGroupImpl?()
-                }, pretendPresentedInModal: true, selectForumThreads: false))
+                }, pretendPresentedInModal: true, selectForumThreads: false), direct: true)
                 
                 controller.customDismiss = {
                     //inForeground.set(false)
@@ -1005,11 +1272,15 @@ private func attemptChatImport(
                 controller.navigationPresentation = .default
                 
                 let beginWithPeer: (EnginePeer.Id) -> Void = { peerId in
-                    navigationController.view.endEditing(true)
-                    navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
-                        //inForeground.set(false)
-                        getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
-                    }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries))
+                    let _ = (authorization.permits(account: ShareControllerAppAccountContext(context: context), peerIds: [peerId])
+                    |> deliverOnMainQueue).startStandalone(next: { permitted in
+                        guard permitted else { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil); return }
+                        navigationController.view.endEditing(true)
+                        navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
+                            //inForeground.set(false)
+                            getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                        }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries, authorizeImportPeer: { actualId in authorization.permits(account: importAccount, peerIds: [actualId]) }, presentationIsCurrent: { authorization.presentationIsCurrent }))
+                    })
                 }
                 
                 attemptSelectionImpl = { peer in
@@ -1035,7 +1306,7 @@ private func attemptChatImport(
                         mainWindow?.present(controller, on: .root)
                     } else {
                         controller.inProgress = true
-                        let _ = (context.engine.historyImport.checkPeerImport(peerId: peer.id)
+                        let _ = (checkedImportPeer(peer.id)
                                  |> deliverOnMainQueue).start(next: { result in
                             controller.inProgress = false
                             
@@ -1112,10 +1383,14 @@ private func attemptChatImport(
                         resolvedGroupTitle = "Group"
                     }
                     let controller = AlertScreen(configuration: AlertScreen.Configuration(actionAlignment: .vertical), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [.init(title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, type: .default, action: {
-                        var signal: Signal<EnginePeer.Id?, NoError> = _internal_createSupergroup(postbox: context.account.stateManager.postbox, network: context.account.stateManager.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
-                        |> map(Optional.init)
-                        |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
-                            return .single(nil)
+                        var signal: Signal<EnginePeer.Id?, NoError> = authorization.permits(account: importAccount, peerIds: [])
+                        |> mapToSignal { permitted -> Signal<EnginePeer.Id?, NoError> in
+                            guard permitted else { return .single(nil) }
+                            return _internal_createSupergroup(postbox: context.account.stateManager.postbox, network: context.account.stateManager.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
+                            |> map(Optional.init)
+                            |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
+                                return .single(nil)
+                            }
                         }
                         
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -1152,7 +1427,7 @@ private func attemptChatImport(
                 navigationController.viewControllers = [controller]
             case let .privateChat(title):
                 var attemptSelectionImpl: ((EnginePeer) -> Void)?
-                let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyPrivateChats, .excludeDisabled, .doNotSearchMessages, .excludeSecretChats], hasChatListSelector: false, hasContactSelector: true, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
+                let controller = importPicker(PeerSelectionControllerParams(context: context, filter: [.onlyPrivateChats, .excludeDisabled, .doNotSearchMessages, .excludeSecretChats], hasChatListSelector: false, hasContactSelector: true, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
                     attemptSelectionImpl?(peer)
                 }, pretendPresentedInModal: true, selectForumThreads: true))
                 
@@ -1168,16 +1443,20 @@ private func attemptChatImport(
                 controller.navigationPresentation = .default
                 
                 let beginWithPeer: (EnginePeer.Id) -> Void = { peerId in
-                    navigationController.view.endEditing(true)
-                    navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
-                        //inForeground.set(false)
-                        getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
-                    }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries))
+                    let _ = (authorization.permits(account: ShareControllerAppAccountContext(context: context), peerIds: [peerId])
+                    |> deliverOnMainQueue).startStandalone(next: { permitted in
+                        guard permitted else { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil); return }
+                        navigationController.view.endEditing(true)
+                        navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
+                            //inForeground.set(false)
+                            getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                        }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries, authorizeImportPeer: { actualId in authorization.permits(account: importAccount, peerIds: [actualId]) }, presentationIsCurrent: { authorization.presentationIsCurrent }))
+                    })
                 }
                 
                 attemptSelectionImpl = { [weak controller] peer in
                     controller?.inProgress = true
-                    let _ = (context.engine.historyImport.checkPeerImport(peerId: peer.id)
+                    let _ = (checkedImportPeer(peer.id)
                              |> deliverOnMainQueue).start(next: { result in
                         controller?.inProgress = false
                         
@@ -1226,7 +1505,7 @@ private func attemptChatImport(
             case let .unknown(peerTitle):
                 var attemptSelectionImpl: ((EnginePeer) -> Void)?
                 var createNewGroupImpl: (() -> Void)?
-                let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.excludeDisabled, .doNotSearchMessages], hasContactSelector: true, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
+                let controller = importPicker(PeerSelectionControllerParams(context: context, filter: [.excludeDisabled, .doNotSearchMessages], hasContactSelector: true, hasGlobalSearch: false, title: presentationData.strings.ChatImport_Title, attemptSelection: { peer, _, _ in
                     attemptSelectionImpl?(peer)
                 }, createNewGroup: {
                     createNewGroupImpl?()
@@ -1244,16 +1523,20 @@ private func attemptChatImport(
                 controller.navigationPresentation = .default
                 
                 let beginWithPeer: (EnginePeer.Id) -> Void = { peerId in
-                    navigationController.view.endEditing(true)
-                    navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
-                        //inForeground.set(false)
-                        getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
-                    }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries))
+                    let _ = (authorization.permits(account: ShareControllerAppAccountContext(context: context), peerIds: [peerId])
+                    |> deliverOnMainQueue).startStandalone(next: { permitted in
+                        guard permitted else { getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil); return }
+                        navigationController.view.endEditing(true)
+                        navigationController.pushViewController(ChatImportActivityScreen(context: context, cancel: {
+                            //inForeground.set(false)
+                            getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                        }, peerId: peerId, archivePath: archivePathValue, mainEntry: mainFile, otherEntries: otherEntries, authorizeImportPeer: { actualId in authorization.permits(account: importAccount, peerIds: [actualId]) }, presentationIsCurrent: { authorization.presentationIsCurrent }))
+                    })
                 }
                 
                 attemptSelectionImpl = { [weak controller] peer in
                     controller?.inProgress = true
-                    let _ = (context.engine.historyImport.checkPeerImport(peerId: peer.id)
+                    let _ = (checkedImportPeer(peer.id)
                              |> deliverOnMainQueue).start(next: { result in
                         controller?.inProgress = false
                         
@@ -1350,10 +1633,14 @@ private func attemptChatImport(
                         resolvedGroupTitle = "Group"
                     }
                     let controller = AlertScreen(configuration: AlertScreen.Configuration(actionAlignment: .vertical), title: presentationData.strings.ChatImport_CreateGroupAlertTitle, text: presentationData.strings.ChatImport_CreateGroupAlertText(resolvedGroupTitle).string, actions: [.init(title: presentationData.strings.ChatImport_CreateGroupAlertImportAction, type: .default, action: {
-                        var signal: Signal<EnginePeer.Id?, NoError> = _internal_createSupergroup(postbox: context.account.postbox, network: context.account.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
-                        |> map(Optional.init)
-                        |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
-                            return .single(nil)
+                        var signal: Signal<EnginePeer.Id?, NoError> = authorization.permits(account: importAccount, peerIds: [])
+                        |> mapToSignal { permitted -> Signal<EnginePeer.Id?, NoError> in
+                            guard permitted else { return .single(nil) }
+                            return _internal_createSupergroup(postbox: context.account.postbox, network: context.account.network, stateManager: context.account.stateManager, title: resolvedGroupTitle, description: nil, username: nil, isForum: false, isForHistoryImport: true)
+                            |> map(Optional.init)
+                            |> `catch` { _ -> Signal<EnginePeer.Id?, NoError> in
+                                return .single(nil)
+                            }
                         }
                         
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }

@@ -51,7 +51,7 @@ public func isAppLocked(state: LockState) -> Bool {
             if timestamp.bootTimestamp != applicationActivityTimestamp.bootTimestamp {
                 return true
             }
-            if timestamp.uptime >= applicationActivityTimestamp.uptime + autolockTimeout {
+            if Int64(timestamp.uptime) >= Int64(applicationActivityTimestamp.uptime) + Int64(autolockTimeout) {
                 return true
             }
         } else {
@@ -79,4 +79,61 @@ public func isAppLockedFailClosed(rootPath: String) -> Bool {
         return true
     }
     return isAppLocked(state: state)
+}
+
+
+/// The Share extension has its own explicit passcode challenge; a successful
+/// challenge must not unlock the whole app. Bind that local authorization to
+/// the exact lock-state observation, and reject an unreadable state.
+public enum ShareExtensionLockSnapshot: Equatable {
+    case missing
+    case readable(Data)
+    case unreadable
+
+    public static func read(rootPath: String) -> Self {
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath)))
+            guard data.count <= 65_536 else { return .unreadable }
+            return .readable(data)
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+                return .missing
+            }
+            return .unreadable
+        }
+    }
+
+    /// One deadline per active presentation; no periodic polling or idle database scan.
+    public var remainingUntilAutomaticLock: Double? {
+        guard case let .readable(data) = self, let state = try? JSONDecoder().decode(LockState.self, from: data),
+              !state.isManuallyLocked, let timeout = state.autolockTimeout, let activity = state.applicationActivityTimestamp else { return nil }
+        var boot: Int32 = 0
+        let uptime = getDeviceUptimeSeconds(&boot)
+        guard boot == activity.bootTimestamp else { return 0.0 }
+        return Double(max(0, Int64(activity.uptime) + Int64(timeout) - Int64(uptime)))
+    }
+
+    public func permitsWithoutChallenge(hasPasscode: Bool) -> Bool {
+        switch self {
+        case .missing:
+            return !hasPasscode
+        case let .readable(data):
+            guard let state = try? JSONDecoder().decode(LockState.self, from: data) else { return false }
+            return !isAppLocked(state: state)
+        case .unreadable:
+            return false
+        }
+    }
+
+    /// Call only after the original, real passcode completion succeeded. Missing
+    /// lock-state with an existing credential can be legitimate on old installs;
+    /// a state that could not be read cannot prove that it remained unchanged.
+    public func matchesVerifiedChallenge(original: Self, hasPasscode: Bool) -> Bool {
+        guard hasPasscode, self == original else { return false }
+        switch self {
+        case .missing: return true
+        case let .readable(data): return (try? JSONDecoder().decode(LockState.self, from: data)) != nil
+        case .unreadable: return false
+        }
+    }
 }

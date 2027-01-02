@@ -6,6 +6,14 @@ import AccountContext
 import ChatListUI
 import TelegramUIPreferences
 
+/// A row can show the name/avatar of a different peer than its send target.
+func sharePresentationProjection<Row, Id: Hashable>(_ rows: [Row], identities: [Set<Id>], visible: Set<Id>) -> [Row] {
+    guard rows.count == identities.count else { return [] }
+    return zip(rows, identities).compactMap { row, ids in
+        !ids.isEmpty && ids.isSubset(of: visible) ? row : nil
+    }
+}
+
 // One selection shared by the grid, recommendations, folders and search results.
 struct ShareScreenSelection {
     private(set) var peers: [EnginePeer] = []
@@ -35,6 +43,24 @@ struct ShareScreenSelection {
 
 final class ShareScreenState {
     let context: AccountContext
+    private let externalConfiguration: ShareScreenExternalConfiguration?
+    private let groupPermission = MetaDisposable()
+    private(set) var mayCreateGroup: Bool
+
+    static func displayIdentity(_ peer: EnginePeer) -> Set<EnginePeer.Id> {
+        var ids: Set<EnginePeer.Id> = [peer.id]
+        if case let .secretChat(secret) = peer { ids.insert(secret.regularPeerId) }
+        if case let .channel(channel) = peer, channel.isMonoForum, let linked = channel.linkedMonoforumId { ids.insert(linked) }
+        return ids
+    }
+
+    private func presentable(_ peers: [EnginePeer]) -> Signal<[EnginePeer], NoError> {
+        guard let externalConfiguration else { return archiveSearchFilteredPeers(context: self.context, peers: peers) }
+        let identities = peers.map(Self.displayIdentity)
+        let ids = Set(identities.flatMap { $0 })
+        return externalConfiguration.visiblePeerIds(self.context, ids)
+        |> map { visible in sharePresentationProjection(peers, identities: identities, visible: visible) }
+    }
     var updated: ((Bool) -> Void)?
     private(set) var revision = 0
     var selection = ShareScreenSelection()
@@ -287,9 +313,23 @@ final class ShareScreenState {
     private let accountPeerDisposable = MetaDisposable()
     private var searchDataStarted = false
 
-    init(context: AccountContext) {
+    init(context: AccountContext, externalConfiguration: ShareScreenExternalConfiguration? = nil) {
         self.context = context
+        self.externalConfiguration = externalConfiguration
+        self.mayCreateGroup = externalConfiguration == nil
+        if let externalConfiguration {
+            self.groupPermission.set((externalConfiguration.authorizePeers(context, []) |> deliverOnMainQueue).start(next: { [weak self] permitted in
+                guard let self else { return }
+                self.mayCreateGroup = permitted
+                self.scheduleChange()
+            }))
+        }
         self.accountPeerDisposable.set((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        |> mapToSignal { [weak self] peer -> Signal<EnginePeer?, NoError> in
+            guard let self, let peer else { return .single(nil) }
+            guard self.externalConfiguration != nil else { return .single(peer) }
+            return self.presentable([peer]) |> map { $0.first }
+        }
         |> deliverOnMainQueue).start(next: { [weak self] accountPeer in
             guard let self else { return }
             if self.accountPeer != accountPeer {
@@ -317,9 +357,9 @@ final class ShareScreenState {
             }
         }))
         self.recommendationsDisposable.set((context.engine.peers.recentPeers()
-        |> mapToSignal { recent in
-            if case let .peers(peers) = recent {
-                return archiveSearchFilteredPeers(context: context, peers: peers.map(EnginePeer.init))
+        |> mapToSignal { [weak self] recent -> Signal<[EnginePeer], NoError> in
+            if case let .peers(peers) = recent, let self {
+                return self.presentable(peers.map(EnginePeer.init))
             } else {
                 return .single([EnginePeer]())
             }
@@ -337,6 +377,7 @@ final class ShareScreenState {
     deinit {
         for disposable in self.folderDisposables.values { disposable.dispose() }
         for disposable in self.folderDetailsDisposables.values { disposable.dispose() }
+        self.groupPermission.dispose()
         self.requirementsDisposable.dispose()
         self.displayPeersDisposable.dispose()
         self.communityDisposable.dispose()
@@ -416,6 +457,14 @@ final class ShareScreenState {
                 }.map(\.element)
                 return (sortedPeers, counts.compactMapValues { $0 }, false)
             }
+            |> mapToSignal { [weak self] peers, counts, loading -> Signal<([EnginePeer], [EnginePeer.Id: Int], Bool), NoError> in
+                guard let self else { return .single(([], [:], false)) }
+                guard self.externalConfiguration != nil else { return .single((peers, counts, loading)) }
+                return self.presentable(peers) |> map { filtered in
+                    let ids = Set(filtered.map(\.id))
+                    return (filtered, counts.filter { ids.contains($0.key) }, loading)
+                }
+            }
         } |> deliverOnMainQueue).start(next: { [weak self] peers, counts, loading in
             guard let self, self.communityPeer?.id == peer.id else { return }
             self.communityPeers = peers
@@ -493,11 +542,21 @@ final class ShareScreenState {
         self.forumTopics = self.topicsCache[peer.id] ?? []
         self.topicsLoading = self.topicsCache[peer.id] == nil
         self.topicsDisposable.set((self.context.engine.messages.peerThreads(peerId: peer.id, isMonoforum: peer.isMonoForum)
-        |> deliverOnMainQueue).start(next: { [weak self] threads, isLoading in
-            guard let self, self.forumPeer?.id == peer.id || self.pendingForumPeer?.id == peer.id else { return }
-            self.forumTopics = threads.map { thread in
-                return Topic(id: thread.id, peer: thread.peer ?? peer, data: thread.data)
+        |> map { threads, loading in (threads.map { Topic(id: $0.id, peer: $0.peer ?? peer, data: $0.data) }, loading) }
+        |> mapToSignal { [weak self] topics, loading -> Signal<([Topic], Bool), NoError> in
+            guard let self else { return .single(([], false)) }
+            guard let externalConfiguration = self.externalConfiguration else { return .single((topics, loading)) }
+            var ids = Set(topics.flatMap { Self.displayIdentity($0.peer) })
+            ids.insert(peer.id)
+            if peer.isMonoForum { ids.formUnion(topics.map { EnginePeer.Id($0.id) }) }
+            return externalConfiguration.visiblePeerIds(self.context, ids) |> map { visible in
+                guard visible.contains(peer.id) else { return ([], false) }
+                return (topics.filter { Self.displayIdentity($0.peer).isSubset(of: visible) && (!peer.isMonoForum || visible.contains(EnginePeer.Id($0.id))) }, loading)
             }
+        }
+        |> deliverOnMainQueue).start(next: { [weak self] topics, isLoading in
+            guard let self, self.forumPeer?.id == peer.id || self.pendingForumPeer?.id == peer.id else { return }
+            self.forumTopics = topics
             self.topicsLoading = isLoading
             if !isLoading { self.topicsCache[peer.id] = self.forumTopics }
             if self.pendingForumPeer?.id == peer.id {
@@ -522,6 +581,7 @@ final class ShareScreenState {
     }
 
     func selectTopic(_ topic: Topic) {
+        guard self.externalConfiguration?.presentationIsCurrent() ?? true else { return }
         guard let peer = self.forumPeer else { return }
         let topicPeer = topic.data == nil && topic.id != EngineMessage.newTopicThreadId ? topic.peer : nil
         self.selection.toggle(peer, topicId: topic.id, topicData: topic.data, topicPeer: topicPeer)
@@ -558,6 +618,7 @@ final class ShareScreenState {
     }
 
     func changed(animated: Bool = false) {
+        guard self.externalConfiguration?.presentationIsCurrent() ?? true else { return }
         self.changeScheduled = false
         self.revision += 1
         self.updated?(animated)
@@ -648,8 +709,9 @@ final class ShareScreenState {
             }
         }
         return signal
-        |> mapToSignal { peers, isComplete in
-            return archiveSearchFilteredPeers(context: context, peers: peers)
+        |> mapToSignal { [weak self] peers, isComplete -> Signal<([EnginePeer], Bool), NoError> in
+            guard let self else { return .single(([], true)) }
+            return self.presentable(peers)
             |> map { filtered in (filtered, isComplete) }
         }
     }

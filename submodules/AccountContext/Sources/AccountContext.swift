@@ -1559,6 +1559,12 @@ public final class ChatMessageFeedItemActions {
     }
 }
 
+/// Optional capability for the real external share controller. Do not fall back to an
+/// unrestricted create form when a lightweight context does not provide this capability.
+public protocol ExternalShareGroupCreationContext: AnyObject {
+    func makeExternalShareGroupController(context: AccountContext, peerIds: [EnginePeer.Id], authorizeSubmission: @escaping () -> Signal<Bool, NoError>, completion: @escaping (EnginePeer.Id, @escaping () -> Void) -> Void) -> ViewController
+}
+
 public protocol SharedAccountContext: AnyObject {
     var sharedContainerPath: String { get }
     var basePath: String { get }

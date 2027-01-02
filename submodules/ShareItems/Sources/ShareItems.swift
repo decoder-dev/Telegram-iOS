@@ -540,7 +540,45 @@ func shareItemGroupingKeys(kinds: [ShareItemGroupingKind], makeKey: () -> Int64)
     return result
 }
 
-public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String) -> Signal<Float, Void> {
+/// Evaluate permission when this recipient's sequential operation actually
+/// starts, not when the caller builds a multi-recipient signal.
+func authorizedShareRecipient<T>(peerId: PeerId, authorizePeer: @escaping (PeerId) -> Signal<Bool, NoError>, start: @escaping () -> Signal<T, StandaloneSendMessagesError>) -> Signal<T, StandaloneSendMessagesError> {
+    return Signal { subscriber in
+        return (authorizePeer(peerId)
+        |> map { Optional.some($0) }
+        |> then(.single(nil))
+        |> take(1)
+        |> map { $0 == true }
+        |> castError(StandaloneSendMessagesError.self)
+        |> mapToSignal { permitted -> Signal<T, StandaloneSendMessagesError> in
+            guard permitted else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
+            return start()
+        }).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+    }
+}
+
+/// Some providers complete an upload without supplying the prepared media. Completion
+/// alone is not a delivery receipt; every later recipient and donation depend on .done.
+func confirmedShareRecipient(peerId: PeerId, _ source: Signal<StandaloneSendMessageStatus, StandaloneSendMessagesError>) -> Signal<Float, StandaloneSendMessagesError> {
+    return Signal { subscriber in
+        let confirmed = Atomic<Bool>(value: false)
+        let highest = Atomic<Float>(value: 0)
+        return source.start(next: { status in
+            switch status {
+            case let .progress(value):
+                if value.isFinite, !confirmed.with({ $0 }) { subscriber.putNext(highest.modify { max($0, min(0.99, value)) }) }
+            case .done:
+                let _ = confirmed.swap(true)
+                subscriber.putNext(1)
+            }
+        }, error: subscriber.putError, completed: {
+            if confirmed.with({ $0 }) { subscriber.putCompletion() }
+            else { subscriber.putError(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
+        })
+    }
+}
+
+public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String, presentationIsCurrent: @escaping () -> Bool, authorizePeer: @escaping (PeerId) -> Signal<Bool, NoError>) -> Signal<Float, Void> {
     var messages: [StandaloneSendEnqueueMessage] = []
     let groupingKeys = shareItemGroupingKeys(kinds: items.map(shareItemGroupingKind), makeKey: {
         return Int64.random(in: Int64.min ... Int64.max)
@@ -605,7 +643,7 @@ public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Net
     }
     
     var peerSignals: Signal<Float, StandaloneSendMessagesError> = .single(0.0)
-    for peerId in peerIds {
+    for (index, peerId) in peerIds.enumerated() {
         var peerMessages = messages
         if let amount = requireStars[peerId] {
             var updatedMessages: [StandaloneSendEnqueueMessage] = []
@@ -616,26 +654,21 @@ public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Net
             }
             peerMessages = updatedMessages
         }
-        peerSignals = peerSignals |> then(standaloneSendEnqueueMessages(
-            accountPeerId: accountPeerId,
-            postbox: postbox,
-            network: network,
-            stateManager: stateManager,
-            auxiliaryMethods: auxiliaryMethods,
-            peerId: peerId,
-            threadId: threadIds[peerId],
-            messages: peerMessages
-        )
-        |> mapToSignal { status -> Signal<Float, StandaloneSendMessagesError> in
-            switch status {
-            case let .progress(progress):
-                //return .single(progress)
-                let _ = progress
-                return .complete()
-            case .done:
-                return .complete()
-            }
-        })
+        let messagesToSend = peerMessages
+        peerSignals = peerSignals |> then(confirmedShareRecipient(peerId: peerId, authorizedShareRecipient(peerId: peerId, authorizePeer: authorizePeer, start: {
+            return standaloneSendEnqueueMessages(
+                accountPeerId: accountPeerId,
+                postbox: postbox,
+                network: network,
+                stateManager: stateManager,
+                auxiliaryMethods: auxiliaryMethods,
+                peerId: peerId,
+                threadId: threadIds[peerId],
+                messages: messagesToSend,
+                authorizeOperation: { authorizePeer(peerId) },
+                presentationIsCurrent: presentationIsCurrent
+            )
+        })) |> map { (Float(index) + $0) / Float(peerIds.count) })
     }
     return peerSignals
     |> mapError { _ -> Void in

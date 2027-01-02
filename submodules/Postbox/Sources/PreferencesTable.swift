@@ -22,6 +22,12 @@ final class PreferencesTable: Table {
         })
     }
     
+    func getFresh(key: ValueBoxKey) -> PreferencesEntry? {
+        // The owning write transaction has not flushed its modified entries to the table yet.
+        if updatedEntryKeys.contains(key) { return cachedEntries[key]?.entry }
+        return valueBox.get(table, key: key).map { PreferencesEntry(data: $0.makeData()) }
+    }
+
     func get(key: ValueBoxKey) -> PreferencesEntry? {
         if let cached = self.cachedEntries[key] {
             return cached.entry

@@ -196,7 +196,7 @@ func thermalEnergySettings(_ configured: EnergyUsageSettings, state: ProcessInfo
     return result
 }
 
-public final class SharedAccountContextImpl: SharedAccountContext {
+public final class SharedAccountContextImpl: SharedAccountContext, ExternalShareGroupCreationContext {
     public let mainWindow: Window1?
     public let applicationBindings: TelegramApplicationBindings
     public let sharedContainerPath: String
@@ -3206,6 +3206,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         openAddPersonContactImpl(context: context, peerId: peerId, pushController: pushController, present: present)
     }
     
+    public func makeExternalShareGroupController(context: AccountContext, peerIds: [EnginePeer.Id], authorizeSubmission: @escaping () -> Signal<Bool, NoError>, completion: @escaping (EnginePeer.Id, @escaping () -> Void) -> Void) -> ViewController {
+        return createGroupControllerImpl(context: context, peerIds: peerIds, authorizeExternalShare: authorizeSubmission, completion: completion)
+    }
+
     public func makeCreateGroupController(context: AccountContext, peerIds: [EnginePeer.Id], initialTitle: String?, mode: CreateGroupMode, completion: ((EnginePeer.Id, @escaping () -> Void) -> Void)?) -> ViewController {
         return createGroupControllerImpl(context: context, peerIds: peerIds, initialTitle: initialTitle, mode: mode, completion: completion)
     }

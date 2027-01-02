@@ -206,13 +206,13 @@ func _internal_createForumChannelTopic(account: Account, peerId: PeerId, title: 
     return _internal_createForumChannelTopic(postbox: account.postbox, network: account.network, stateManager: account.stateManager, accountPeerId: account.peerId, peerId: peerId, title: title, iconColor: iconColor, iconFileId: iconFileId, isTitleMissing: false)
 }
     
-func _internal_createForumChannelTopic(postbox: Postbox, network: Network, stateManager: AccountStateManager, accountPeerId: PeerId, peerId: PeerId, title: String, iconColor: Int32, iconFileId: Int64?, isTitleMissing: Bool) -> Signal<Int64, CreateForumChannelTopicError> {
+func _internal_createForumChannelTopic(postbox: Postbox, network: Network, stateManager: AccountStateManager, accountPeerId: PeerId, peerId: PeerId, title: String, iconColor: Int32, iconFileId: Int64?, isTitleMissing: Bool, presentationIsCurrent: (() -> Bool)? = nil) -> Signal<Int64, CreateForumChannelTopicError> {
     return postbox.transaction { transaction -> Peer? in
         return transaction.getPeer(peerId)
     }
     |> castError(CreateForumChannelTopicError.self)
     |> mapToSignal { peer -> Signal<Int64, CreateForumChannelTopicError> in
-        guard let peer = peer else {
+        guard presentationIsCurrent?() ?? true, let peer = peer else {
             return .fail(.generic)
         }
         guard let inputPeer = apiInputPeer(peer) else {
@@ -226,7 +226,7 @@ func _internal_createForumChannelTopic(postbox: Postbox, network: Network, state
         if isTitleMissing {
             flags |= (1 << 4)
         }
-        return network.request(Api.functions.messages.createForumTopic(
+        let operation = network.request(Api.functions.messages.createForumTopic(
             flags: flags,
             peer: inputPeer,
             title: title,
@@ -280,6 +280,7 @@ func _internal_createForumChannelTopic(postbox: Postbox, network: Network, state
                 return .fail(.generic)
             }
         }
+        return standaloneCurrentEffect(isCurrent: presentationIsCurrent, denied: CreateForumChannelTopicError.generic, operation)
     }
 }
 

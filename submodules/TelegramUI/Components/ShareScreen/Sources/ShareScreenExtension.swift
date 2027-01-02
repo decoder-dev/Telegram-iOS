@@ -8,16 +8,29 @@ import TelegramPresentationData
 import ShareController
 import ViewControllerComponent
 import ContextUI
+import SwiftSignalKit
 
 public final class ShareScreenExternalConfiguration {
     public let environment: ShareControllerEnvironment
     public let accounts: [(context: AccountContext, peer: EnginePeer)]
     public let immediatePeerId: EnginePeer.Id?
+    public let primaryAccountId: AccountRecordId
+    public let authorizeAccounts: () -> Signal<Set<Int64>, NoError>
+    public let presentationIsCurrent: () -> Bool
+    public let visiblePeerIds: (AccountContext, Set<EnginePeer.Id>) -> Signal<Set<EnginePeer.Id>, NoError>
+    public let allowsUnfilteredPicker: (AccountContext) -> Signal<Bool, NoError>
+    public let authorizePeers: (AccountContext, [EnginePeer.Id]) -> Signal<Bool, NoError>
 
-    public init(environment: ShareControllerEnvironment, accounts: [(context: AccountContext, peer: EnginePeer)], immediatePeerId: EnginePeer.Id? = nil) {
+    public init(environment: ShareControllerEnvironment, accounts: [(context: AccountContext, peer: EnginePeer)], immediatePeerId: EnginePeer.Id? = nil, primaryAccountId: AccountRecordId, authorizeAccounts: @escaping () -> Signal<Set<Int64>, NoError>, authorizePeers: @escaping (AccountContext, [EnginePeer.Id]) -> Signal<Bool, NoError>, visiblePeerIds: @escaping (AccountContext, Set<EnginePeer.Id>) -> Signal<Set<EnginePeer.Id>, NoError>, allowsUnfilteredPicker: @escaping (AccountContext) -> Signal<Bool, NoError>, presentationIsCurrent: @escaping () -> Bool) {
         self.environment = environment
         self.accounts = accounts
         self.immediatePeerId = immediatePeerId
+        self.primaryAccountId = primaryAccountId
+        self.authorizeAccounts = authorizeAccounts
+        self.presentationIsCurrent = presentationIsCurrent
+        self.visiblePeerIds = visiblePeerIds
+        self.allowsUnfilteredPicker = allowsUnfilteredPicker
+        self.authorizePeers = authorizePeers
     }
 }
 

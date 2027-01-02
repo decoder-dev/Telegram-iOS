@@ -86,6 +86,7 @@ private final class ImportManager {
         case done
     }
     
+    private let presentationIsCurrent: () -> Bool
     private let account: Account
     private let archivePath: String?
     private let entries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)]
@@ -111,7 +112,8 @@ private final class ImportManager {
         return self.statePromise.get()
     }
     
-    init(account: Account, peerId: EnginePeer.Id, mainFile: EngineTempBox.File, archivePath: String?, entries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)]) {
+    init(account: Account, peerId: EnginePeer.Id, mainFile: EngineTempBox.File, archivePath: String?, entries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)], presentationIsCurrent: @escaping () -> Bool) {
+        self.presentationIsCurrent = presentationIsCurrent
         self.account = account
         self.archivePath = archivePath
         self.entries = entries
@@ -134,7 +136,7 @@ private final class ImportManager {
             Logger.shared.log("ChatImportScreen", "    \(entry.1)")
         }
         
-        self.disposable.set((TelegramEngine(account: self.account).historyImport.initSession(peerId: peerId, file: mainFile, mediaCount: Int32(entries.count))
+        self.disposable.set((TelegramEngine(account: self.account).historyImport.initSession(peerId: peerId, file: mainFile, mediaCount: Int32(entries.count), presentationIsCurrent: presentationIsCurrent)
         |> mapError { error -> ImportError in
             switch error {
             case .chatAdminRequired:
@@ -200,7 +202,7 @@ private final class ImportManager {
             self.failWithError(.generic)
             return
         }
-        self.disposable.set((TelegramEngine(account: self.account).historyImport.startImport(session: session)
+        self.disposable.set((TelegramEngine(account: self.account).historyImport.startImport(session: session, presentationIsCurrent: self.presentationIsCurrent)
         |> deliverOnMainQueue).startStrict(error: { [weak self] _ in
             guard let strongSelf = self else {
                 return
@@ -215,6 +217,7 @@ private final class ImportManager {
     }
     
     private func updateState() {
+        guard self.presentationIsCurrent() else { self.failWithError(.generic); return }
         guard let session = self.session else {
             Logger.shared.log("ChatImportScreen", "updateState called with no session, ignoring")
             return
@@ -269,6 +272,7 @@ private final class ImportManager {
                 return EmptyDisposable
             }
             
+            let presentationIsCurrent = self.presentationIsCurrent
             let account = self.account
             
             let uploadedEntrySignal: Signal<Float, ImportError> = unpackedFile
@@ -278,7 +282,7 @@ private final class ImportManager {
                 if !pathExtension.isEmpty, let value = TGMimeTypeMap.mimeType(forExtension: pathExtension) {
                     mimeType = value
                 }
-                return TelegramEngine(account: account).historyImport.uploadMedia(session: session, file: tempFile, disposeFileAfterDone: true, fileName: entry.0.path, mimeType: mimeType, type: entry.2)
+                return TelegramEngine(account: account).historyImport.uploadMedia(session: session, file: tempFile, disposeFileAfterDone: true, fileName: entry.0.path, mimeType: mimeType, type: entry.2, presentationIsCurrent: presentationIsCurrent)
                 |> mapError { error -> ImportError in
                     switch error {
                     case .chatAdminRequired:
@@ -772,7 +776,12 @@ public final class ChatImportActivityScreen: ViewController {
         }
     }
     
-    public init(context: AccountContext, cancel: @escaping () -> Void, peerId: EnginePeer.Id, archivePath: String?, mainEntry: EngineTempBox.File, otherEntries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)]) {
+    private let authorizeImportPeer: (EnginePeer.Id) -> Signal<Bool, NoError>
+    private let presentationIsCurrent: () -> Bool
+
+    public init(context: AccountContext, cancel: @escaping () -> Void, peerId: EnginePeer.Id, archivePath: String?, mainEntry: EngineTempBox.File, otherEntries: [(SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)], authorizeImportPeer: @escaping (EnginePeer.Id) -> Signal<Bool, NoError> = { _ in .single(true) }, presentationIsCurrent: @escaping () -> Bool = { true }) {
+        self.authorizeImportPeer = authorizeImportPeer
+        self.presentationIsCurrent = presentationIsCurrent
         self.context = context
         self.cancel = cancel
         self.peerId = peerId
@@ -844,6 +853,7 @@ public final class ChatImportActivityScreen: ViewController {
         self.progressEstimator = ProgressEstimator()
         self.beganCompletion = false
         
+        guard self.presentationIsCurrent() else { self.cancel(); return }
         let resolvedPeerId: Signal<EnginePeer.Id, ImportManager.ImportError>
         if self.peerId.namespace == Namespaces.Peer.CloudGroup {
             resolvedPeerId = self.context.engine.peers.convertGroupToSupergroup(peerId: self.peerId)
@@ -855,11 +865,15 @@ public final class ChatImportActivityScreen: ViewController {
         }
         
         self.disposable.set((resolvedPeerId
-        |> deliverOnMainQueue).startStrict(next: { [weak self] peerId in
+        |> mapToSignal { [weak self] id -> Signal<EnginePeer.Id, ImportManager.ImportError> in
+            guard let self, self.presentationIsCurrent() else { return .fail(.generic) }
+            return self.authorizeImportPeer(id) |> take(1) |> castError(ImportManager.ImportError.self)
+            |> mapToSignal { permitted in permitted ? .single(id) : .fail(.generic) }
+        } |> deliverOnMainQueue).startStrict(next: { [weak self] peerId in
             guard let strongSelf = self else {
                 return
             }
-            let importManager = ImportManager(account: strongSelf.context.account, peerId: peerId, mainFile: strongSelf.mainEntry, archivePath: strongSelf.archivePath, entries: strongSelf.otherEntries)
+            let importManager = ImportManager(account: strongSelf.context.account, peerId: peerId, mainFile: strongSelf.mainEntry, archivePath: strongSelf.archivePath, entries: strongSelf.otherEntries, presentationIsCurrent: strongSelf.presentationIsCurrent)
             strongSelf.importManager = importManager
             strongSelf.progressDisposable.set((importManager.state
             |> deliverOnMainQueue).startStrict(next: { state in

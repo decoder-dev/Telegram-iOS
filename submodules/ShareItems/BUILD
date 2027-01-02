@@ -38,6 +38,7 @@ swift_library(
     deps = [
         ":ShareItems",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
     ],
 )
 

@@ -307,6 +307,8 @@ public final class ShareScreen: ViewControllerComponentContainer {
     private let forcedActionTitle: String?
     fileprivate private(set) var startAtTimestampEnabled = false
     private let peerDisposable = MetaDisposable()
+    private let externalAccountAuthorization = MetaDisposable()
+    private let externalPeerAuthorization = MetaDisposable()
     private let showSenderNames = ValuePromise<Bool>(true)
     private var showsSenderNames = true {
         didSet { self.showSenderNames.set(self.showsSenderNames) }
@@ -373,7 +375,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
         self.preferredAction = preferredAction
         self.externalShareSubject = externalShareSubject
         self.shareAsLink = shareAsLink
-        self.model = ShareScreenState(context: context)
+        self.model = ShareScreenState(context: context, externalConfiguration: externalConfiguration)
         self.model.defersItemsUntilFirstLoad = externalConfiguration != nil
         self.sender = ShareScreenSendCoordinator(context: context, subject: subject)
         let contentReady = self.contentReady
@@ -388,7 +390,12 @@ public final class ShareScreen: ViewControllerComponentContainer {
             self.accountInUse.set(externalConfiguration.environment.setAccountUserInterfaceInUse(id: context.account.id))
         }
         if let peerId = externalConfiguration?.immediatePeerId ?? immediatePeerId {
-            self.peerDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            let permitted = externalConfiguration?.authorizePeers(context, [peerId]) ?? .single(true)
+            self.peerDisposable.set((permitted
+            |> mapToSignal { allowed -> Signal<EnginePeer?, NoError> in
+                guard allowed else { return .single(nil) }
+                return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            }
             |> deliverOnMainQueue).start(next: { [weak self] peer in
                 guard let self, let peer else { return }
                 self.select(peer)
@@ -490,6 +497,11 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
 
     private func configureSender() {
+        if let configuration = self.externalConfiguration {
+            let context = self.context
+            self.sender.externalAuthorization = { ids in configuration.authorizePeers(context, ids) }
+            self.sender.externalAuthorizationRejected = { [weak self] in self?.close(animated: false) }
+        }
         self.sender.updated = { [weak self] in
             guard let self else { return }
             if !self.sender.isSending { self.loadingNode = nil }
@@ -518,32 +530,52 @@ public final class ShareScreen: ViewControllerComponentContainer {
         self.sender.mediaStartTimestamp = self.effectiveStartTimestamp
     }
 
+    private var canShareStoryFromCurrentAccount: Bool {
+        return self.shareStory != nil && (self.externalConfiguration?.primaryAccountId == nil || self.externalConfiguration?.primaryAccountId == self.context.account.id)
+    }
+
     private func refreshComponent() {
-        self.updateComponent(component: AnyComponent(ShareScreenComponent(model: self.model, sender: self.sender, externalShare: self.externalConfiguration == nil, initialCaption: self.caption, hasStory: self.shareStory != nil, animateOut: self.animateOut)), transition: .immediate)
+        self.updateComponent(component: AnyComponent(ShareScreenComponent(model: self.model, sender: self.sender, externalShare: self.externalConfiguration == nil, initialCaption: self.caption, hasStory: self.canShareStoryFromCurrentAccount, animateOut: self.animateOut)), transition: .immediate)
     }
 
     fileprivate func presentAccountMenu(source: GlassContextExtractableContainer) {
         guard !self.sender.isSending, let configuration = self.externalConfiguration else { return }
-        let data = self.context.sharedContext.currentPresentationData.with { $0 }
-        let items: [ContextMenuItem] = configuration.accounts.map { account in
-            .custom(AccountPeerContextItem(context: account.context, account: account.context.account, peer: account.peer, action: { [weak self] _, dismiss in
-                dismiss(.default)
-                guard let self, self.context.account.id != account.context.account.id else { return }
-                self.caption = self.captureCaption?() ?? self.caption
-                self.endEditing()
-                self.model.updated = nil
-                self.context = account.context
-                self.model = ShareScreenState(context: account.context)
-                self.model.defersItemsUntilFirstLoad = true
-                self.model.appearanceAnimationStart = CACurrentMediaTime()
-                self.sender = ShareScreenSendCoordinator(context: account.context, subject: self.subject)
-                self.configureSender()
-                self.accountInUse.set(configuration.environment.setAccountUserInterfaceInUse(id: account.context.account.id))
-                self.refreshComponent()
-            }), true)
-        }
-        let menu = makeContextController(presentationData: data, source: .reference(ShareScreenAccountReferenceSource(sourceView: source)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
-        self.presentInGlobalOverlay(menu)
+        let original = self.context
+        self.externalAccountAuthorization.set((configuration.authorizeAccounts()
+        |> deliverOnMainQueue).start(next: { [weak self, weak source] visible in
+            guard let self, let source, self.context === original, !self.isClosing, !self.sender.isSending else { return }
+            guard visible.contains(original.account.id.int64) else { self.close(animated: false); return }
+            let data = original.sharedContext.currentPresentationData.with { $0 }
+            let items: [ContextMenuItem] = configuration.accounts.filter { visible.contains($0.context.account.id.int64) }.map { account in
+                .custom(AccountPeerContextItem(context: account.context, account: account.context.account, peer: account.peer, action: { [weak self] _, dismiss in
+                    dismiss(.default)
+                    guard let self, self.context === original, self.context.account.id != account.context.account.id, !self.isClosing else { return }
+                    self.externalAccountAuthorization.set((configuration.authorizeAccounts()
+                    |> deliverOnMainQueue).start(next: { [weak self] currentVisible in
+                        guard let self, self.context === original, !self.isClosing, !self.sender.isSending else { return }
+                        guard currentVisible.contains(original.account.id.int64), currentVisible.contains(account.context.account.id.int64) else {
+                            self.close(animated: false)
+                            return
+                        }
+                        self.externalPeerAuthorization.set(nil)
+                        self.caption = self.captureCaption?() ?? self.caption
+                        self.endEditing()
+                        self.model.updated = nil
+                        self.context = account.context
+                        self.model = ShareScreenState(context: account.context, externalConfiguration: configuration)
+                        self.model.defersItemsUntilFirstLoad = true
+                        self.model.appearanceAnimationStart = CACurrentMediaTime()
+                        self.sender = ShareScreenSendCoordinator(context: account.context, subject: self.subject)
+                        self.configureSender()
+                        self.accountInUse.set(configuration.environment.setAccountUserInterfaceInUse(id: account.context.account.id))
+                        self.refreshComponent()
+                    }))
+                }), true)
+            }
+            guard !items.isEmpty else { return }
+            let menu = makeContextController(presentationData: data, source: .reference(ShareScreenAccountReferenceSource(sourceView: source)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+            self.presentInGlobalOverlay(menu)
+        }))
     }
 
     private var showsSenderNameOptions: Bool {
@@ -633,7 +665,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
 
     required public init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { self.accountInUse.dispose(); self.completionDisposable.dispose(); self.linkDisposable.dispose(); self.groupDisposable.dispose(); self.saveDisposable.dispose(); self.peerDisposable.dispose() }
+    deinit { self.accountInUse.dispose(); self.completionDisposable.dispose(); self.linkDisposable.dispose(); self.groupDisposable.dispose(); self.saveDisposable.dispose(); self.peerDisposable.dispose(); self.externalAccountAuthorization.dispose(); self.externalPeerAuthorization.dispose() }
 
     fileprivate var copyTitle: String? {
         let strings = self.context.sharedContext.currentPresentationData.with { $0.strings }
@@ -799,8 +831,19 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     fileprivate func repost() {
         guard !self.sender.isSending, let shareStory = self.shareStory else { return }
-        if self.externalConfiguration != nil {
-            self.dismiss(completion: shareStory)
+        if let configuration = self.externalConfiguration {
+            guard self.context.account.id == configuration.primaryAccountId else { return }
+            let original = self.context
+            self.externalAccountAuthorization.set((configuration.authorizePeers(original, [])
+            |> deliverOnMainQueue).start(next: { [weak self] permitted in
+                guard let self, self.context === original, !self.isClosing, !self.sender.isSending else { return }
+                guard permitted else { self.close(animated: false); return }
+                // The extension must not complete its OS request before item providers
+                // finish transferring their temporary URLs and the owner receipt is on disk.
+                self.isClosing = true
+                self.endEditing()
+                shareStory()
+            }))
             return
         }
         self.animateOut.invoke(Action { [weak self] _ in
@@ -832,7 +875,22 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
 
     fileprivate func select(_ peer: EnginePeer) {
-        guard !self.sender.isSending else { return }
+        guard !self.sender.isSending, !self.isClosing else { return }
+        if let configuration = self.externalConfiguration {
+            let original = self.context
+            self.externalPeerAuthorization.set((configuration.authorizePeers(original, Array(ShareScreenState.displayIdentity(peer)))
+            |> deliverOnMainQueue).start(next: { [weak self] permitted in
+                guard let self, self.context === original, !self.isClosing, !self.sender.isSending else { return }
+                guard permitted else { return }
+                self.selectAuthorized(peer)
+            }))
+        } else {
+            self.selectAuthorized(peer)
+        }
+    }
+
+    private func selectAuthorized(_ peer: EnginePeer) {
+        guard !self.sender.isSending, !self.isClosing else { return }
         if !self.model.selection.contains(peer.id), self.model.messagingRequirement(for: peer).requiresPremium {
             self.presentPremiumRequired(peer)
             return
@@ -859,7 +917,20 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
 
     fileprivate func createGroup(caption: NSAttributedString) {
-        guard !self.sender.isSending else { return }
+        guard !self.sender.isSending, !self.isClosing, self.model.mayCreateGroup else { return }
+        if let externalConfiguration {
+            let original = self.context
+            self.externalPeerAuthorization.set((externalConfiguration.allowsUnfilteredPicker(original)
+            |> deliverOnMainQueue).start(next: { [weak self] allowed in
+                guard let self, self.context === original, !self.isClosing, externalConfiguration.presentationIsCurrent() else { return }
+                self.createAuthorizedGroup(caption: caption, useFilteredPicker: !allowed)
+            }))
+        } else {
+            self.createAuthorizedGroup(caption: caption)
+        }
+    }
+
+    private func createAuthorizedGroup(caption: NSAttributedString, useFilteredPicker: Bool = false) {
         self.caption = caption
         self.endEditing()
         let users = self.model.selection.peers.filter { peer in
@@ -867,7 +938,18 @@ public final class ShareScreen: ViewControllerComponentContainer {
             return false
         }
         guard let navigation = self.navigationController as? NavigationController else { return }
-        if users.isEmpty {
+        if users.isEmpty, useFilteredPicker, let configuration = self.externalConfiguration {
+            let original = self.context
+            let title = original.sharedContext.currentPresentationData.with { $0.strings.ShareScreen_CreateGroupTooltip }
+            let selector = ShareFilteredPeerPicker(context: original, mode: .members, title: title, visible: { ids in configuration.visiblePeerIds(original, ids) }, current: configuration.presentationIsCurrent)
+            selector.customDismiss = { [weak selector] in selector?.dismiss() }
+            selector.memberIdsSelected = { [weak self, weak selector] ids in
+                guard let self, self.context === original, !self.isClosing else { return }
+                self.presentGroupCreation(peerIds: ids, navigation: selector?.navigationController as? NavigationController)
+            }
+            selector.navigationPresentation = .modal
+            navigation.pushViewController(selector)
+        } else if users.isEmpty {
             let selector = self.context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(context: self.context, mode: .groupCreation(isCall: false), onlyWriteable: true))
             self.groupDisposable.set((selector.result |> deliverOnMainQueue).start(next: { [weak self, weak selector] result in
                 guard let self, let selector, case let .result(ids, _) = result else { return }
@@ -887,14 +969,39 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     private func presentGroupCreation(peerIds: [EnginePeer.Id], navigation: NavigationController?) {
         guard let navigation else { return }
-        let controller = self.context.sharedContext.makeCreateGroupController(context: self.context, peerIds: peerIds, initialTitle: nil, mode: .generic, completion: { [weak self, weak navigation] id, _ in
+        if let externalConfiguration {
+            let original = self.context
+            self.externalPeerAuthorization.set((externalConfiguration.authorizePeers(original, peerIds)
+            |> deliverOnMainQueue).start(next: { [weak self, weak navigation] allowed in
+                guard let self, let navigation, allowed, self.context === original, !self.isClosing, externalConfiguration.presentationIsCurrent() else { return }
+                self.presentAuthorizedGroupCreation(peerIds: peerIds, navigation: navigation)
+            }))
+        } else {
+            self.presentAuthorizedGroupCreation(peerIds: peerIds, navigation: navigation)
+        }
+    }
+
+    private func presentAuthorizedGroupCreation(peerIds: [EnginePeer.Id], navigation: NavigationController) {
+        let original = self.context
+        let completion: (EnginePeer.Id, @escaping () -> Void) -> Void = { [weak self, weak navigation] id, _ in
             guard let self else { return }
             self.groupDisposable.set((self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: id)) |> deliverOnMainQueue).start(next: { [weak self, weak navigation] peer in
-                guard let self, let peer else { return }
+                guard let self, let peer, self.externalConfiguration?.presentationIsCurrent() ?? true else { return }
                 self.model.selectCreatedGroup(peer)
                 navigation?.setViewControllers([self], animated: true)
             }))
-        })
+        }
+        let controller: ViewController
+        if let externalConfiguration {
+            guard let factory = original.sharedContext as? ExternalShareGroupCreationContext else { return }
+            controller = factory.makeExternalShareGroupController(context: original, peerIds: peerIds, authorizeSubmission: { [weak self] in
+                guard let self, self.context === original, !self.isClosing else { return .single(false) }
+                return externalConfiguration.authorizePeers(original, peerIds) |> deliverOnMainQueue
+                |> map { allowed in allowed && externalConfiguration.presentationIsCurrent() }
+            }, completion: completion)
+        } else {
+            controller = original.sharedContext.makeCreateGroupController(context: original, peerIds: peerIds, initialTitle: nil, mode: .generic, completion: completion)
+        }
         controller.navigationPresentation = .modal
         navigation.pushViewController(controller)
     }

@@ -578,6 +578,7 @@ final class ShareScreenContentComponent: Component {
             }
             let searchSize = self.search.update(transition: transition, component: AnyComponent(SearchInputPanelComponent(
                 context: model.context, theme: environment.theme, strings: environment.strings, metrics: environment.metrics, safeInsets: .zero,
+                mayCreateGroup: model.mayCreateGroup,
                 groupPeers: model.selection.peers.filter { if case let .user(user) = $0 { return user.botInfo == nil && user.id != model.context.account.peerId }; return false },
                 isVisible: true,
                 isSearching: model.isSearching,
@@ -593,11 +594,11 @@ final class ShareScreenContentComponent: Component {
                     component.createGroup()
                 },
                 groupTooltip: { [weak self] source in
-                    guard let self, let model = self.component?.model else { return }
+                    guard let self, let model = self.component?.model, model.mayCreateGroup else { return }
                     let accountManager = model.context.sharedContext.accountManager
                     let _ = (ApplicationSpecificNotice.getShareCreateGroupTooltip(accountManager: accountManager)
                     |> deliverOnMainQueue).startStandalone(next: { [weak self, weak source] count in
-                        guard count < 3, let self, let source, source.window != nil, let environment = self.environment, let model = self.component?.model, let controller = environment.controller() else { return }
+                        guard count < 3, let self, let source, source.window != nil, let environment = self.environment, let model = self.component?.model, model.mayCreateGroup, let controller = environment.controller() else { return }
                         let _ = ApplicationSpecificNotice.incrementShareCreateGroupTooltip(accountManager: accountManager).startStandalone()
                         let sourceFrame = source.convert(source.bounds, to: controller.view)
                         let tooltip = TooltipScreen(account: model.context.account, sharedContext: model.context.sharedContext, text: .plain(text: environment.strings.ShareScreen_CreateGroupTooltip), style: .default, icon: nil, location: .point(sourceFrame.insetBy(dx: 0.0, dy: 2.0), .top), displayDuration: .custom(4.0), inset: 16.0, shouldDismissOnTouch: { _, _ in

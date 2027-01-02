@@ -278,6 +278,7 @@ public enum ArchiveProtectionPresentationFence {
 
     public static func begin(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64, requiresLocked: Bool = true) -> Ticket? {
         guard Thread.isMainThread, ArchiveLockSession.shared.authorizationGeneration(accountId: accountId, accountPeerId: accountPeerId) == generation else { return nil }
+        SharePresentationBoundary.invalidate()
         let entry = Entry(peerId: accountPeerId, revision: UUID().uuidString, durable: false, committed: false)
         let ticket = Ticket(accountId: accountId, entry: entry, previous: self.entries[accountId], generation: generation, requiresLocked: requiresLocked)
         self.entries[accountId] = entry
@@ -292,6 +293,7 @@ public enum ArchiveProtectionPresentationFence {
     public static func markDurablyCommitted(_ ticket: Ticket) -> Bool {
         guard Thread.isMainThread, self.entries[ticket.accountId] == ticket.entry else { return false }
         let session = ArchiveLockSession.shared
+        SharePresentationBoundary.invalidate()
         var entry = ticket.entry
         entry.durable = true
         let exactEpoch = session.authorizationGeneration(accountId: ticket.accountId, accountPeerId: ticket.entry.peerId) == ticket.generation
@@ -1057,8 +1059,11 @@ public func updateChatArchiveSettings(engine: TelegramEngine, _ f: @escaping (Ch
         } else {
             currentSettings = .default
         }
-        return SharedPreferencesEntry(f(currentSettings))
+        let updated = f(currentSettings)
+        if updated != currentSettings { SharePresentationBoundary.invalidate() }
+        return SharedPreferencesEntry(updated)
     })
+    |> afterCompleted { SharePresentationBoundary.invalidate() }
 }
 
 /// Irreversible visible-media export in the initially unprotected-account-only policy.
@@ -1166,10 +1171,13 @@ public func updateHiddenAccountsSettings(accountManager: AccountManager<Telegram
         }
         transaction.updateSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings, { entry in
             let current = entry?.get(HiddenAccountsSettings.self) ?? .default
-            return SharedPreferencesEntry(f(current).keepingAccounts(liveAccountIds))
+            let updated = f(current).keepingAccounts(liveAccountIds)
+            if updated != current { SharePresentationBoundary.invalidate() }
+            return SharedPreferencesEntry(updated)
         })
     }
     |> ignoreValues
+    |> afterCompleted { SharePresentationBoundary.invalidate() }
 }
 
 /// Whether this account's notifications and calls are redacted because it is hidden and not opened. Reads the stored
@@ -1283,4 +1291,53 @@ public func widgetVisibleAccountIds(accountManager: AccountManager<TelegramAccou
         return storedVisibleAccountIdsForExtension(entry: transaction.getSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings), candidates: candidates)
     }
     |> take(1)
+}
+
+
+/// The Share extension starts from one explicit current account. It may offer
+/// other still-signed-in, visible accounts, but cannot reveal a hidden primary
+/// or silently substitute another account when the original one is revoked.
+public func shareExtensionVisibleAccountIds(expectedPrimary: AccountRecordId, currentId: AccountRecordId?, records: [AccountRecord<TelegramAccountManagerTypes.Attribute>], hiddenEntry: PreferencesEntry?, candidates: Set<Int64>) -> Set<Int64> {
+    guard currentId == expectedPrimary else { return [] }
+    let live = Set(records.compactMap { record -> Int64? in
+        guard !record.attributes.contains(where: { attribute in
+            if case .loggedOut = attribute { return true }
+            return false
+        }) else { return nil }
+        return record.id.int64
+    })
+    let visible = storedVisibleAccountIdsForExtension(entry: hiddenEntry, candidates: candidates.intersection(live))
+    return visible.contains(expectedPrimary.int64) ? visible : []
+}
+
+
+/// No unlock-session exception in an OS extension. Missing policy is only a
+/// verified ordinary account when Keychain confirms absence; decode/lookup
+/// failure, contradictory settings and an invalid account never grant export.
+public func shareArchiveCandidatePolicy(transaction: Transaction, accountPeerId: EnginePeer.Id) -> ChatArchiveSettings? {
+    guard let state = transaction.getFreshState() as? AuthorizedAccountState, state.peerId == accountPeerId else { return nil }
+    let policy: ChatArchiveSettings
+    if let raw = transaction.getFreshPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
+        guard let decoded = raw.get(ChatArchiveSettings.self) else { return nil }
+        policy = decoded
+    } else {
+        policy = .default
+    }
+    guard policy.pendingCredentialRevision == nil else { return nil }
+    if !policy.isPasswordConfigured {
+        guard policy.individuallyLockedPeers.isEmpty, !policy.useBiometrics, policy.biometricsDomainState == nil,
+              policy.legacyLockPasswordHash == nil, policy.passwordVerifier == nil,
+              ArchivePasswordKeychain.definitelyAbsentForVisibleExport(peerId: accountPeerId) else { return nil }
+    }
+    return policy
+}
+
+public func shareArchiveCandidateIds(transaction: Transaction, accountPeerId: EnginePeer.Id, policy: ChatArchiveSettings, candidates: Set<EnginePeer.Id>) -> Set<EnginePeer.Id> {
+    guard policy.pendingCredentialRevision == nil else { return [] }
+    return Set(candidates.filter { id in
+        guard let raw = transaction.getFreshPeer(id), !raw.isDeleted else { return false }
+        guard policy.isPasswordConfigured else { return true }
+        if policy.locksPeer(id) || (id == accountPeerId && policy.isSavedMessagesLocked) { return false }
+        return !policy.isArchiveLocked || transaction.getPeerChatListInclusion(id, fresh: true).groupId != Namespaces.PeerGroup.archive
+    })
 }

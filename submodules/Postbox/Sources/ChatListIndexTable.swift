@@ -83,8 +83,21 @@ final class ChatListIndexTable: Table {
         return updated
     }
     
+    private(set) var shareBoundaryAtCommit = false
+    func finishShareBoundaryCommit() {
+        if self.shareBoundaryAtCommit {
+            self.shareBoundaryAtCommit = false
+            PostboxSharePresentationBoundary.invalidate()
+        }
+    }
+
     func setInclusion(peerId: PeerId, inclusion: PeerChatListInclusion) -> ChatListPeerInclusionIndex {
         let current = self.get(peerId: peerId)
+        // Core root=0 and archive=1. Ordinary timestamp/pinning changes must not close a share sheet.
+        if (current.inclusion.groupId?.rawValue == 1) != (inclusion.groupId?.rawValue == 1) {
+            self.shareBoundaryAtCommit = true
+            PostboxSharePresentationBoundary.invalidate()
+        }
         if self.updatedPreviousPeerCachedIndices[peerId] == nil {
             self.updatedPreviousPeerCachedIndices[peerId] = current
         }
@@ -93,8 +106,8 @@ final class ChatListIndexTable: Table {
         return updated
     }
     
-    func get(peerId: PeerId) -> ChatListPeerInclusionIndex {
-        if let cached = self.cachedPeerIndices[peerId] {
+    func get(peerId: PeerId, fresh: Bool = false) -> ChatListPeerInclusionIndex {
+        if (!fresh || self.updatedPreviousPeerCachedIndices[peerId] != nil), let cached = self.cachedPeerIndices[peerId] {
             return cached
         } else {
             if let value = self.valueBox.get(self.table, key: self.key(peerId)) {

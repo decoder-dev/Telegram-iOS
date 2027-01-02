@@ -29,6 +29,7 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/AppBundle",
         "//submodules/ItemListUI",
+        "//submodules/LocalizedPeerData",
         "//submodules/TelegramStringFormatting",
         "//submodules/PresentationDataUtils",
         "//submodules/ShareController",

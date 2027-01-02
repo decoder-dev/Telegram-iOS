@@ -2,6 +2,8 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 
+public typealias SharePresentationBoundary = PostboxSharePresentationBoundary
+
 public protocol AccountManagerTypes {
     associatedtype Attribute: AccountRecordAttribute
 }
@@ -47,6 +49,7 @@ public struct AccountManagerModifier<Types: AccountManagerTypes> {
     public let createAuth: ([Types.Attribute]) -> AuthAccountRecord<Types.Attribute>?
     public let removeAuth: () -> Void
     public let createRecord: ([Types.Attribute]) -> AccountRecordId
+    public let getFreshSharedData: (ValueBoxKey) -> PreferencesEntry?
     public let getSharedData: (ValueBoxKey) -> PreferencesEntry?
     public let updateSharedData: (ValueBoxKey, (PreferencesEntry?) -> PreferencesEntry?) -> Void
     public let getAccessChallengeData: () -> PostboxAccessChallengeData
@@ -335,6 +338,8 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             self.currentRecordOperations.append(.set(id: id, record: record))
             self.currentAtomicStateUpdated = true
             return id
+        }, getFreshSharedData: { key in
+            return self.sharedDataTable.getFresh(key: key)
         }, getSharedData: { key in
             return self.sharedDataTable.get(key: key)
         }, updateSharedData: { key, f in
@@ -469,6 +474,8 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     }
 
     private func syncAtomicStateToFile() {
+        SharePresentationBoundary.invalidate()
+        defer { SharePresentationBoundary.invalidate() }
         if let data = try? JSONEncoder().encode(self.currentAtomicState) {
             if let _ = try? data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) {
             } else {
@@ -776,9 +783,19 @@ public final class AccountManager<Types: AccountManagerTypes> {
         return AccountManagerImpl<Types>.getCurrentRecords(basePath: basePath)
     }
     
+    /// Match the access challenge to the same durable account generation as the record list.
+    /// A long-lived extension's cached transaction challenge is not proof after replacement.
+    public static func sharePresentationSnapshot(basePath: String) -> (records: [AccountRecord<Types.Attribute>], currentId: AccountRecordId?, challenge: PostboxAccessChallengeData)? {
+        guard let source = try? Data(contentsOf: URL(fileURLWithPath: basePath + "/atomic-state")),
+              source.count <= 4_194_304, let state = try? JSONDecoder().decode(AccountManagerAtomicState<Types>.self, from: source) else { return nil }
+        if case let .secured(id, _) = state.accessChallengeData, id == "invalid" { return nil }
+        return (Array(state.records.values), state.currentRecordId, state.accessChallengeData)
+    }
+
     public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) {
         self.queue = sharedQueue
         self.basePath = basePath
+        SharePresentationBoundary.registerStoryMetadataRoot(basePath)
         var temporarySessionId: Int64 = 0
         arc4random_buf(&temporarySessionId, 8)
         self.temporarySessionId = temporarySessionId

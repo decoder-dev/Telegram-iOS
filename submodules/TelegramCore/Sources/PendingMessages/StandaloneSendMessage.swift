@@ -136,6 +136,32 @@ func standaloneSendBatches(groupingKeys: [Int64?]) -> [Range<Int>] {
     return result
 }
 
+/// The upload, multiple recipient/batch sends and optional topic creation can take
+/// arbitrarily long. An OS extension's earlier admission is not a durable send grant.
+func standaloneAuthorizedOperation<T>(peerId: PeerId, authorize: (() -> Signal<Bool, NoError>)?, start: @escaping () -> Signal<T, StandaloneSendMessagesError>) -> Signal<T, StandaloneSendMessagesError> {
+    return Signal { subscriber in
+        guard let authorize else { return start().start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion) }
+        return (authorize()
+        |> map(Optional.some)
+        |> then(.single(nil))
+        |> take(1)
+        |> castError(StandaloneSendMessagesError.self)
+        |> mapToSignal { allowed -> Signal<T, StandaloneSendMessagesError> in
+            guard allowed == true else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
+            return start()
+        }).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+    }
+}
+
+/// The recipient check and constructing a network Signal are not starting the request.
+/// Recheck on subscription, after any queued transaction has delivered its result.
+func standaloneCurrentEffect<T, E>(isCurrent: (() -> Bool)?, denied: E, _ source: Signal<T, E>) -> Signal<T, E> {
+    return Signal { subscriber in
+        guard isCurrent?() ?? true else { subscriber.putError(denied); return EmptyDisposable }
+        return source.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+    }
+}
+
 public func standaloneSendEnqueueMessages(
     accountPeerId: PeerId,
     postbox: Postbox,
@@ -144,7 +170,9 @@ public func standaloneSendEnqueueMessages(
     auxiliaryMethods: AccountAuxiliaryMethods,
     peerId: PeerId,
     threadId: Int64?,
-    messages: [StandaloneSendEnqueueMessage]
+    messages: [StandaloneSendEnqueueMessage],
+    authorizeOperation: (() -> Signal<Bool, NoError>)? = nil,
+    presentationIsCurrent: (() -> Bool)? = nil
 ) -> Signal<StandaloneSendMessageStatus, StandaloneSendMessagesError> {
     struct MessageResult {
         var result: PendingMessageUploadedContentResult
@@ -153,6 +181,7 @@ public func standaloneSendEnqueueMessages(
         var groupingKey: Int64?
     }
     
+    guard !messages.isEmpty else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
     let signals: [Signal<MessageResult, PendingMessageUploadError>] = messages.map { message in
         var attributes: [MessageAttribute] = []
         var text: String = ""
@@ -239,7 +268,9 @@ public func standaloneSendEnqueueMessages(
         }
         if allDone {
             if peerId.namespace == Namespaces.Peer.SecretChat {
-                return postbox.transaction { transaction -> Signal<Never, StandaloneSendMessagesError> in
+                return standaloneAuthorizedOperation(peerId: peerId, authorize: authorizeOperation) {
+                    return postbox.transaction { transaction -> Signal<Never, StandaloneSendMessagesError> in
+                    guard presentationIsCurrent?() ?? true else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
                     var state = transaction.getPeerChatState(peerId) as? SecretChatState
 
                     for (content, media, attributes, _) in allResults {
@@ -253,6 +284,7 @@ public func standaloneSendEnqueueMessages(
                             break
                         }
 
+                        guard presentationIsCurrent?() ?? true else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
                         if let currentState = state, let updatedState = enqueueSecretChatUploadedMessageContent(
                             transaction: transaction,
                             peerId: peerId,
@@ -283,6 +315,7 @@ public func standaloneSendEnqueueMessages(
                 |> map { _ -> StandaloneSendMessageStatus in
                 }
                 |> then(.single(.done))
+                }
             }
 
             func send(to targetThreadId: Int64?) -> Signal<StandaloneSendMessageStatus, StandaloneSendMessagesError> {
@@ -298,15 +331,16 @@ public func standaloneSendEnqueueMessages(
                 var sendSignal: Signal<Never, StandaloneSendMessagesError> = .complete()
                 for batch in standaloneSendBatches(groupingKeys: groupingKeys) {
                     if batch.count > 1 {
-                        sendSignal = sendSignal |> then(sendUploadedGroupedMessageContent(
+                        sendSignal = sendSignal |> then(standaloneAuthorizedOperation(peerId: peerId, authorize: authorizeOperation) { sendUploadedGroupedMessageContent(
                             postbox: postbox,
                             network: network,
                             stateManager: stateManager,
                             accountPeerId: accountPeerId,
                             peerId: peerId,
                             contents: allResults[batch].map { ($0.result, $0.attributes) },
-                            threadId: targetThreadId
-                        ))
+                            threadId: targetThreadId,
+                            presentationIsCurrent: presentationIsCurrent
+                        ) })
                     } else {
                         let (content, media, attributes, _) = allResults[batch.lowerBound]
                         var text: String = ""
@@ -319,7 +353,7 @@ public func standaloneSendEnqueueMessages(
                             break
                         }
 
-                        sendSignal = sendSignal |> then(sendUploadedMessageContent(
+                        sendSignal = sendSignal |> then(standaloneAuthorizedOperation(peerId: peerId, authorize: authorizeOperation) { sendUploadedMessageContent(
                             postbox: postbox,
                             network: network,
                             stateManager: stateManager,
@@ -329,8 +363,9 @@ public func standaloneSendEnqueueMessages(
                             text: text,
                             attributes: attributes,
                             media: media,
-                            threadId: targetThreadId
-                        ))
+                            threadId: targetThreadId,
+                            presentationIsCurrent: presentationIsCurrent
+                        ) })
                     }
                 }
 
@@ -353,7 +388,8 @@ public func standaloneSendEnqueueMessages(
             default:
                 text = ""
             }
-            return _internal_createForumChannelTopic(
+            return standaloneAuthorizedOperation(peerId: peerId, authorize: authorizeOperation) {
+                return _internal_createForumChannelTopic(
                 postbox: postbox,
                 network: network,
                 stateManager: stateManager,
@@ -362,9 +398,11 @@ public func standaloneSendEnqueueMessages(
                 title: text.isEmpty ? "New Thread" : String(text.prefix(16)),
                 iconColor: 0,
                 iconFileId: nil,
-                isTitleMissing: true
+                isTitleMissing: true,
+                presentationIsCurrent: presentationIsCurrent
             )
             |> mapError { _ in StandaloneSendMessagesError(peerId: peerId, reason: nil) }
+            }
             |> mapToSignal { send(to: $0) }
         } else {
             return .single(.progress(progressSum / max(1.0, Float(contentResults.count))))
@@ -427,9 +465,11 @@ private func sendUploadedMessageContent(
     text: String,
     attributes: [MessageAttribute],
     media: [Media],
-    threadId: Int64?
+    threadId: Int64?,
+    presentationIsCurrent: (() -> Bool)?
 ) -> Signal<Never, StandaloneSendMessagesError> {
     return postbox.transaction { transaction -> Signal<Never, StandaloneSendMessagesError> in
+        guard presentationIsCurrent?() ?? true else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
         if peerId.namespace == Namespaces.Peer.SecretChat {
             return .fail(StandaloneSendMessagesError(peerId: peerId, reason: .none))
         } else if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
@@ -715,11 +755,14 @@ private func sendUploadedMessageContent(
                 return StandaloneSendMessagesError(peerId: peerId, reason: nil)
             }
         } else {
-            return .complete()
+            // No addressable recipient means no request was sent; never convert a no-op into .done.
+            return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil))
         }
     }
     |> castError(StandaloneSendMessagesError.self)
-    |> switchToLatest
+    |> mapToSignal { request in
+        return standaloneCurrentEffect(isCurrent: presentationIsCurrent, denied: StandaloneSendMessagesError(peerId: peerId, reason: nil), request)
+    }
 }
 
 /// Sends uploaded media messages as one album (`messages.sendMultiMedia`). The request-wide options (reply, silent,
@@ -732,9 +775,11 @@ private func sendUploadedGroupedMessageContent(
     accountPeerId: PeerId,
     peerId: PeerId,
     contents: [(content: PendingMessageUploadedContentAndReuploadInfo, attributes: [MessageAttribute])],
-    threadId: Int64?
+    threadId: Int64?,
+    presentationIsCurrent: (() -> Bool)?
 ) -> Signal<Never, StandaloneSendMessagesError> {
     return postbox.transaction { transaction -> Signal<Never, StandaloneSendMessagesError> in
+        guard presentationIsCurrent?() ?? true else { return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil)) }
         guard let firstAttributes = contents.first?.attributes, peerId.namespace != Namespaces.Peer.SecretChat, let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
             return .fail(StandaloneSendMessagesError(peerId: peerId, reason: .none))
         }
@@ -866,7 +911,9 @@ private func sendUploadedGroupedMessageContent(
         }
     }
     |> castError(StandaloneSendMessagesError.self)
-    |> switchToLatest
+    |> mapToSignal { request in
+        return standaloneCurrentEffect(isCurrent: presentationIsCurrent, denied: StandaloneSendMessagesError(peerId: peerId, reason: nil), request)
+    }
 }
 
 public func standaloneSendMessage(account: Account, peerId: PeerId, text: String, attributes: [MessageAttribute], media: StandaloneMedia?, replyToMessageId: MessageId?, threadId: Int32? = nil) -> Signal<Float, StandaloneSendMessageError> {

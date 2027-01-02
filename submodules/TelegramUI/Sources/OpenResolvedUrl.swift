@@ -1301,111 +1301,162 @@ func openResolvedUrlImpl(
             let rootPath = context.sharedContext.applicationBindings.containerPath + "/telegram-data"
             let storiesPath = rootPath + "/share/stories/\(sessionId)"
         
-            var filePaths: [String] = []
-            do {
-                let directoryContents = try FileManager.default.contentsOfDirectory(atPath: storiesPath)
-                
-                for item in directoryContents {
-                    let fullPath = storiesPath + "/" + item
-                    
-                    var isDirectory: ObjCBool = false
-                    if FileManager.default.fileExists(atPath: fullPath, isDirectory: &isDirectory) && !isDirectory.boolValue {
-                        filePaths.append(fullPath)
-                    }
+            weak var handedOffEditor: ViewController?
+            guard let boundary = SharePresentationBoundary.Observation(onInvalidation: {
+                guard let editor = handedOffEditor else { return }
+                editor.view.accessibilityElementsHidden = true
+                editor.view.isHidden = true
+                editor.dismiss()
+            }) else { return }
+            func ownerIsCurrent() -> Signal<Bool, NoError> {
+                let id = context.account.id
+                return context.sharedContext.accountManager.transaction { tx -> Bool in
+                    guard boundary.isCurrent, let (current, _) = tx.getCurrent(), current == id,
+                          let snapshot = AccountManager<TelegramAccountManagerTypes>.sharePresentationSnapshot(basePath: rootPath + "/accounts-metadata"),
+                          snapshot.challenge == tx.getAccessChallengeData() else { return false }
+                    return shareExtensionVisibleAccountIds(expectedPrimary: id, currentId: snapshot.currentId,
+                        records: snapshot.records, hiddenEntry: tx.getFreshSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings), candidates: [id.int64]).contains(id.int64)
                 }
-                filePaths.sort { lhs, rhs in
-                    let lhsName = ((lhs as NSString).lastPathComponent as NSString).deletingPathExtension
-                    let rhsName = ((rhs as NSString).lastPathComponent as NSString).deletingPathExtension
-                    if let lhsValue = Int(lhsName), let rhsValue = Int(rhsName) {
-                        return lhsValue < rhsValue
-                    }
-                    return lhsName < rhsName
-                }
-            } catch {
-            }
-        
-            func subject(for path: String) -> MediaEditorScreenImpl.Subject? {
-                if path.hasSuffix(".jpg") {
-                    if let image = UIImage(contentsOfFile: path)?.fixedOrientation() {
-                        return .image(image: image, dimensions: PixelDimensions(image.size), additionalImage: nil, additionalImagePosition: .topLeft, fromCamera: false)
-                    }
-                } else {
-                    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
-                    var dimensions = PixelDimensions(width: 1080, height: 1920)
-                    if let videoTrack = asset.tracks(withMediaType: .video).first {
-                        dimensions = PixelDimensions(videoTrack.naturalSize)
-                    }
-                    return .video(videoPath: path, thumbnail: nil, mirror: false, additionalVideoPath: nil, additionalThumbnail: nil, dimensions: dimensions, duration: asset.duration.seconds, videoPositionChanges: [], additionalVideoPosition: .bottomLeft, fromCamera: false)
-                }
-                return nil
-            }
-    
-            var source: Any?
-            if filePaths.count > 1 {
-                var subjects: [MediaEditorScreenImpl.Subject] = []
-                for path in filePaths {
-                    if let subject = subject(for: path) {
-                        subjects.append(subject)
-                    }
-                }
-                source = subjects
-            } else if let path = filePaths.first {
-                if let subject = subject(for: path) {
-                    source = subject
+                |> mapToSignal { current -> Signal<Bool, NoError> in
+                    guard current else { return .single(false) }
+                    return context.sharedContext.appLockContext.isPasscodeLocked |> take(1) |> map { !$0 && boundary.isCurrent }
                 }
             }
-        
-            if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                for controller in navigationController.overlayControllers {
-                    controller.dismiss()
-                }
-                for controller in navigationController.globalOverlayControllers {
-                    controller.dismiss()
-                }
-            }
-        
-            let _ = (context.engine.messages.checkStoriesUploadAvailability(target: .myStories)
-            |> deliverOnMainQueue).start(next: { availability in
-                if case let .available(remainingCount) = availability {
-                    let controller = context.sharedContext.makeStoryMediaEditorScreen(context: context, source: source, text: nil, link: nil, remainingCount: remainingCount, completion: { results, externalState, commit in
-                        let target: Stories.PendingTarget = results.first!.target
-                        externalState.storyTarget = target
-                        
-                        if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface {
-                            rootController.popToRoot(animated: false)
-                            rootController.proceedWithStoryUpload(target: target, results: results, existingMedia: nil, forwardInfo: nil, externalState: externalState, commit: commit)
+            let _ = (ownerIsCurrent() |> deliverOnMainQueue).startStandalone(next: { permitted in
+                guard permitted, boundary.isCurrent,
+                      let epoch = SharePresentationBoundary.storyGeneration(metadataPath: rootPath + "/accounts-metadata"),
+                      ShareStoryHandoff.claim(directory: URL(fileURLWithPath: storiesPath), account: context.account.id.int64, peer: context.account.peerId.toInt64(), session: sessionId, epoch: epoch),
+                      SharePresentationBoundary.storyGeneration(metadataPath: rootPath + "/accounts-metadata") == epoch,
+                      boundary.isCurrent else { return }
+                var filePaths: [String] = []
+                do {
+                    let directoryContents = try FileManager.default.contentsOfDirectory(atPath: storiesPath)
+
+                    for item in directoryContents {
+                        guard (item.hasSuffix(".jpg") || item.hasSuffix(".mp4")), Int((item as NSString).deletingPathExtension) != nil else { continue }
+                        let fullPath = storiesPath + "/" + item
+                        guard let attrs = try? URL(fileURLWithPath: fullPath).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]), attrs.isRegularFile == true, attrs.isSymbolicLink != true else { continue }
+
+                        var isDirectory: ObjCBool = false
+                        if FileManager.default.fileExists(atPath: fullPath, isDirectory: &isDirectory) && !isDirectory.boolValue {
+                            filePaths.append(fullPath)
                         }
-                    })
-                    if let navigationController {
-                        navigationController.pushViewController(controller)
                     }
-                } else {
-                    let subject: PremiumLimitSubject
-                    switch availability {
-                    case .expiringLimit:
-                        subject = .expiringStories
-                    case .weeklyLimit:
-                        subject = .storiesWeekly
-                    case .monthlyLimit:
-                        subject = .storiesMonthly
-                    default:
-                        subject = .expiringStories
+                    filePaths.sort { lhs, rhs in
+                        let lhsName = ((lhs as NSString).lastPathComponent as NSString).deletingPathExtension
+                        let rhsName = ((rhs as NSString).lastPathComponent as NSString).deletingPathExtension
+                        if let lhsValue = Int(lhsName), let rhsValue = Int(rhsName) {
+                            return lhsValue < rhsValue
+                        }
+                        return lhsName < rhsName
                     }
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let controller = context.sharedContext.makePremiumLimitController(context: context, subject: subject, count: 10, forceDark: false, cancel: {
-                    }, action: {
-                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: true, dismissed: {
-                        })
-                        replaceImpl?(controller)
-                        return true
-                    })
-                    replaceImpl = { [weak controller] c in
-                        controller?.replace(with: c)
+                } catch {
+                }
+
+                func subject(for path: String) -> MediaEditorScreenImpl.Subject? {
+                    if path.hasSuffix(".jpg") {
+                        if let image = UIImage(contentsOfFile: path)?.fixedOrientation() {
+                            return .image(image: image, dimensions: PixelDimensions(image.size), additionalImage: nil, additionalImagePosition: .topLeft, fromCamera: false)
+                        }
+                    } else {
+                        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+                        var dimensions = PixelDimensions(width: 1080, height: 1920)
+                        if let videoTrack = asset.tracks(withMediaType: .video).first {
+                            dimensions = PixelDimensions(videoTrack.naturalSize)
+                        }
+                        return .video(videoPath: path, thumbnail: nil, mirror: false, additionalVideoPath: nil, additionalThumbnail: nil, dimensions: dimensions, duration: asset.duration.seconds, videoPositionChanges: [], additionalVideoPosition: .bottomLeft, fromCamera: false)
                     }
-                    if let navigationController {
-                        navigationController.pushViewController(controller)
+                    return nil
+                }
+
+                var source: Any?
+                if filePaths.count > 1 {
+                    var subjects: [MediaEditorScreenImpl.Subject] = []
+                    for path in filePaths {
+                        if let subject = subject(for: path) {
+                            subjects.append(subject)
+                        }
+                    }
+                    source = subjects
+                } else if let path = filePaths.first {
+                    if let subject = subject(for: path) {
+                        source = subject
                     }
                 }
+
+                guard source != nil, boundary.isCurrent else { return }
+                if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
+                    for controller in navigationController.overlayControllers {
+                        controller.dismiss()
+                    }
+                    for controller in navigationController.globalOverlayControllers {
+                        controller.dismiss()
+                    }
+                }
+
+                let _ = (context.engine.messages.checkStoriesUploadAvailability(target: .myStories)
+                |> mapToSignal { availability in ownerIsCurrent() |> map { (availability, $0) } }
+                |> deliverOnMainQueue).start(next: { availability, allowed in
+                    guard allowed, boundary.isCurrent else { return }
+                    if case let .available(remainingCount) = availability {
+                        let controller = context.sharedContext.makeStoryMediaEditorScreen(context: context, source: source, text: nil, link: nil, remainingCount: remainingCount, completion: { results, externalState, commit in
+                            guard let first = results.first, boundary.isCurrent else { return }
+                            let target = first.target
+                            let targetIsAllowed: Signal<Bool, NoError>
+                            switch target {
+                            case .myStories:
+                                targetIsAllowed = .single(true)
+                            case let .peer(id), let .botPreview(id, _):
+                                targetIsAllowed = context.account.postbox.transaction { tx in
+                                    guard let policy = shareArchiveCandidatePolicy(transaction: tx, accountPeerId: context.account.peerId) else { return false }
+                                    return shareArchiveCandidateIds(transaction: tx, accountPeerId: context.account.peerId, policy: policy, candidates: [id]).contains(id)
+                                }
+                            }
+                            let _ = (targetIsAllowed |> mapToSignal { allowed -> Signal<Bool, NoError> in
+                                return allowed ? ownerIsCurrent() : .single(false)
+                            } |> deliverOnMainQueue).startStandalone(next: { allowed in
+                                guard allowed, boundary.isCurrent, let root = context.sharedContext.mainWindow?.viewController as? TelegramRootController else { return }
+                                externalState.storyTarget = target
+                                root.proceedWithExternalShareStory(owner: context, target: target, results: results, externalState: externalState, commit: commit, presentationIsCurrent: { boundary.isCurrent })
+                            })
+                        })
+                        handedOffEditor = controller
+                        if let navigationController {
+                            navigationController.pushViewController(controller)
+                        }
+                    } else {
+                        let subject: PremiumLimitSubject
+                        switch availability {
+                        case .expiringLimit:
+                            subject = .expiringStories
+                        case .weeklyLimit:
+                            subject = .storiesWeekly
+                        case .monthlyLimit:
+                            subject = .storiesMonthly
+                        default:
+                            subject = .expiringStories
+                        }
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = context.sharedContext.makePremiumLimitController(context: context, subject: subject, count: 10, forceDark: false, cancel: {
+                        }, action: {
+                            guard boundary.isCurrent else { return false }
+                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: true, dismissed: {
+                                _ = boundary // lifetime of a presented external-share descendant
+                            })
+                            replaceImpl?(controller)
+                            return true
+                        })
+                        handedOffEditor = controller
+                        replaceImpl = { [weak controller] c in
+                            guard boundary.isCurrent, let controller else { return }
+                            handedOffEditor = c
+                            controller.replace(with: c)
+                        }
+                        if let navigationController {
+                            navigationController.pushViewController(controller)
+                        }
+                    }
+                })
             })
         case let .startAttach(peerId, payload, choose):
             let presentError: (String) -> Void = { errorText in

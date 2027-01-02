@@ -557,6 +557,7 @@ final class SearchInputPanelComponent: Component {
     let metrics: LayoutMetrics
     let safeInsets: UIEdgeInsets
     let placeholder: String?
+    let mayCreateGroup: Bool
     let groupPeers: [EnginePeer]
     let resetText: ResetText?
     let isVisible: Bool
@@ -596,6 +597,7 @@ final class SearchInputPanelComponent: Component {
         self.metrics = metrics
         self.safeInsets = safeInsets
         self.placeholder = placeholder
+        self.mayCreateGroup = mayCreateGroup
         self.groupPeers = groupPeers
         self.resetText = resetText
         self.isVisible = isVisible
@@ -626,7 +628,7 @@ final class SearchInputPanelComponent: Component {
         if lhs.placeholder != rhs.placeholder {
             return false
         }
-        if lhs.groupPeers != rhs.groupPeers {
+        if lhs.groupPeers != rhs.groupPeers || lhs.mayCreateGroup != rhs.mayCreateGroup {
             return false
         }
         if lhs.isVisible != rhs.isVisible { return false }
@@ -870,13 +872,13 @@ final class SearchInputPanelComponent: Component {
             }
 
 
-            let activeButtonWidth: CGFloat = component.isSearching ? 44.0 : rightButtonWidth
+            let activeButtonWidth: CGFloat = component.isSearching ? 44.0 : (component.mayCreateGroup ? rightButtonWidth : 0.0)
             let cancelButtonFrame = CGRect(x: availableSize.width - edgeInsets.right - activeButtonWidth, y: edgeInsets.top, width: activeButtonWidth, height: 44.0)
             for isCancel in [false, true] {
                 let button = isCancel ? self.cancelSearchButton : self.createGroupButton
                 let buttonSize = CGSize(width: isCancel ? 44.0 : rightButtonWidth, height: 44.0)
-                let isVisible = component.isVisible && component.isSearching == isCancel
-                let isShown = component.isSearching == isCancel
+                let isVisible = component.isVisible && component.isSearching == isCancel && (isCancel || component.mayCreateGroup)
+                let isShown = component.isSearching == isCancel && (isCancel || component.mayCreateGroup)
                 let content = isCancel ? AnyComponentWithIdentity(id: "close", component: AnyComponent(
                     BundleIconComponent(name: "Navigation/Close", tintColor: component.theme.chat.inputPanel.panelControlColor)
                 )) : rightButtonContent
@@ -891,7 +893,7 @@ final class SearchInputPanelComponent: Component {
                         isVisible: component.isVisible,
                         component: content,
                         action: { [weak self] _ in
-                            guard let self, let component = self.component, component.isVisible, component.isSearching == isCancel else { return }
+                            guard let self, let component = self.component, component.isVisible, component.isSearching == isCancel, isCancel || component.mayCreateGroup else { return }
                             if isCancel {
                                 let _ = self.deactivateInput()
                                 self.setText(text: "", updateState: false)

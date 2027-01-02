@@ -469,6 +469,22 @@ public final class Transaction {
         self.postbox?.confirmSynchronizedPeerGroupMessageStats(groupId: groupId, namespace: namespace)
     }
     
+    /// Extension admission takes a new snapshot; an older in-process cache is not authority.
+    public func getFreshState() -> PostboxCoding? {
+        assert(!self.disposed)
+        return self.postbox?.getFreshState()
+    }
+
+    public func getFreshPeer(_ id: PeerId) -> Peer? {
+        assert(!self.disposed)
+        return self.postbox?.peerTable.getFresh(id)
+    }
+
+    public func getFreshPreferencesEntry(key: ValueBoxKey) -> PreferencesEntry? {
+        assert(!self.disposed)
+        return self.postbox?.getFreshPreferencesEntry(key: key)
+    }
+
     public func getState() -> PostboxCoding? {
         assert(!self.disposed)
         return self.postbox?.getState()
@@ -553,10 +569,10 @@ public final class Transaction {
         self.postbox?.updatePeers(peers, update: update)
     }
     
-    public func getPeerChatListInclusion(_ id: PeerId) -> PeerChatListInclusion {
+    public func getPeerChatListInclusion(_ id: PeerId, fresh: Bool = false) -> PeerChatListInclusion {
         assert(!self.disposed)
         if let postbox = self.postbox {
-            return postbox.getPeerChatListInclusion(id)
+            return postbox.getPeerChatListInclusion(id, fresh: fresh)
         }
         return .notIncluded
     }
@@ -2738,6 +2754,14 @@ final class PostboxImpl {
         self.metadataTable.setState(state)
     }
     
+    fileprivate func getFreshState() -> PostboxCoding? {
+        return self.metadataTable.freshState()
+    }
+
+    fileprivate func getFreshPreferencesEntry(key: ValueBoxKey) -> PreferencesEntry? {
+        return self.preferencesTable.getFresh(key: key)
+    }
+
     fileprivate func getState() -> PostboxCoding? {
         return self.metadataTable.state()
     }
@@ -3809,11 +3833,11 @@ final class PostboxImpl {
         return indices.max()
     }
     
-    func getPeerChatListInclusion(_ id: PeerId) -> PeerChatListInclusion {
+    func getPeerChatListInclusion(_ id: PeerId, fresh: Bool = false) -> PeerChatListInclusion {
         if let inclusion = self.currentUpdatedChatListInclusions[id] {
             return inclusion
         } else {
-            return self.chatListIndexTable.get(peerId: id).inclusion
+            return self.chatListIndexTable.get(peerId: id, fresh: fresh).inclusion
         }
     }
     
@@ -4236,6 +4260,7 @@ final class PostboxImpl {
         let beforeCommitTime = CFAbsoluteTimeGetCurrent()
         transaction.disposed = true
         self.valueBox.commit()
+        self.chatListIndexTable.finishShareBoundaryCommit()
         let trimmed = self.memoryCacheTrim.run(tables: self.tables, timestamp: ProcessInfo.processInfo.systemUptime)
         if !trimmed.isEmpty {
             postboxLog("Postbox memory caches trimmed: \(trimmed.map { String(describing: type(of: $0)) })")

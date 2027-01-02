@@ -11,7 +11,7 @@ import ChatMessagePaymentAlertController
 import AlertComponent
 
 final class ShareScreenSendCoordinator {
-    private enum SendError { case unavailable }
+    private enum SendError { case unavailable; case authorizationChanged }
     private(set) var isEnqueuing = false
     private let context: AccountContext
     private let subject: ShareScreen.Subject
@@ -28,6 +28,8 @@ final class ShareScreenSendCoordinator {
     var enqueued: (([EnginePeer.Id], [Int64]) -> Void)?
     var mediaStartTimestamp: Int32?
     var willEnqueue: (([EnginePeer.Id]) -> Void)?
+    var externalAuthorization: (([EnginePeer.Id]) -> Signal<Bool, NoError>)?
+    var externalAuthorizationRejected: (() -> Void)?
 
     init(context: AccountContext, subject: ShareScreen.Subject) {
         self.context = context
@@ -171,8 +173,20 @@ final class ShareScreenSendCoordinator {
         self.updated?()
         let context = self.context
         let ids = peers.map(\.id)
-        self.disposable.set((context.engine.peers.isPremiumRequiredToContact(ids)
-        |> castError(SendError.self)
+        let externalAuthorization = self.externalAuthorization
+        func authorize<T>(_ value: T) -> Signal<T, SendError> {
+            guard let externalAuthorization else { return .single(value) }
+            return externalAuthorization(ids)
+            |> castError(SendError.self)
+            |> mapToSignal { permitted -> Signal<T, SendError> in
+                return permitted ? .single(value) : .fail(.authorizationChanged)
+            }
+        }
+        self.disposable.set((authorize(())
+        |> mapToSignal { _ in
+            return context.engine.peers.isPremiumRequiredToContact(ids)
+            |> castError(SendError.self)
+        }
         |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.unavailable))
         |> mapToSignal { requirements in
             return context.engine.data.get(
@@ -182,6 +196,9 @@ final class ShareScreenSendCoordinator {
             |> castError(SendError.self)
             |> map { (requirements, $0, $1) }
         }
+        // Recipient details and Stars/payment prompts can otherwise reveal a
+        // peer protected while the requirement lookup was in flight.
+        |> mapToSignal { values in authorize(values) }
         |> deliverOnMainQueue).start(next: { [weak self] requirements, slowmodeValidUntil, currentPeers in
             guard let self else { return }
             let data = context.sharedContext.currentPresentationData.with { $0 }
@@ -233,8 +250,14 @@ final class ShareScreenSendCoordinator {
             } else {
                 self.enqueue(peers: peers, topics: topics, caption: caption, stars: stars)
             }
-        }, error: { [weak self] _ in
+        }, error: { [weak self] error in
             guard let self, let peer = peers.first else { return }
+            if case .authorizationChanged = error {
+                self.isSending = false
+                self.updated?()
+                self.externalAuthorizationRejected?()
+                return
+            }
             self.fail(context.sharedContext.currentPresentationData.with { $0.strings.Login_UnknownError }, peer: peer)
         }))
     }
@@ -243,7 +266,9 @@ final class ShareScreenSendCoordinator {
         self.isSending = false
         self.updated?()
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
-        self.present?(AlertScreen(context: self.context, title: peer.compactDisplayTitle, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
+        // External recipient names may have become protected after admission.
+        let title: String? = self.externalAuthorization == nil ? peer.compactDisplayTitle : nil
+        self.present?(AlertScreen(context: self.context, title: title, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
     }
 
     private func isRestricted(peer: EnginePeer, caption: NSAttributedString) -> Bool {

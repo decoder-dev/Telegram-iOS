@@ -856,6 +856,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func proceedWithStoryUpload(target: Stories.PendingTarget, results: [MediaEditorScreenResult], existingMedia: EngineMedia?, forwardInfo: Stories.PendingForwardInfo?, externalState: MediaEditorTransitionOutExternalState, commit: @escaping (@escaping () -> Void) -> Void) {
+        self.performStoryUpload(target: target, results: results, existingMedia: existingMedia, forwardInfo: forwardInfo, externalState: externalState, commit: commit, presentationIsCurrent: nil)
+    }
+
+    /// A URL handed off by the OS extension must not enqueue using another root's account.
+    func proceedWithExternalShareStory(owner: AccountContext, target: Stories.PendingTarget, results: [MediaEditorScreenResult], externalState: MediaEditorTransitionOutExternalState, commit: @escaping (@escaping () -> Void) -> Void, presentationIsCurrent: @escaping () -> Bool) {
+        guard self.context.account === owner.account, presentationIsCurrent() else { return }
+        self.popToRoot(animated: false)
+        self.performStoryUpload(target: target, results: results, existingMedia: nil, forwardInfo: nil, externalState: externalState, commit: commit, presentationIsCurrent: presentationIsCurrent)
+    }
+
+    private func performStoryUpload(target: Stories.PendingTarget, results: [MediaEditorScreenResult], existingMedia: EngineMedia?, forwardInfo: Stories.PendingForwardInfo?, externalState: MediaEditorTransitionOutExternalState, commit: @escaping (@escaping () -> Void) -> Void, presentationIsCurrent: (() -> Bool)?) {
         guard let results = results as? [MediaEditorScreenImpl.Result] else {
             return
         }
@@ -1084,6 +1095,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     }
                     #endif
                     
+                    guard presentationIsCurrent?() ?? true else { return }
                     let _ = (context.engine.messages.uploadStory(
                         target: target,
                         media: media,

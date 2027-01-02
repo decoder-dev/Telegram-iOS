@@ -9,6 +9,11 @@ final class AccountManagerSharedDataTable: Table {
         return ValueBoxTable(id: id, keyType: .binary, compactValuesOnCreation: false)
     }
     
+    func getFresh(key: ValueBoxKey) -> PreferencesEntry? {
+        // set() writes to the table in the same transaction, so no cached override is necessary.
+        return valueBox.get(table, key: key).map { PreferencesEntry(data: $0.makeData()) }
+    }
+
     func get(key: ValueBoxKey) -> PreferencesEntry? {
         if let object = self.values[key] {
             return object

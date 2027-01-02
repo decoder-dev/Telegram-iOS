@@ -58,9 +58,10 @@ public extension TelegramEngine {
             }
         }
         
-        public func initSession(peerId: PeerId, file: TempBoxFile, mediaCount: Int32) -> Signal<Session, InitImportError> {
+        public func initSession(peerId: PeerId, file: TempBoxFile, mediaCount: Int32, presentationIsCurrent: (() -> Bool)? = nil) -> Signal<Session, InitImportError> {
             let postbox = self.postbox
             let network = self.network
+            guard presentationIsCurrent?() ?? true else { return .fail(.generic) }
             return multipartUpload(network: network, postbox: postbox, source: .tempFile(file), encrypt: false, tag: nil, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: true, useLargerParts: true, increaseParallelParts: true, useMultiplexedRequests: false, useCompression: true)
             |> mapError { _ -> InitImportError in
                 return .generic
@@ -69,11 +70,12 @@ public extension TelegramEngine {
                 switch result {
                 case let .inputFile(inputFile):
                     return postbox.transaction { transaction -> Api.InputPeer? in
-                        return transaction.getPeer(peerId).flatMap(apiInputPeer)
+                        guard presentationIsCurrent?() ?? true else { return nil }
+                        return (presentationIsCurrent == nil ? transaction.getPeer(peerId) : transaction.getFreshPeer(peerId)).flatMap(apiInputPeer)
                     }
                     |> castError(InitImportError.self)
                     |> mapToSignal { inputPeer -> Signal<Session, InitImportError> in
-                        guard let inputPeer = inputPeer else {
+                        guard presentationIsCurrent?() ?? true, let inputPeer = inputPeer else {
                             return .fail(.generic)
                         }
                         return network.request(Api.functions.messages.initHistoryImport(peer: inputPeer, file: inputFile, mediaCount: mediaCount), automaticFloodWait: false)
@@ -119,7 +121,7 @@ public extension TelegramEngine {
             case chatAdminRequired
         }
         
-        public func uploadMedia(session: Session, file: TempBoxFile, disposeFileAfterDone: Bool, fileName: String, mimeType: String, type: MediaType) -> Signal<Float, UploadMediaError> {
+        public func uploadMedia(session: Session, file: TempBoxFile, disposeFileAfterDone: Bool, fileName: String, mimeType: String, type: MediaType, presentationIsCurrent: (() -> Bool)? = nil) -> Signal<Float, UploadMediaError> {
             var forceNoBigParts = true
             guard let size = fileSize(file.path), size != 0 else {
                 return .single(1.0)
@@ -130,6 +132,7 @@ public extension TelegramEngine {
 
             let postbox = self.postbox
             let network = self.network
+            guard presentationIsCurrent?() ?? true else { return .fail(.generic) }
             return multipartUpload(network: network, postbox: postbox, source: .tempFile(file), encrypt: false, tag: nil, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: forceNoBigParts, useLargerParts: true, useMultiplexedRequests: true)
             |> mapError { _ -> UploadMediaError in
                 return .generic
@@ -162,6 +165,10 @@ public extension TelegramEngine {
                 case .inputSecretFile:
                     return .fail(.generic)
                 }
+                guard presentationIsCurrent?() ?? true else {
+                    if disposeFileAfterDone { TempBox.shared.dispose(file) }
+                    return .fail(.generic)
+                }
                 return network.request(Api.functions.messages.uploadImportedMedia(peer: session.inputPeer, importId: session.id, fileName: fileName, media: inputMedia))
                 |> mapError { error -> UploadMediaError in
                     switch error.errorDescription {
@@ -186,7 +193,8 @@ public extension TelegramEngine {
             case generic
         }
         
-        public func startImport(session: Session) -> Signal<Never, StartImportError> {
+        public func startImport(session: Session, presentationIsCurrent: (() -> Bool)? = nil) -> Signal<Never, StartImportError> {
+            guard presentationIsCurrent?() ?? true else { return .fail(.generic) }
             return self.network.request(Api.functions.messages.startHistoryImport(peer: session.inputPeer, importId: session.id))
             |> mapError { _ -> StartImportError in
                 return .generic

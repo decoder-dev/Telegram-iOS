@@ -68,6 +68,11 @@ final class MetadataTable: Table {
         self.valueBox.set(self.table, key: self.key(.UserVersion), value: buffer)
     }
     
+    func freshState() -> PostboxCoding? {
+        // setState writes the row immediately; the transaction already sees any owned change.
+        return valueBox.get(table, key: key(.State)).flatMap { PostboxDecoder(buffer: $0).decodeRootObject() }
+    }
+
     func state() -> PostboxCoding? {
         if let cachedState = self.cachedState {
             return cachedState
