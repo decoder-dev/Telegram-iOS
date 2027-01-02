@@ -14,7 +14,7 @@ import zipfile
 from round_native_evidence import (ROOT, BAZEL_SHA, FLAGS, HEX40, HEX64, Archive, CASE,
                                    checkout_exact, expected_command, json_text, parse_identity,
                                    require, sha256, verify_bep, verify_xctest)
-from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, observed_simulator
+from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, observed_simulator, native_target
 from run_full_quality_unit import LANES, MANIFEST, WORKFLOW
 
 # Independent operator inputs: raw (never extracted/repacked) REST artifact ZIP;
@@ -78,7 +78,7 @@ def evidence_record(record, commit, lane, archive):
             and HEX64.fullmatch(record["sha256"]) and sha256(archive) == record["sha256"],
             "wrong independently verified provider artifact/terminal job record")
     return {"repository":"decoder-dev/Telegram-iOS","workflow":WORKFLOW,"commit":commit,
-            "runId":record["runId"],"attempt":record["attempt"],"lane":lane,"target":LANES[lane],
+            "runId":record["runId"],"attempt":record["attempt"],"lane":lane,"target":native_target(LANES[lane]),
             "runner":"macos-26","public":True}
 
 def verify(archive, record, commit, lane, root=ROOT, *, provider_download):
@@ -88,10 +88,11 @@ def verify(archive, record, commit, lane, root=ROOT, *, provider_download):
     manifest_path = root/"build-system/qa/full_quality_unit_inventory.json"
     manifest = json_text(manifest_path.read_text())
     require(source_inventory(root) == manifest, "exact frozen source inventory not matching")
-    target = LANES[lane]
-    methods = [m for f in manifest[target]["files"] for m in f["methods"]]
+    selection = LANES[lane]
+    target = native_target(selection)
+    methods = [m for f in manifest[selection]["files"] for m in f["methods"]]
     expected = set(methods)
-    require(len(methods)==len(expected)==manifest[target]["method_count"],"non-exact test inventory")
+    require(len(methods)==len(expected)==manifest[selection]["method_count"],"non-exact test inventory")
     with zipfile.ZipFile(archive) as z:
         a=Archive(z)
         require(a.json("provenance.json")==expected_provenance, "archive provider provenance differs")
@@ -108,7 +109,7 @@ def verify(archive, record, commit, lane, root=ROOT, *, provider_download):
                 and env.get("runnerOS")=="macOS" and env.get("runnerLabel")=="macos-26"
                 and env.get("repositoryPrivate") is False,"wrong actual native environment")
         receipt=a.json("receipt.json")
-        require(receipt["target"]==target and receipt.get("selectedClass")==CLASS_FILTERS.get(target) and receipt["method_count"]==len(expected)
+        require(receipt["target"]==target and receipt.get("selectedClass")==CLASS_FILTERS.get(selection) and receipt["method_count"]==len(expected)
                 and receipt["receipt_check"]=="PASS" and receipt["exitCode"]==0
                 and receipt["bazelSha256"]==BAZEL_SHA and receipt["flags"]==list(FLAGS)
                 and receipt["native_provenance_from_actual_runner"]==expected_provenance
@@ -119,7 +120,7 @@ def verify(archive, record, commit, lane, root=ROOT, *, provider_download):
         require(all(p.is_absolute() and ".." not in p.parts for p in paths)
                 and user_root==Path("/private/var/tmp")/("_bazel_banana_full_"+record["runId"]+"_"+record["attempt"]+"_"+lane)
                 and events==checkout/"full-quality-unit-artifacts"/lane/"events.jsonl"
-                and receipt["command"]==expected_command(checkout,user_root,cache,events,target,CLASS_FILTERS.get(target)),
+                and receipt["command"]==expected_command(checkout,user_root,cache,events,target,CLASS_FILTERS.get(selection)),
                 "wrong isolated command/path")
         bep=a.text("events.jsonl"); log=a.text("test.log")
         require(receipt["observedSimulator"] == observed_simulator(log), "actual simulator receipt mismatch")
@@ -141,11 +142,11 @@ def verify(archive, record, commit, lane, root=ROOT, *, provider_download):
                 require(identity not in began,"repeated test start");began.add(identity)
             elif status=="passed":
                 require(identity in began and identity not in passed,"reordered test pass");passed.add(identity)
-        observed=verify_xctest(log,expected,CLASS_FILTERS.get(target))
+        observed=verify_xctest(log,expected,CLASS_FILTERS.get(selection))
         require(set(observed)==expected,"actual XCTest case set differs")
         a.bytes("prepare.log");a.bytes("verifier-host.log");a.bytes("invocation.log")
         return {"lane":lane,"target":target,"commit":commit,"required":len(expected),"observed":len(observed),
-                "scope":("XCTest class "+CLASS_FILTERS[target]+" only") if target in CLASS_FILTERS else "complete selected target",
+                "scope":("XCTest class "+CLASS_FILTERS[selection]+" only") if selection in CLASS_FILTERS else "complete selected target",
                 "status":"SUPPLEMENTAL_APPLE_XCTEST_ARTIFACT_VERIFIED",
                 "provider_record_source":"INDEPENDENT_OPERATOR_REQUIRED","release_gate":"NOT_SATISFIED_BY_THIS_ALONE"}
 

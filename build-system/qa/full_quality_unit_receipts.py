@@ -14,7 +14,20 @@ import re
 from round_native_evidence import CASE, ROOT, parse_identity, require, sha256, verify_bep, verify_xctest, json_text
 
 PROXY_CORE = "//submodules/TelegramCore:TelegramCoreTests"
-CLASS_FILTERS = {PROXY_CORE: "ProxySettingsTests"}
+# Distinct inventory keys bind each selectable XCTest class while the actual
+# Bazel label remains identical. Never use these qualified keys as a target.
+SHARE_GROUPING_CORE = PROXY_CORE + "#StandaloneSendGroupingTests"
+SHARE_BATCHES_CORE = PROXY_CORE + "#StandaloneSendBatchesTests"
+SHARE_ITEMS = "//submodules/ShareItems:ShareItemsTests"
+SHARE_SCREEN = "//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests"
+CLASS_FILTERS = {PROXY_CORE: "ProxySettingsTests",
+                 SHARE_GROUPING_CORE:"StandaloneSendGroupingTests",
+                 SHARE_BATCHES_CORE:"StandaloneSendBatchesTests"}
+CORE_SELECTIONS = {PROXY_CORE, SHARE_GROUPING_CORE, SHARE_BATCHES_CORE}
+
+def native_target(inventory_key):
+    require(inventory_key in TARGETS, "unknown supplemental inventory key")
+    return PROXY_CORE if inventory_key in CORE_SELECTIONS else inventory_key
 TARGETS = {
     "//submodules/TelegramPresentationData:LiquidThemeTests": ("TelegramPresentationData", "LiquidThemeTestsLib"),
     "//submodules/TelegramCallsUI:TelegramCallsUITests": ("TelegramCallsUI", "TelegramCallsUITestsLib"),
@@ -23,6 +36,10 @@ TARGETS = {
     "//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests": ("TelegramUI/Components/Chat/ChatTextInputPanelNode", "ChatTextInputPanelNodeTestsLib"),
     "//Telegram:IntentsExtensionTests": ("Telegram", "IntentsExtensionTestsLib"),
     PROXY_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
+    SHARE_ITEMS: ("ShareItems", "ShareItemsTestsLib"),
+    SHARE_SCREEN: ("TelegramUI/Components/ShareScreen", "ShareScreenTestsLib"),
+    SHARE_GROUPING_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
+    SHARE_BATCHES_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
 }
 # The pinned XCTest sources use top-level classes and four-space test methods.
 # Fail closed on a different shape instead of assigning a method to a stale class.
@@ -32,15 +49,22 @@ TEST_ANY = re.compile(r"\bfunc\s+(test\w+)\s*\(")
 CLASS_ANY = re.compile(r"\bclass\s+\w+\s*:\s*XCTestCase\b")
 CLOSE = re.compile(r"^}\s*(?://.*)?$")
 
-def test_methods(source):
+def test_methods(source, *, allow_state_sync=False):
+    # Restrict derived fixture recognition to the explicitly audited file.
+    # Other whole-target sources retain the original strict XCTest grammar.
+    class_pattern = CLASS
+    class_any = CLASS_ANY
+    if allow_state_sync:
+        class_pattern = re.compile(CLASS.pattern.replace("XCTestCase", "(?:XCTestCase|StateSyncTestCase)"))
+        class_any = re.compile(CLASS_ANY.pattern.replace("XCTestCase", "(?:XCTestCase|StateSyncTestCase)"))
     owner, methods, owners = None, [], set()
     for line in source.splitlines():
-        c = CLASS.match(line)
+        c = class_pattern.match(line)
         if c:
             require(owner is None and c[1] not in owners, "unexpected or duplicate XCTestCase declaration")
             owner = c[1]
             owners.add(owner)
-        elif CLASS_ANY.search(line):
+        elif class_any.search(line):
             raise ValueError("unrecognized XCTestCase declaration; audit source syntax")
         elif owner is not None and CLOSE.match(line):
             owner = None
@@ -56,8 +80,10 @@ def test_methods(source):
 
 def source_inventory(root):
     result = {}
+    core_send_sources_checked = False
     for target, (module, lib) in TARGETS.items():
-        base = root / target.removeprefix("//").split(":")[0]
+        actual_target = native_target(target)
+        base = root / actual_target.removeprefix("//").split(":")[0]
         source_dir = "SiriIntentsTests" if target == "//Telegram:IntentsExtensionTests" else "Tests"
         build = base / "BUILD"
         require(build.is_file() and not build.is_symlink() and build.resolve().is_relative_to(root.resolve()), "missing/unsafe BUILD")
@@ -65,43 +91,88 @@ def source_inventory(root):
         match = re.search(r'(?ms)^swift_library\(\s*name\s*=\s*"' + re.escape(lib) + r'"(.*?)^\)', text)
         require(match is not None and 'testonly = True' in match[1], "missing test library: " + target)
         body = match[1]
-        if target == PROXY_CORE:
+        if target in CORE_SELECTIONS:
             # This is a single XCTest class within TelegramCoreTests, NOT a
             # claim that hundreds of unrelated Core test source files ran.
             require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1 and
                     re.search(r'(?m)^\s*srcs\s*=\s*glob\(\s*\[\s*"Tests/\*\*/\*\.swift"\s*,?\s*\]\s*\)\s*'
                               r'\+\s*\[\s*"//submodules/TelegramCore/SyncCore:SyncModelBindingsSwift"\s*,?\s*\]\s*,\s*$', body),
                     "changed Core library glob/generated bindings; audit before repinning")
-            files = [base/"Tests/ProxySettingsTests.swift"]
+            if target == PROXY_CORE:
+                files = [base/"Tests/ProxySettingsTests.swift"]
+            else:
+                # Include the exact base fixture and its two present helper
+                # extensions. Their unrelated XCTest classes are compiled by
+                # Core but are NOT claimed by either selected send lane.
+                files = [base/"Tests/StandaloneSendGroupingTests.swift", base/"Tests/StateSync/StateSyncTestCase.swift",
+                         base/"Tests/StateSync/HistoryFillReconciliationTests.swift", base/"Tests/StateSync/ResetCharacterizationTests.swift"]
+                if not core_send_sources_checked:
+                    # The two classes live in one exact source file and have
+                    # no inherited or extension-declared test methods outside
+                    # the explicit fixture. Reject a future extension or
+                    # duplicate declaration instead of quietly omitting it
+                    # from the whole-class source inventory. Unrelated Core
+                    # classes remain unclaimed and aren't added to receipts.
+                    watched = re.compile(r"\b(?:class|extension)\s+(?:StandaloneSendGroupingTests|StandaloneSendBatchesTests|StateSyncTestCase)\b")
+                    for other in (base/"Tests").rglob("*.swift"):
+                        require(other.is_file() and not other.is_symlink() and other.resolve().is_relative_to(base.resolve()),
+                                "unsafe source in Core test glob")
+                        if other not in files:
+                            require(watched.search(other.read_text()) is None, "Core send class/base extended outside frozen sources")
+                    core_send_sources_checked = True
         else:
+            require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1, "unexpected test srcs count")
             src = re.search(r'(?ms)^\s*srcs\s*=\s*(glob\(\s*)?\[(.*?)\]\s*(\))?\s*,\s*$', body)
             require(src is not None, "unexpected test srcs declaration")
             entries = re.findall(r'"([^"]+)"', src[2])
             require(re.fullmatch(r'\s*(?:"[^"]+"\s*,\s*)*(?:"[^"]+"\s*)?', src[2]) is not None and entries, "nonliteral/empty test srcs")
             if src[1]:
-                require(entries == [source_dir + "/**/*.swift"] and src[3] is not None, "unexpected test glob")
-                files = sorted((base / source_dir).rglob('*.swift'))
+                expected_glob = source_dir + ("/*.swift" if target == SHARE_SCREEN else "/**/*.swift")
+                require(entries == [expected_glob] and src[3] is not None, "unexpected test glob")
+                files = sorted((base / source_dir).glob("*.swift") if target == SHARE_SCREEN else (base / source_dir).rglob("*.swift"))
             else:
                 require(all(e.startswith(source_dir + "/") and e.endswith(".swift") and ".." not in Path(e).parts for e in entries)
                         and len(entries) == len(set(entries)), "invalid explicit test sources")
                 files = sorted(base / e for e in entries)
-        rule = target.split(":")[1]
+        rule = actual_target.split(":")[1]
         native = re.search(r'(?ms)^ios_unit_test\(\s*name\s*=\s*"' + re.escape(rule) + r'"(.*?)^\)', text)
         require(native is not None, "missing exact native target")
-        if target == PROXY_CORE:
-            require(re.search(r'(?m)^\s*runner\s*=\s*":TelegramCoreTestRunner"\s*,\s*$', native[1]),
-                    "unexpected scoped Core test runner")
-            runner = re.search(r'(?ms)^ios_test_runner\(\s*name\s*=\s*"TelegramCoreTestRunner"(.*?)^\)', text)
+        runner_name = ("TelegramCoreTestRunner" if target in CORE_SELECTIONS else
+                       "ShareItemsTestRunner" if target == SHARE_ITEMS else
+                       "ShareScreenTestRunner" if target == SHARE_SCREEN else None)
+        if runner_name:
+            require(re.search(r'(?m)^\s*runner\s*=\s*":'+re.escape(runner_name)+r'"\s*,\s*$', native[1]),
+                    "unexpected selected test runner")
+            runner = re.search(r'(?ms)^ios_test_runner\(\s*name\s*=\s*"'+re.escape(runner_name)+r'"(.*?)^\)', text)
             require(runner is not None and re.search(r'(?m)^\s*device_type\s*=\s*"iPhone 17"\s*,\s*$', runner[1]) and
-                    re.search(r'(?m)^\s*os_version\s*=\s*"26\.5"\s*,\s*$', runner[1]), "Core runner pin changed")
+                    re.search(r'(?m)^\s*os_version\s*=\s*"26\.5"\s*,\s*$', runner[1]), "selected runner pin changed")
         deps = re.search(r'(?ms)^\s*deps\s*=\s*\[(.*?)\]\s*,\s*$', native[1])
         require(deps is not None and re.fullmatch(r'\s*":' + re.escape(lib) + r'"\s*,?\s*', deps[1]) is not None,
                 "native target does not use the frozen exact test library")
         all_methods, records = [], []
         for path in files:
             require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(base.resolve()), "missing/unsafe test source")
-            methods = test_methods(path.read_text())
-            if target in CLASS_FILTERS:
+            contents = path.read_text()
+            methods = test_methods(contents, allow_state_sync=target in (SHARE_GROUPING_CORE, SHARE_BATCHES_CORE))
+            if target in (SHARE_GROUPING_CORE, SHARE_BATCHES_CORE):
+                if path.name == "StateSyncTestCase.swift":
+                    # XCTest discovers inherited methods too; any new test in
+                    # this base class must be audited rather than hidden.
+                    require(re.search(r"(?m)^class StateSyncTestCase: XCTestCase\s*\{\s*$", contents) is not None and not methods,
+                            "changed StateSyncTestCase ancestry or inherited XCTest methods")
+                elif path.name in ("HistoryFillReconciliationTests.swift","ResetCharacterizationTests.swift"):
+                    # test_methods rejects any test- named method outside a
+                    # recognized class, including the StateSync helper extension.
+                    require(len(re.findall(r"(?m)^extension StateSyncTestCase\s*\{\s*$", contents)) == 1,
+                            "changed inherited helper extension")
+                    methods = []
+                else:
+                    require(re.search(r"(?m)^final class StandaloneSendGroupingTests: StateSyncTestCase\s*\{\s*$", contents) is not None and
+                            re.search(r"(?m)^final class StandaloneSendBatchesTests: XCTestCase\s*\{\s*$", contents) is not None and
+                            {m.split("/")[0] for m in methods} == {"StandaloneSendGroupingTests","StandaloneSendBatchesTests"},
+                            "changed Core send-class declarations")
+                    methods = [m for m in methods if m.startswith(CLASS_FILTERS[target]+"/")]
+            elif target in CLASS_FILTERS:
                 require(methods and all(m.startswith(CLASS_FILTERS[target]+"/") for m in methods),
                         "wrong XCTest class in scoped Core file")
             records.append({"path": path.relative_to(root).as_posix(), "sha256": sha256(path), "methods": methods})
@@ -146,7 +217,7 @@ def verify_receipts(manifest, target, bep, log):
     expected = set(methods)
     require(len(methods) == len(expected) == manifest[target]["method_count"], "incorrect or duplicate manifest methods")
     bep_text, log_text = bep.read_text(), log.read_text()
-    verify_bep(bep_text, target, output=log)
+    verify_bep(bep_text, native_target(target), output=log)
     events = [json_text(line) for line in bep_text.splitlines() if line.strip()]
     require(events[-1].get("lastMessage") is True and sum(e.get("lastMessage") is True for e in events) == 1,
             "BEP must end in its sole lastMessage event")
@@ -163,7 +234,7 @@ def verify_receipts(manifest, target, bep, log):
             passed.add(method)
     actual = verify_xctest(log_text, expected, CLASS_FILTERS.get(target))
     require(set(actual) == expected, "unexpected native methods outside exact inventory; audit declarations")
-    return {"target": target, "selectedClass": CLASS_FILTERS.get(target), "method_count": len(actual), "bep_sha256": sha256(bep), "log_sha256": sha256(log),
+    return {"target": native_target(target), "selectedClass": CLASS_FILTERS.get(target), "method_count": len(actual), "bep_sha256": sha256(bep), "log_sha256": sha256(log),
             "receipt_check": "PASS", "provider_commit_and_device_provenance": "NOT_CHECKED_BY_THIS_TOOL"}
 
 def main():

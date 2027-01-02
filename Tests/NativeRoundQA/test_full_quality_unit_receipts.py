@@ -96,7 +96,8 @@ class TestReceipts(unittest.TestCase):
         from run_full_quality_unit import LANES
         import round_native_evidence as original
         self.assertEqual(LANES["proxycore"],gate.PROXY_CORE)
-        self.assertEqual(gate.CLASS_FILTERS,{gate.PROXY_CORE:"ProxySettingsTests"})
+        self.assertEqual(gate.CLASS_FILTERS[gate.PROXY_CORE],"ProxySettingsTests")
+        self.assertEqual(set(gate.CLASS_FILTERS), {gate.PROXY_CORE, gate.SHARE_GROUPING_CORE, gate.SHARE_BATCHES_CORE})
         self.assertEqual([f for _,t,f in original.LANES["core"] if t==gate.PROXY_CORE],
                          ["VideoDisplayMetadataTests","VideoRawExportPolicyTests"])
         base=self.d/"submodules/TelegramCore";tests=base/"Tests";tests.mkdir(parents=True)
@@ -138,5 +139,107 @@ ios_unit_test(
                         fixture.replace("SyncModelBindingsSwift","WrongBindings"),fixture.replace('runner = ":TelegramCoreTestRunner"','runner = ":Other"')):
                 build.write_text(bad)
                 with self.assertRaises(ValueError):gate.source_inventory(self.d)
+
+    def test_share_whole_targets_follow_actual_nonrecursive_and_recursive_globs(self):
+        specs = ((gate.SHARE_ITEMS, "ShareItemsTestsLib", "ShareItemsTestRunner", "Tests/**/*.swift", 2),
+                 (gate.SHARE_SCREEN, "ShareScreenTestsLib", "ShareScreenTestRunner", "Tests/*.swift", 1))
+        with patch.dict(gate.TARGETS, {key:gate.TARGETS[key] for key, *_ in specs},clear=True):
+            for key,lib,runner,pattern,count in specs:
+                base=self.d/key.removeprefix("//").split(":")[0]
+                tests=base/"Tests"; (tests/"Nested").mkdir(parents=True)
+                (tests/"Root.swift").write_text("class RootTests: XCTestCase {\n    func testRoot() {}\n}\n")
+                (tests/"Nested/Case.swift").write_text("class NestedTests: XCTestCase {\n    func testNested() {}\n}\n")
+                rule=key.split(":")[1]
+                (base/"BUILD").write_text(f'''swift_library(
+    name = "{lib}",
+    testonly = True,
+    srcs = glob(["{pattern}"]),
+)
+ios_test_runner(
+    name = "{runner}",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+ios_unit_test(
+    name = "{rule}",
+    runner = ":{runner}",
+    deps = [":{lib}"],
+)
+''')
+            manifest=gate.source_inventory(self.d)
+            for key,lib,runner,pattern,count in specs:
+                self.assertEqual(manifest[key]["method_count"],count)
+            screen=self.d/gate.SHARE_SCREEN.removeprefix("//").split(":")[0]/"BUILD"
+            correct=screen.read_text()
+            for invalid in (correct.replace('Tests/*.swift','Tests/**/*.swift'),
+                            correct.replace('device_type = "iPhone 17"','device_type = "iPhone 16"'),
+                            correct.replace('os_version = "26.5"','os_version = "26.4"'),
+                            correct.replace('runner = ":ShareScreenTestRunner"','runner = ":other"')):
+                screen.write_text(invalid)
+                with self.assertRaises(ValueError):gate.source_inventory(self.d)
+            screen.write_text(correct)
+
+    def test_shared_core_file_two_exact_classes_and_inherited_case_guard(self):
+        from run_full_quality_unit import LANES
+        original_keys=("appearance","calls","voip","settings","composer","intents","proxycore")
+        self.assertEqual(tuple(LANES)[:7],original_keys)
+        self.assertEqual(len(LANES),11)
+        base=self.d/"submodules/TelegramCore";tests=base/"Tests";(tests/"StateSync").mkdir(parents=True)
+        build=base/"BUILD"
+        build.write_text('''swift_library(
+    name = "TelegramCoreTestsLib",
+    testonly = True,
+    srcs = glob(["Tests/**/*.swift"]) + ["//submodules/TelegramCore/SyncCore:SyncModelBindingsSwift"],
+)
+ios_test_runner(
+    name = "TelegramCoreTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+ios_unit_test(
+    name = "TelegramCoreTests",
+    runner = ":TelegramCoreTestRunner",
+    deps = [":TelegramCoreTestsLib"],
+)
+''')
+        state=tests/"StateSync/StateSyncTestCase.swift"
+        state.write_text("class StateSyncTestCase: XCTestCase {\n    func setupFixture() {}\n}\n")
+        for helper in ("HistoryFillReconciliationTests.swift","ResetCharacterizationTests.swift"):
+            (state.parent/helper).write_text("extension StateSyncTestCase {\n    func makeFixture() {}\n}\nclass OtherFixtureTests: StateSyncTestCase {\n    func testUnrelated() {}\n}\n")
+        shared=tests/"StandaloneSendGroupingTests.swift"
+        fixture=("final class StandaloneSendBatchesTests: XCTestCase {\n"
+                 +"".join(f"    func testBatch{i}() {{}}\n" for i in range(4))+"}\n"
+                 +"final class StandaloneSendGroupingTests: StateSyncTestCase {\n"
+                 +"".join(f"    func testGrouping{i}() {{}}\n" for i in range(3))+"}\n")
+        shared.write_text(fixture)
+        (tests/"Unrelated.swift").write_text("class UnrelatedTests: XCTestCase {\n    func testNoClaim() {}\n}")
+        keys=(gate.SHARE_GROUPING_CORE,gate.SHARE_BATCHES_CORE)
+        with patch.dict(gate.TARGETS,{k:gate.TARGETS[k] for k in keys},clear=True):
+            manifest=gate.source_inventory(self.d)
+            self.assertEqual([manifest[k]["method_count"] for k in keys],[3,4])
+            self.assertEqual([gate.native_target(k) for k in keys],[gate.PROXY_CORE]*2)
+            self.assertEqual(manifest[keys[0]]["files"][0]["sha256"],manifest[keys[1]]["files"][0]["sha256"])
+            for key in keys:
+                methods=tuple(m for f in manifest[key]["files"] for m in f["methods"])
+                self.write(methods=methods,target=gate.PROXY_CORE)
+                self.assertEqual(gate.verify_receipts(manifest,key,self.bep,self.log)["selectedClass"],gate.CLASS_FILTERS[key])
+                other=key==keys[0] and keys[1] or keys[0]
+                self.write(methods=methods+(manifest[other]["files"][0]["methods"][0],),target=gate.PROXY_CORE)
+                with self.assertRaises(ValueError):gate.verify_receipts(manifest,key,self.bep,self.log)
+                self.write(methods=methods[:-1],target=gate.PROXY_CORE)
+                with self.assertRaises(ValueError):gate.verify_receipts(manifest,key,self.bep,self.log)
+            helper=state.parent/"HistoryFillReconciliationTests.swift"
+            original_helper=helper.read_text()
+            helper.write_text(original_helper.replace("func makeFixture()","func testInheritedExtension()"))
+            with self.assertRaises(ValueError):gate.source_inventory(self.d)
+            helper.write_text(original_helper)
+            shared.write_text(fixture.replace("StandaloneSendGroupingTests: StateSyncTestCase","StandaloneSendGroupingTests: XCTestCase"))
+            with self.assertRaises(ValueError):gate.source_inventory(self.d)
+            shared.write_text(fixture)
+            state.write_text("class StateSyncTestCase: XCTestCase {\n    func testInherited() {}\n}\n")
+            with self.assertRaises(ValueError):gate.source_inventory(self.d)
+            state.write_text("class StateSyncTestCase: XCTestCase {\n    func setupFixture() {}\n}\n")
+            (tests/"InjectedExtension.swift").write_text("extension StandaloneSendGroupingTests {\n    func testInjected() {}\n}")
+            with self.assertRaises(ValueError):gate.source_inventory(self.d)
 
 if __name__ == "__main__": unittest.main()

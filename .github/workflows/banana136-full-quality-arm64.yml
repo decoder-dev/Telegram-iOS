@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        # proxycore covers only ProxySettingsTests; never a whole-Core XCTest claim.
-        lane: [appearance, calls, voip, settings, composer, intents, proxycore]
+        # Core lanes are separate exact XCTest classes, never a whole-Core claim.
+        lane: [appearance, calls, voip, settings, composer, intents, proxycore, shareitems, sharescreen, sharecore-grouping, sharecore-batches]
     env:
       BANANA_NATIVE_RUNNER_LABEL: macos-26
       BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}

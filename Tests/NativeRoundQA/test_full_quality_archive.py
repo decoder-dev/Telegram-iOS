@@ -14,8 +14,8 @@ import verify_full_quality_unit as gate
 class FullQualityArchive(unittest.TestCase):
     def setUp(self):
         td=tempfile.TemporaryDirectory(); self.addCleanup(td.cleanup); self.root=Path(td.name)
-        self.commit="a"*40; self.lane=getattr(self,"fixture_lane","appearance"); self.target=gate.LANES[self.lane]; self.test_class=gate.CLASS_FILTERS.get(self.target,"FixtureTests")
-        self.manifest={self.target:{"method_count":1,"files":[{"methods":[self.test_class+"/testCase"]}]}}
+        self.commit="a"*40; self.lane=getattr(self,"fixture_lane","appearance"); self.selection=gate.LANES[self.lane]; self.target=gate.native_target(self.selection); self.test_class=gate.CLASS_FILTERS.get(self.selection,"FixtureTests")
+        self.manifest={self.selection:{"method_count":1,"files":[{"methods":[self.test_class+"/testCase"]}]}}
         manifest_path=self.root/"build-system/qa/full_quality_unit_inventory.json"
         manifest_path.parent.mkdir(parents=True);self.manifest_bytes=json.dumps(self.manifest).encode()
         manifest_path.write_bytes(self.manifest_bytes)
@@ -68,11 +68,11 @@ class FullQualityArchive(unittest.TestCase):
                 {"id":{"testSummary":ident},"testSummary":{"overallStatus":"PASSED","totalRunCount":1}},
                 {"finished":{"exitCode":{"name":"SUCCESS","code":0}},"lastMessage":True}]
         bep="\n".join(json.dumps(x) for x in events)+"\n"
-        receipt={"selectedClass":gate.CLASS_FILTERS.get(self.target),"observedSimulator":{"runtime":"26.5","deviceType":"iPhone 17","udid":self.udid}, "target":self.target,"method_count":1,"receipt_check":"PASS","exitCode":0,"bazelSha256":gate.BAZEL_SHA,
+        receipt={"selectedClass":gate.CLASS_FILTERS.get(self.selection),"observedSimulator":{"runtime":"26.5","deviceType":"iPhone 17","udid":self.udid}, "target":self.target,"method_count":1,"receipt_check":"PASS","exitCode":0,"bazelSha256":gate.BAZEL_SHA,
                  "flags":list(gate.FLAGS),"native_provenance_from_actual_runner":self.provenance,
                  "externalTerminalSuccessStillRequired":True,"checkout":str(self.checkout),"bazelUserRoot":str(self.user_root),
                  "cache":str(self.cache),"events":str(self.events),
-                 "command":gate.expected_command(self.checkout,self.user_root,self.cache,self.events,self.target,None if baseline_command else gate.CLASS_FILTERS.get(self.target)),
+                 "command":gate.expected_command(self.checkout,self.user_root,self.cache,self.events,self.target,None if baseline_command else gate.CLASS_FILTERS.get(self.selection)),
                  "bep_sha256":hashlib.sha256(bep.encode()).hexdigest(),"log_sha256":hashlib.sha256(log.encode()).hexdigest()}
         envelope=dict(self.provenance)
         if wrong_commit:envelope["commit"]="b"*40
@@ -167,5 +167,22 @@ class FullQualityArchive(unittest.TestCase):
         self.assertEqual(self.check()["scope"],"XCTest class ProxySettingsTests only")
         self.make(baseline_command=True)
         with self.assertRaises(ValueError):self.check()
+
+    def test_share_core_both_class_lanes_cannot_substitute_whole_core_or_sibling(self):
+        for lane,expected in (("sharecore-grouping","StandaloneSendGroupingTests"),
+                              ("sharecore-batches","StandaloneSendBatchesTests")):
+            self.fixture_lane=lane; self.setUp(); self.make()
+            self.assertEqual(self.check()["target"],gate.native_target(self.selection))
+            self.assertEqual(self.check()["scope"],"XCTest class "+expected+" only")
+            self.make(baseline_command=True)
+            with self.assertRaises(ValueError):self.check()
+            self.make()
+            self.provider["apiJob"]["name"]="Native "+("sharecore-batches" if lane=="sharecore-grouping" else "sharecore-grouping")
+            with self.assertRaises(ValueError):self.check()
+
+    def test_share_whole_targets_report_complete_selected_target(self):
+        for lane in ("shareitems","sharescreen"):
+            self.fixture_lane=lane; self.setUp(); self.make()
+            self.assertEqual(self.check()["scope"],"complete selected target")
 
 if __name__=="__main__":unittest.main()

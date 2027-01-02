@@ -17,11 +17,24 @@ import time
 
 from round_native_evidence import ROOT, BAZEL_SHA, FLAGS, HEX40, require, sha256, expected_command, json_text
 from run_round_native import capture, preflight, run, copy_evidence, dump, make_archive, MAX_EVIDENCE
-from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, verify_receipts, observed_simulator
+from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, verify_receipts, observed_simulator, native_target, SHARE_ITEMS, SHARE_SCREEN, SHARE_GROUPING_CORE, SHARE_BATCHES_CORE
 
 MANIFEST = ROOT / "build-system/qa/full_quality_unit_inventory.json"
 WORKFLOW = ".github/workflows/banana136-full-quality-arm64.yml"
-LANES = dict(zip(("appearance", "calls", "voip", "settings", "composer", "intents", "proxycore"), TARGETS))
+LANES = {
+    "appearance": "//submodules/TelegramPresentationData:LiquidThemeTests",
+    "calls": "//submodules/TelegramCallsUI:TelegramCallsUITests",
+    "voip": "//submodules/TelegramVoip:TelegramVoipTests",
+    "settings": "//submodules/SettingsUI:SettingsUITests",
+    "composer": "//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests",
+    "intents": "//Telegram:IntentsExtensionTests",
+    "proxycore": "//submodules/TelegramCore:TelegramCoreTests",
+    "shareitems": SHARE_ITEMS,
+    "sharescreen": SHARE_SCREEN,
+    "sharecore-grouping": SHARE_GROUPING_CORE,
+    "sharecore-batches": SHARE_BATCHES_CORE,
+}
+require(len(LANES) == len(TARGETS) and set(LANES.values()) == set(TARGETS), "uncatalogued supplemental scope")
 
 def provider(lane):
     env = os.environ
@@ -45,7 +58,7 @@ def provider(lane):
             env.get("BANANA_QA_EXPECTED_COMMIT") == commit and capture(["git","rev-parse","HEAD"]) == commit,
             "wrong exact commit or provider identity")
     return {"repository":repo,"workflow":WORKFLOW,"commit":commit,"runId":run_id,"attempt":attempt,
-            "lane":lane,"target":LANES[lane],"runner":"macos-26","public":True}
+            "lane":lane,"target":native_target(LANES[lane]),"runner":"macos-26","public":True}
 
 def pinned_preflight(lane):
     result = preflight(lane, "github")
@@ -105,8 +118,8 @@ def main():
                 "native prerequisites failed")
         clean(manifest,after_prepare=True)
         stage="native-test"
-        target=LANES[lane];events=out/"events.jsonl"
-        cmd=expected_command(ROOT,user_root,cache,events,target,CLASS_FILTERS.get(target))
+        selection=LANES[lane];target=native_target(selection);events=out/"events.jsonl"
+        cmd=expected_command(ROOT,user_root,cache,events,target,CLASS_FILTERS.get(selection))
         started=time.time();native_attempted=True;rc=run(cmd,out/"invocation.log",deadline)
         label,name=target.removeprefix("//").split(":")
         raw_log=ROOT/"bazel-testlogs"/label/name/"test.log"
@@ -115,7 +128,7 @@ def main():
         require(binary.is_file() and sha256(binary)==BAZEL_SHA,"actual Bazel digest mismatch")
         require(events.is_file() and events.stat().st_mtime>=started-2 and events.stat().st_size<=MAX_EVIDENCE,
                 "missing, stale, or oversized event stream")
-        proof=verify_receipts(manifest,target,events,raw_log)
+        proof=verify_receipts(manifest,selection,events,raw_log)
         proof["observedSimulator"] = observed_simulator((out/"test.log").read_text())
         require(proof["log_sha256"]==sha256(out/"test.log"),"copy of real XCTest log differs")
         dump(out/"receipt.json",proof | {"command":cmd,"flags":list(FLAGS),"exitCode":rc,"bazelSha256":BAZEL_SHA,
