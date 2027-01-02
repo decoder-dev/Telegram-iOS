@@ -13,9 +13,11 @@ import time
 import zipfile
 
 from round_native_evidence import (ROOT, INVENTORY, INVENTORY_SHA, BAZEL_SHA, LANES, FLAGS, HEX40, ID, require, inventory,
-                                   expected_command, sha256, verify_bep, verify_xctest, verify_native, source_contract)
+                                   expected_command, sha256, verify_bep, verify_xctest, verify_native_artifact, source_contract,
+                                   github_provider_receipt, native_provenance, GITHUB_REF)
 
 BUDGET = 105 * 60
+GITHUB_BUDGET = 300 * 60
 MAX_EVIDENCE = 96 * 1024 * 1024
 
 def dump(path, value):
@@ -24,9 +26,46 @@ def dump(path, value):
 def capture(args):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=90).strip()
 
-def preflight(lane):
+def provider_context(lane, provider):
+    if provider=="codemagic":
+        build_id=os.environ.get("CM_BUILD_ID","")
+        commit=os.environ.get("CM_COMMIT","")
+        require(HEX40.fullmatch(commit) and ID.fullmatch(build_id), "Codemagic immutable full commit and unique build ID required")
+        require(os.environ.get("CM_WORKFLOW_ID","bananagram-round-native-"+lane)=="bananagram-round-native-"+lane,
+                "wrong Codemagic workflow for test lane")
+        provenance=native_provenance(commit,build_id,lane)
+    else:
+        env=os.environ
+        require(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_SERVER_URL")=="https://github.com"
+                and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_ARCH")=="ARM64"
+                and env.get("RUNNER_OS")=="macOS" and env.get("GITHUB_JOB")=="native"
+                and env.get("GITHUB_EVENT_NAME") in ("push","workflow_dispatch")
+                and env.get("BANANA_NATIVE_RUNNER_LABEL")=="macos-26", "only standard public GitHub-hosted ARM64 macos-26 is allowed")
+        event=json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        repo=event["repository"]
+        require(repo.get("private") is False and repo.get("full_name")==env.get("GITHUB_REPOSITORY")
+                and repo.get("visibility","public")=="public", "GitHub repo is not verified PUBLIC; refusing charged/private jobs")
+        commit=env["GITHUB_SHA"]
+        if env["GITHUB_EVENT_NAME"]=="push":
+            require(event.get("ref")==GITHUB_REF and event.get("after")==commit,"different GitHub push commit/ref")
+        else:
+            require(event.get("ref") in (GITHUB_REF,GITHUB_REF.removeprefix("refs/heads/")),"different manual GitHub QA branch")
+        receipt=github_provider_receipt(env["GITHUB_REPOSITORY"],env["GITHUB_REF"],commit,env["GITHUB_RUN_ID"],
+                    env["GITHUB_RUN_ATTEMPT"],lane,env["GITHUB_WORKFLOW_REF"],native=True)
+        build_id=receipt["buildId"]
+        provenance=native_provenance(commit,build_id,lane,receipt)
+    require(capture(["git","rev-parse","HEAD"])==commit,"checkout commit differs from provider")
+    require(os.environ.get("BANANA_QA_EXPECTED_COMMIT",commit)==commit,"checkout differs from requested QA candidate")
+    return commit,build_id,provenance
+
+def preflight(lane, provider="codemagic"):
+
     native = {"platform":platform.system(), "arch":platform.machine()}
     require(native == {"platform":"Darwin","arch":"arm64"}, "Apple Silicon macOS is required; no Linux/native substitution")
+    if provider=="github":
+        native.update({"runnerEnvironment":os.environ.get("RUNNER_ENVIRONMENT"),"runnerArchitecture":os.environ.get("RUNNER_ARCH"),
+                       "runnerOS":os.environ.get("RUNNER_OS"),"runnerLabel":os.environ.get("BANANA_NATIVE_RUNNER_LABEL"),
+                       "repositoryPrivate":False,"runnerImageVersion":os.environ.get("ImageVersion","")})
     native["xcode"] = capture(["xcodebuild","-version"])
     require(native["xcode"].splitlines()[0] == "Xcode 26.6", "exact pinned Xcode 26.6 is required")
     if lane != "mac":
@@ -103,16 +142,16 @@ def make_archive(out, destination, success):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane",choices=LANES,required=True)
+    parser.add_argument("--provider",choices=("codemagic","github"),default="codemagic")
+    parser.add_argument("--check-provider",action="store_true",help="Public hosted provenance check before selecting Xcode")
+    parser.add_argument("--preflight-only",action="store_true",help="Exact actual Xcode/runtime preflight; no build")
     args=parser.parse_args()
     lane=args.lane
-    build_id=os.environ.get("CM_BUILD_ID","")
-    commit=os.environ.get("CM_COMMIT","")
-    require(HEX40.fullmatch(commit) and ID.fullmatch(build_id), "Codemagic immutable full commit and unique build ID required")
-    require(capture(["git","rev-parse","HEAD"])==commit, "checkout commit differs from provider")
-    require(os.environ.get("BANANA_QA_EXPECTED_COMMIT",commit)==commit,
-            "checkout differs from requested QA candidate")
-    require(os.environ.get("CM_WORKFLOW_ID","bananagram-round-native-"+lane)=="bananagram-round-native-"+lane,
-            "wrong Codemagic workflow for test lane")
+    commit,build_id,provenance=provider_context(lane,args.provider)
+    require(platform.system()=="Darwin" and platform.machine()=="arm64","standard ARM64 Apple host is required")
+    if args.check_provider or args.preflight_only:
+        print(json.dumps(provenance if args.check_provider else preflight(lane,args.provider),indent=2))
+        return 0
     out=ROOT/"round-native-artifacts"/lane
     out.mkdir(parents=True,exist_ok=False)
     artifacts=ROOT/"artifacts"; artifacts.mkdir(exist_ok=True)
@@ -121,18 +160,17 @@ def main():
     def interrupted(_signum,_frame):
         raise InterruptedError("native workflow interrupted")
     signal.signal(signal.SIGTERM,interrupted)
-    deadline=time.monotonic()+BUDGET
+    deadline=time.monotonic()+(GITHUB_BUDGET if args.provider=="github" else BUDGET)
     user_root=Path("/private/var/tmp")/("_bazel_banana_round_"+build_id)
     cache=Path.home()/"banana-bazel-qa-actions"
-    dump(out/"provenance.json",{"commit":commit,"buildId":build_id,"lane":lane,
-        "workflow":"bananagram-round-native-"+lane,"inventorySha256":INVENTORY_SHA,"kind":"APPLE_XCTEST"})
+    dump(out/"provenance.json",provenance)
     shutil.copyfile(INVENTORY,out/"inventory.json")
     try:
         tracked_clean()
         plans=inventory()
         gate_receipt=source_contract()
         dump(out/"source-contract.json",gate_receipt)
-        dump(out/"environment.json",preflight(lane))
+        dump(out/"environment.json",preflight(lane,args.provider))
         user_root.mkdir(parents=True,exist_ok=False)
         cache.mkdir(parents=True,exist_ok=True)
         os.environ["LIBXRAY_CACHE"]=str(Path.home()/"banana-libxray")
@@ -194,7 +232,8 @@ def main():
             except (OSError,subprocess.SubprocessError):
                 pass
     if success:
-        print(json.dumps(verify_native(archive,sha256(archive),commit,build_id,lane),indent=2))
+        print(json.dumps(verify_native_artifact(archive,sha256(archive),commit,build_id,lane,provenance)
+                         | {"externalTerminalSuccessStillRequired":True},indent=2))
     return 0 if success else 1
 
 if __name__=="__main__":

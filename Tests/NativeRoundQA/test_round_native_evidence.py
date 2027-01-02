@@ -254,5 +254,102 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(runner.platform,"system",return_value="Linux"),patch.object(runner.platform,"machine",return_value="arm64"):
             with self.assertRaises(ValueError):runner.preflight("mac")
 
+class GitHubProviderTests(unittest.TestCase):
+    def row(self, phase="media", native=True):
+        repo="fixture-owner/fixture-repo"
+        ref=e.GITHUB_REF
+        name=e.GITHUB_NATIVE_WORKFLOW if native else e.GITHUB_EXISTING_WORKFLOW
+        file=e.GITHUB_NATIVE_FILE if native else e.GITHUB_EXISTING_FILE
+        return {"provider":"github","repository":repo,"repositoryPrivate":False,"ref":ref,"commit":COMMIT,
+                "phase":phase,"workflow":name,"workflowRef":repo+"/"+file+"@"+ref,
+                "runId":"123","attempt":"2","jobId":"321","jobName":("Native " if native else "Signature ")+phase,
+                "artifactId":"654","artifactDigest":"sha256:"+"d"*64,"buildId":"github-123-2-"+phase,
+                "runnerEnvironment":"github-hosted","runnerArchitecture":"ARM64","status":"success",
+                "archive":"fixture.zip","sha256":"a"*64}
+
+    def test_external_public_hosted_job_and_attempt_are_bound(self):
+        row=self.row()
+        r=e.expected_github_record(row,"media",native=True)
+        self.assertEqual(r["buildId"],"github-123-2-media")
+        self.assertFalse(r["repositoryPrivate"])
+        for key,bad in (("repositoryPrivate",True),("runnerEnvironment","self-hosted"),
+                        ("runnerArchitecture","X64"),("status","running"),("attempt","3"),
+                        ("workflowRef",row["workflowRef"].replace("banana-136-native-qa","main")),
+                        ("ref","refs/heads/main"),("jobName","Native core"),("artifactDigest","wrong"),
+                        ("buildId","fake-codemagic-id")):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                e.expected_github_record(row|{key:bad},"media",native=True)
+
+    def test_actual_push_event_guard_rejects_private_paid_or_wrong_commit(self):
+        with tempfile.TemporaryDirectory() as d:
+            row=self.row()
+            event=Path(d)/"event.json"
+            env={"GITHUB_ACTIONS":"true","GITHUB_SERVER_URL":"https://github.com","RUNNER_ENVIRONMENT":"github-hosted",
+                 "RUNNER_ARCH":"ARM64","RUNNER_OS":"macOS","GITHUB_JOB":"native","GITHUB_EVENT_NAME":"push",
+                 "BANANA_NATIVE_RUNNER_LABEL":"macos-26","GITHUB_EVENT_PATH":str(event),"GITHUB_REPOSITORY":row["repository"],
+                 "GITHUB_SHA":COMMIT,"GITHUB_REF":row["ref"],"GITHUB_RUN_ID":row["runId"],"GITHUB_RUN_ATTEMPT":row["attempt"],
+                 "GITHUB_WORKFLOW_REF":row["workflowRef"]}
+            valid={"repository":{"private":False,"full_name":row["repository"],"visibility":"public"},
+                   "after":COMMIT,"ref":row["ref"]}
+            event.write_text(json.dumps(valid))
+            with patch.dict(runner.os.environ,env,clear=True),patch.object(runner,"capture",return_value=COMMIT):
+                commit,bid,receipt=runner.provider_context("media","github")
+                self.assertEqual((commit,bid),(COMMIT,row["buildId"]))
+                self.assertEqual(receipt["provider"],"github")
+                self.assertEqual(receipt["workflow"],e.GITHUB_NATIVE_WORKFLOW)
+            for payload in (valid|{"after":"b"*40},valid|{"repository":valid["repository"]|{"private":True}},
+                            valid|{"ref":"refs/heads/main"}):
+                event.write_text(json.dumps(payload))
+                with patch.dict(runner.os.environ,env,clear=True),patch.object(runner,"capture",return_value=COMMIT):
+                    with self.assertRaises(ValueError):runner.provider_context("media","github")
+            event.write_text(json.dumps(valid))
+            for delta in ({"RUNNER_ENVIRONMENT":"self-hosted"},{"RUNNER_ARCH":"X64"},{"BANANA_NATIVE_RUNNER_LABEL":"macos-26-xlarge"},
+                          {"GITHUB_WORKFLOW_REF":row["workflowRef"].replace("banana-136-native-qa","main")}):
+                with patch.dict(runner.os.environ,env|delta,clear=True),patch.object(runner,"capture",return_value=COMMIT):
+                    with self.assertRaises(ValueError):runner.provider_context("media","github")
+
+    def test_synthetic_github_archive_cannot_masquerade_as_codemagic(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(e,"checkout_exact"):
+            row=self.row()
+            receipt=e.expected_github_record(row,"media",native=True)
+            def mutate(entries):
+                entries["provenance.json"]=json.dumps(e.native_provenance(COMMIT,row["buildId"],"media",receipt))
+                env=json.loads(entries["environment.json"])
+                entries["environment.json"]=json.dumps(env|{"runnerOS":"macOS","runnerArchitecture":"ARM64",
+                    "runnerEnvironment":"github-hosted","runnerLabel":"macos-26","repositoryPrivate":False})
+            p=ArchiveProofTests().artifact(d,mutate)
+            row.update(archive=str(p),sha256=e.sha256(p))
+            self.assertEqual(e.verify_native(p,row["sha256"],COMMIT,row["buildId"],"media",github_record=row)["required"],26)
+            with self.assertRaises(ValueError):
+                e.verify_native(p,row["sha256"],COMMIT,row["buildId"],"media")
+            with self.assertRaises(ValueError):
+                e.verify_native(p,row["sha256"],COMMIT,row["buildId"],"media",github_record=row|{"attempt":"4"})
+
+    def test_original_phase_receipt_checked_without_replacing_legacy_validator(self):
+        row=self.row("static",native=False)
+        expected=e.expected_github_record(row,"static",native=False)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"static.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("qa-artifacts/commit.txt",COMMIT)
+                z.writestr("qa-artifacts/provider-provenance.json",json.dumps(expected))
+            e.verify_existing_github_receipt(path,expected)
+            with self.assertRaises(ValueError):
+                e.verify_existing_github_receipt(path,expected|{"attempt":"3"})
+    def test_workflow_only_public_branch_standard_runner_pin_and_bounded(self):
+        raw=(ROOT/".github/workflows/banana136-native-arm64.yml").read_text()
+        self.assertIn("branches: [banana-136-native-qa]",raw)
+        self.assertIn("github.event.repository.private == false",raw)
+        self.assertIn("github.event.repository.visibility == 'public'",raw)
+        self.assertIn("runs-on: macos-26",raw)
+        self.assertIn("fail-fast: false",raw);self.assertIn("max-parallel: 2",raw)
+        self.assertIn("timeout-minutes: 320",raw)
+        self.assertEqual(runner.GITHUB_BUDGET,300*60);self.assertEqual(runner.BUDGET,105*60)
+        self.assertIn("persist-credentials: false",raw)
+        self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",raw)
+        self.assertIn("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",raw)
+        self.assertNotIn("secrets.",raw);self.assertNotRegex(raw,r"(?m)^\s*[\w-]+:\s*write\s*$")
+        self.assertNotIn("macos-26-xlarge",raw);self.assertNotIn("cancel-in-progress: true",raw)
+
 if __name__=="__main__":
     unittest.main()

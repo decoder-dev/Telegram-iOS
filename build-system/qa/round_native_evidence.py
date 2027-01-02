@@ -63,6 +63,14 @@ HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 METHOD = re.compile(r"[A-Za-z_]\w*/test\w+\Z")
 MAX_FILE = 96 * 1024 * 1024
+GITHUB_REF = "refs/heads/banana-136-native-qa"
+GITHUB_NATIVE_FILE = ".github/workflows/banana136-native-arm64.yml"
+GITHUB_EXISTING_FILE = ".github/workflows/banana136-signature-arm64.yml"
+GITHUB_NATIVE_WORKFLOW = "banana136-native-arm64"
+GITHUB_EXISTING_WORKFLOW = "banana136-signature-arm64"
+GITHUB_REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+GITHUB_NUMBER = re.compile(r"[1-9]\d{0,19}\Z")
+
 
 def require(ok, message):
     if not ok:
@@ -262,7 +270,53 @@ def checkout_exact(root, commit):
     require(subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"], text=True).strip() == commit,
             "native verifier must run from the exact candidate checkout")
 
-def verify_native(path, sha, commit, build_id, lane):
+def github_provider_receipt(repository, ref, commit, run_id, attempt, phase, workflow_ref, *, native):
+    require(isinstance(repository,str) and GITHUB_REPO.fullmatch(repository) and ".." not in repository.split("/")
+            and repository.split("/")[0] != "." and repository.split("/")[1] != ".", "invalid GitHub repository")
+    require(ref == GITHUB_REF and HEX40.fullmatch(commit) and GITHUB_NUMBER.fullmatch(run_id)
+            and GITHUB_NUMBER.fullmatch(attempt), "invalid GitHub branch/run/attempt/commit")
+    require(phase in (LANES if native else EXISTING), "invalid GitHub native lane or QA phase")
+    file = GITHUB_NATIVE_FILE if native else GITHUB_EXISTING_FILE
+    require(workflow_ref == repository+"/"+file+"@"+GITHUB_REF, "GitHub workflow ref differs")
+    return {"provider":"github","repository":repository,"ref":ref,"commit":commit,"phase":phase,
+            "buildId":"github-"+run_id+"-"+attempt+"-"+phase,"runId":run_id,"attempt":attempt,
+            "runnerEnvironment":"github-hosted","runnerArchitecture":"ARM64","workflowRef":workflow_ref,"repositoryPrivate":False}
+
+def expected_github_record(row, phase, *, native):
+    # The external release reviewer must obtain this exact terminal-success job
+    # record from GitHub. Local artifact JSON is not independently authenticated.
+    workflow = GITHUB_NATIVE_WORKFLOW if native else GITHUB_EXISTING_WORKFLOW
+    require(row["provider"]=="github" and row["status"]=="success" and row["workflow"]==workflow
+            and row["repositoryPrivate"] is False and GITHUB_NUMBER.fullmatch(row["jobId"])
+            and row["jobName"]==("Native " if native else "Signature ")+phase
+            and GITHUB_NUMBER.fullmatch(row["artifactId"])
+            and re.fullmatch(r"sha256:[0-9a-f]{64}",row["artifactDigest"]),
+            "missing independently verified public terminal-success GitHub job")
+    receipt = github_provider_receipt(row["repository"],row["ref"],row["commit"],row["runId"],row["attempt"],
+                                        phase,row["workflowRef"],native=native)
+    require(row["buildId"]==receipt["buildId"] and row["runnerEnvironment"]==receipt["runnerEnvironment"]
+            and row["runnerArchitecture"]==receipt["runnerArchitecture"], "GitHub external run/attempt/runner identity differs")
+    return receipt
+
+def native_provenance(commit, build_id, lane, github_receipt=None):
+    base = {"commit":commit,"buildId":build_id,"lane":lane,"workflow":"bananagram-round-native-"+lane,
+            "inventorySha256":INVENTORY_SHA,"kind":"APPLE_XCTEST"}
+    if github_receipt is None:
+        return base  # preserve exact original Codemagic receipt format
+    require(github_receipt["commit"]==commit and github_receipt["buildId"]==build_id
+            and github_receipt["phase"]==lane, "GitHub native provenance identity differs")
+    return base | github_receipt | {"workflow":GITHUB_NATIVE_WORKFLOW,"repositoryPrivate":False}
+
+def verify_native(path, sha, commit, build_id, lane, github_record=None):
+    receipt = None
+    if github_record is not None:
+        receipt = expected_github_record(github_record,lane,native=True)
+        require(github_record["commit"]==commit and github_record["buildId"]==build_id
+                and github_record["sha256"]==sha and Path(github_record["archive"]).resolve()==Path(path).resolve(),
+                "independent GitHub artifact record differs from requested native artifact")
+    return verify_native_artifact(path,sha,commit,build_id,lane,native_provenance(commit,build_id,lane,receipt))
+
+def verify_native_artifact(path, sha, commit, build_id, lane, provenance_expected):
     require(HEX40.fullmatch(commit) and ID.fullmatch(build_id) and lane in LANES, "invalid external commit/build/lane")
     sha_or_fail(path, sha)
     checkout_exact(ROOT, commit)
@@ -270,8 +324,7 @@ def verify_native(path, sha, commit, build_id, lane):
     with zipfile.ZipFile(path) as z:
         a = Archive(z)
         provenance = a.json("provenance.json")
-        require(provenance == {"commit": commit, "buildId": build_id, "lane": lane, "workflow": "bananagram-round-native-" + lane,
-                               "inventorySha256": INVENTORY_SHA, "kind": "APPLE_XCTEST"}, "native source/build/lane provenance differs")
+        require(provenance == provenance_expected, "native source/provider/build/lane provenance differs")
         require(a.json("status.json") == {"stage": "complete", "exitCode": 0, "nativeExecuted": True}, "native lane did not complete")
         require(hashlib.sha256(a.bytes("inventory.json")).hexdigest() == INVENTORY_SHA, "different included inventory")
         require(a.json("source-contract.json")==source_contract(),"actual production layer/feature gate receipt differs")
@@ -280,6 +333,10 @@ def verify_native(path, sha, commit, build_id, lane):
                 "wrong host/Xcode")
         if lane != "mac":
             require(env["runtime"] == "26.5" and env["deviceType"] == "iPhone 17", "wrong simulator runtime/model")
+        if provenance_expected.get("provider")=="github":
+            require(env.get("runnerEnvironment")=="github-hosted" and env.get("runnerArchitecture")=="ARM64"
+                    and env.get("runnerOS")=="macOS" and env.get("runnerLabel")=="macos-26"
+                    and env.get("repositoryPrivate") is False, "wrong actual public hosted ARM64 runner")
         results = {}
         for run, target, selected in LANES[lane]:
             prefix = "runs/" + run + "/"
@@ -300,7 +357,8 @@ def verify_native(path, sha, commit, build_id, lane):
             passes = verify_xctest(a.text(prefix+"test.log"), planned[(lane, run)], selected)
             require(receipt.get("actualMethods") == passes, "native receipt methods differ from actual XCTest log")
             results[run] = {"target": target, "required": len(planned[(lane, run)]), "actual": len(passes)}
-        return {"lane": lane, "status": "VERIFIED_APPLE_XCTEST_ARTIFACT", "required": sum(r["required"] for r in results.values()),
+        return {"lane": lane, "provider":provenance.get("provider","codemagic"),
+                "status": "VERIFIED_APPLE_XCTEST_ARTIFACT", "required": sum(r["required"] for r in results.values()),
                 "observed": sum(r["actual"] for r in results.values()), "runs": results}
 
 def evidence_args(row, phase=None):
@@ -308,6 +366,20 @@ def evidence_args(row, phase=None):
     if phase is not None:
         a = ["--"+phase, a[0], "--"+phase+"-sha256", row["sha256"], "--"+phase+"-build-id", row["buildId"]]
     return a
+
+def verify_existing_github_receipt(path, expected):
+    """Extra provenance gate only; the original nine phase validators still run."""
+    with zipfile.ZipFile(path) as z:
+        names=z.namelist()
+        require(len(names)==len(set(names)),"duplicate GitHub artifact members")
+        require(not any(PurePosixPath(n).is_absolute() or ".." in PurePosixPath(n).parts or "\\" in n for n in names),
+                "unsafe GitHub artifact member")
+        roots=[n[:-len("commit.txt")] for n in names if n=="commit.txt" or n.endswith("/commit.txt")]
+        require(len(roots)==1,"missing/ambiguous original phase root")
+        name=roots[0]+"provider-provenance.json"
+        require(name in names and z.getinfo(name).file_size <= 16384
+                and not stat.S_ISLNK(z.getinfo(name).external_attr >> 16),"missing trustworthy GitHub phase receipt")
+        require(json_text(z.read(name).decode("utf-8"))==expected,"GitHub original phase receipt differs")
 
 def verify_matrix(bundle, root=ROOT):
     """All published external terminal-success records are required; never dispatch or fetch."""
@@ -318,16 +390,31 @@ def verify_matrix(bundle, root=ROOT):
     source_contract(root)
     native, existing = bundle["native"], bundle["existing"]
     require(set(native) == set(LANES) and set(existing) == set(EXISTING), "exact five new lanes and nine existing workflows required")
-    ids = []
+    ids, github_jobs, github_artifacts=[], [], []
+    gh_native_rows={}
     for group, expected in ((native, {p:"bananagram-round-native-"+p for p in LANES}), (existing, EXISTING)):
         for key, workflow in expected.items():
             row = group[key]
-            require(row["status"] == "success" and row["workflow"] == workflow and row["commit"] == commit and ID.fullmatch(row["buildId"]),
+            require(row["status"] == "success" and row["commit"] == commit and ID.fullmatch(row["buildId"]),
                     "externally verified terminal-success record missing: " + key)
-            ids.append(row["buildId"])
-            sha_or_fail(row["archive"], row["sha256"])
-    require(len(ids) == len(set(ids)) == 14, "distinct external successful build IDs required")
-    reports = {lane: verify_native(row["archive"],row["sha256"],commit,row["buildId"],lane) for lane,row in native.items()}
+            ids.append(row["buildId"]); sha_or_fail(row["archive"], row["sha256"])
+            provider=row.get("provider","codemagic")
+            if provider=="github":
+                receipt=expected_github_record(row,key,native=group is native)
+                github_jobs.append((row["repository"],row["jobId"]))
+                github_artifacts.append((row["repository"],row["artifactId"]))
+                if group is native:
+                    gh_native_rows[key]=row
+                else:
+                    verify_existing_github_receipt(row["archive"],receipt)
+            else:
+                require(provider=="codemagic" and row["workflow"]==workflow and not row["buildId"].startswith("github-"),"unexpected native provider/workflow: "+key)
+    require(len(ids)==len(set(ids))==14 and len(github_jobs)==len(set(github_jobs)) and len(github_artifacts)==len(set(github_artifacts)),
+            "distinct external successful build/job IDs required")
+    reports = {}
+    for lane,row in native.items():
+        args=(row["archive"],row["sha256"],commit,row["buildId"],lane)
+        reports[lane]=verify_native(*args,github_record=gh_native_rows[lane]) if lane in gh_native_rows else verify_native(*args)
     require(sum(r["required"] for r in reports.values()) == 606, "missing required native methods")
     # Invoke original strict readers unchanged. Existing signature invokes three-shard
     # verifier and checks static/light/dark plus additional actual signature evidence.
@@ -356,6 +443,8 @@ def main():
     sub=p.add_subparsers(dest="mode",required=True)
     one=sub.add_parser("native"); one.add_argument("archive",type=Path); one.add_argument("--sha256",required=True)
     one.add_argument("--commit",required=True); one.add_argument("--build-id",required=True); one.add_argument("--lane",choices=LANES,required=True)
+    one.add_argument("--provider",choices=("codemagic","github"),default="codemagic")
+    one.add_argument("--github-record",type=Path,help="Independent terminal-success public hosted job record for GitHub")
     matrix=sub.add_parser("matrix"); matrix.add_argument("external_manifest",type=Path)
     sub.add_parser("inventory")
     args=p.parse_args()
@@ -364,7 +453,9 @@ def main():
             runs=inventory(); out={"status":"SOURCE_INVENTORY_ONLY","methods":sum(map(len,runs.values())),
                                   "runs":{l+"/"+r:len(v) for (l,r),v in runs.items()},"nativeExecuted":False}
         elif args.mode=="native":
-            out=verify_native(args.archive,args.sha256,args.commit,args.build_id,args.lane)
+            require((args.provider=="github")==bool(args.github_record),"GitHub requires independent provider record; no Codemagic masquerade")
+            record=json_text(args.github_record.read_text()) if args.github_record else None
+            out=verify_native(args.archive,args.sha256,args.commit,args.build_id,args.lane,github_record=record)
         else:
             out=verify_matrix(json_text(args.external_manifest.read_text()))
     except (ValueError,KeyError,TypeError,AttributeError,IndexError,OSError,zipfile.BadZipFile,subprocess.SubprocessError) as e:

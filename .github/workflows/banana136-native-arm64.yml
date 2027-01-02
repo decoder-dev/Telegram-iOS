@@ -1,0 +1,80 @@
+name: BananaGram 13.6 exact Round Video XCTest (free ARM64)
+on:
+  push:
+    branches: [banana-136-native-qa]
+  workflow_dispatch:
+permissions:
+  contents: read
+# A separate explicitly authorized QA branch only. Never coalesce, cancel or trigger user/old jobs.
+jobs:
+  native:
+    if: github.ref == 'refs/heads/banana-136-native-qa' && github.event.repository.private == false && github.event.repository.visibility == 'public'
+    name: Native ${{ matrix.lane }}
+    runs-on: macos-26
+    timeout-minutes: 320
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        lane: [mac, playback, camera, media, core]
+    env:
+      BANANA_NATIVE_RUNNER_LABEL: macos-26
+      BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Checkout exact public candidate
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+      - name: Check free public GitHub-hosted ARM64 provenance
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: python3 -u build-system/qa/run_round_native.py --provider github --lane "$LANE" --check-provider
+      - name: Select installed exact Xcode 26.6 and verify the pinned runtime/model
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          selected=/Applications/Xcode_26.6.app/Contents/Developer
+          test -d "$selected"
+          sudo xcode-select --switch "$selected"
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
+          python3 -u build-system/qa/run_round_native.py --provider github --lane "$LANE" --preflight-only
+      - name: Free only known unused disk on the disposable hosted VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.6"
+          df -h /
+          # Keep selected Xcode, all 26.x toolchains and all simulator runtimes.
+          # Same unused Android/PowerShell and pre-26 Xcode cleanup category as existing simulator workflow.
+          sudo rm -rf /usr/local/lib/android /Users/runner/Library/Android /usr/local/share/powershell || true
+          for app in /Applications/Xcode_1*.app /Applications/Xcode_2[0-5]*.app; do
+            if [ -d "$app" ] && [ ! -L "$app" ]; then sudo rm -rf -- "$app"; fi
+          done
+          df -h /
+      - name: Execute real native XCTest inventory (no native-test caching or retries)
+        id: native
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: python3 -u build-system/qa/run_round_native.py --provider github --lane "$LANE"
+      - name: Upload only exact evidence ZIP and SHA256
+        if: always() && steps.native.outcome != 'skipped' && steps.native.outcome != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BananaGram-round-native-${{ matrix.lane }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/BananaGram-${{ github.sha }}-round-native-${{ matrix.lane }}.zip
+            artifacts/BananaGram-${{ github.sha }}-round-native-${{ matrix.lane }}.zip.sha256
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
+          retention-days: 7
