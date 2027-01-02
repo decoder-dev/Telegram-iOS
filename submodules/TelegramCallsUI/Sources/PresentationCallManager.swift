@@ -481,7 +481,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
         
         if let alreadyInCallType, !endCurrentIfAny {
-            Logger.shared.log("CallTap", "manager: refused, a call is already in progress (\(alreadyInCallType))")
+            Logger.shared.log("CallTap", "manager: refused, a call is already in progress")
             return .alreadyInProgress(alreadyInCallType)
         }
         Logger.shared.log("CallTap", "manager: starting, callKit=\(callKitIntegrationIfEnabled(self.callKitIntegration, settings: self.callSettings) != nil) current=\(self.currentCall != nil)")

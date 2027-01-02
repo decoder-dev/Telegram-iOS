@@ -17,6 +17,28 @@ public struct BananaSmartShelfChat: Equatable {
     }
 }
 
+/// Presentation preference for the Important shortcut only. Missing values are off.
+/// The account record (not the peer's visible name or an account-wide setting)
+/// scopes this local preference. No bookmark, draft, unread or pinned data is changed.
+public enum BananaSmartShelfImportant {
+    public static let didChangeNotification = Notification.Name("BananaSmartShelfImportantDidChange")
+
+    private static func key(accountId: Int64) -> String {
+        return "BananaGram.smartShelf.important." + String(accountId)
+    }
+
+    public static func isEnabled(accountId: Int64, defaults: UserDefaults = .standard) -> Bool {
+        return defaults.bool(forKey: key(accountId: accountId))
+    }
+
+    public static func setEnabled(_ enabled: Bool, accountId: Int64, defaults: UserDefaults = .standard) {
+        let key = key(accountId: accountId)
+        guard defaults.bool(forKey: key) != enabled else { return }
+        defaults.set(enabled, forKey: key)
+        NotificationCenter.default.post(name: didChangeNotification, object: NSNumber(value: accountId))
+    }
+}
+
 /// A small account-scoped projection of already loaded recent chat metadata and
 /// the local bookmark list. Unknown protection always fails closed.
 public struct BananaSmartShelfInput: Equatable {
@@ -30,7 +52,7 @@ public struct BananaSmartShelfInput: Equatable {
         self.laterPeerIds = Array(laterPeerIds.prefix(BananaFocusFilter.maxSourceChats))
     }
 
-    public func destinations(accountId: Int64, protectedPeerIds: Set<Int64>?, eligibleLaterPeerIds: Set<Int64>) -> [BananaSmartShelfDestination] {
+    public func destinations(accountId: Int64, protectedPeerIds: Set<Int64>?, eligibleLaterPeerIds: Set<Int64>, showsImportant: Bool = false) -> [BananaSmartShelfDestination] {
         guard self.accountId == accountId, let protectedPeerIds else { return [] }
         let available = self.chats.filter { !protectedPeerIds.contains($0.peerId) }
         var result: [BananaSmartShelfDestination] = []
@@ -40,7 +62,7 @@ public struct BananaSmartShelfInput: Equatable {
         if available.contains(where: { BananaFocusFilter.drafts.matches($0.metadata) }) {
             result.append(.drafts)
         }
-        if available.contains(where: { BananaFocusFilter.important.matches($0.metadata) }) {
+        if showsImportant, available.contains(where: { BananaFocusFilter.important.matches($0.metadata) }) {
             result.append(.important)
         }
         return result

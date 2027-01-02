@@ -27,6 +27,7 @@ final class ChatListV2PageView: UIView {
     /// The history preload's items (`ChatListNode.preloadItems`).
     let preloadItems = Promise<[ChatHistoryPreloadItem]>([])
     private var lastVisibleRange: ClosedRange<Int>?
+    private var visibleRowsRefreshScheduled = false
     private lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
 
     /// Called once, right after the first pass with rows (the screen puts the list at its initial offset).
@@ -185,19 +186,22 @@ final class ChatListV2PageView: UIView {
         self.data.interactionHost.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: isShown)
     }
 
-    /// The loaded rows' entries, hosted nodes and presented frames.
-    private func loadedRows() -> [(index: Int, entry: ChatListNodeEntry, itemNode: ChatListItemNode?, frame: CGRect)] {
+    private typealias LoadedRow = (index: Int, entry: ChatListNodeEntry, frame: CGRect)
+
+    /// The loaded rows' entries and presented frames. Never kept across scroll frames,
+    /// data passes, or privacy presentation generations.
+    private func loadedRows() -> [LoadedRow] {
         guard let current = self.data.current, let range = self.listView.loadedRange else {
             return []
         }
         let coreList = self.listView.coreList
-        var result: [(index: Int, entry: ChatListNodeEntry, itemNode: ChatListItemNode?, frame: CGRect)] = []
+        var result: [LoadedRow] = []
+        result.reserveCapacity(min(range.count, current.entries.count))
         for index in range where index < current.entries.count {
             guard let view = coreList.loadedItemView(at: index) else {
                 continue
             }
-            let itemNode = (view as? ListViewItemCoreListView)?.itemNode as? ChatListItemNode
-            result.append((index, current.entries[index], itemNode, coreList.presentedFrame(of: view)))
+            result.append((index, current.entries[index], coreList.presentedFrame(of: view)))
         }
         return result
     }
@@ -206,14 +210,18 @@ final class ChatListV2PageView: UIView {
     /// confirm their unread counters, refresh non-contacts' story stats, and hide a revealed hidden row once none is on
     /// screen. Runs when the visible range changes.
     func visibleRowsMaybeChanged(force: Bool = false) {
-        self.updateScrollIndicator()
         guard let layout = self.layout else {
             return
         }
-        let viewport = CGRect(x: 0.0, y: layout.insets.top, width: layout.size.width, height: max(0.0, layout.size.height - layout.insets.top - layout.insets.bottom))
+        // Offset reports and flight ticks run at the display's rate (including
+        // ProMotion). The indicator and visible-range check use exactly the same
+        // presented row geometry; sampling the loaded range twice added work to
+        // every frame even when the visible row identities had not changed.
         let rows = self.loadedRows()
-        let visible = rows.filter { $0.frame.height > 0.0 && $0.frame.intersects(viewport) }
-        guard let first = visible.first?.index, let last = visible.last?.index else {
+        self.updateScrollIndicator(rows: rows, layout: layout)
+        let viewport = CGRect(x: 0.0, y: layout.insets.top, width: layout.size.width, height: max(0.0, layout.size.height - layout.insets.top - layout.insets.bottom))
+        let isVisible: (LoadedRow) -> Bool = { row in row.frame.height > 0.0 && row.frame.intersects(viewport) }
+        guard let first = rows.first(where: isVisible)?.index, let last = rows.last(where: isVisible)?.index else {
             return
         }
         let range = first ... last
@@ -225,7 +233,9 @@ final class ChatListV2PageView: UIView {
         var refreshStoryPeerIds: [EnginePeer.Id] = []
         var isHiddenItemVisible = false
         var messageCounterThreads: [(peerId: EnginePeer.Id, threadId: Int64?)] = []
-        for row in visible {
+        // Only walk the visible entries for effects after the existing range
+        // guard; there is no per-frame intermediate filtered row array.
+        for row in rows where isVisible(row) {
             switch row.entry {
             case let .PeerEntry(peerEntry):
                 if let peer = peerEntry.peer.chatMainPeer, !peerEntry.isContact, case let .user(user) = peer {
@@ -274,16 +284,31 @@ final class ChatListV2PageView: UIView {
         if self.data.interactionHost.currentState.hiddenItemShouldBeTemporaryRevealed {
             return false
         }
-        return self.loadedRows().contains(where: { row in
-            switch row.entry {
-            case let .PeerEntry(peerEntry):
-                return peerEntry.threadInfo?.isHidden == true
-            case let .GroupReferenceEntry(data):
-                return data.hiddenByDefault
-            default:
-                return false
+        guard let current = self.data.current, let range = self.listView.loadedRange else {
+            return false
+        }
+        let coreList = self.listView.coreList
+        // Overscroll-action checks need only the currently hosted entries' hidden
+        // status, not even one presented frame. Preserve the same loaded-view
+        // condition and hidden archive/topic policy, with an early match exit.
+        for index in range where index < current.entries.count {
+            guard coreList.loadedItemView(at: index) != nil else {
+                continue
             }
-        })
+            switch current.entries[index] {
+            case let .PeerEntry(peerEntry):
+                if peerEntry.threadInfo?.isHidden == true {
+                    return true
+                }
+            case let .GroupReferenceEntry(data):
+                if data.hiddenByDefault {
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return false
     }
 
     /// `ChatListNode.revealScrollHiddenItem`: the overscroll reveals the hidden row, with a medium haptic.
@@ -397,9 +422,7 @@ final class ChatListV2PageView: UIView {
     private func didApply(_ update: ChatListV2PageUpdate) {
         self.preloadItems.set(.single(update.preloadItems))
         self.updateEmptyState(update.emptyState)
-        DispatchQueue.main.async { [weak self] in
-            self?.visibleRowsMaybeChanged(force: true)
-        }
+        self.scheduleVisibleRowsRefresh()
         if !self.hasContent && !update.items.isEmpty {
             self.hasContent = true
             self.onFirstContent?()
@@ -408,31 +431,58 @@ final class ChatListV2PageView: UIView {
         self.updateWindow(plannedRestIndex: nil)
     }
 
+    /// Multiple data passes in the same main-queue turn already report the
+    /// latest loaded entries when their callbacks run. Keep exactly one forced
+    /// refresh pending, rearming before any reentrant state effect so the next
+    /// data pass is never lost. This is not a scroll throttle or a privacy delay.
+    private func scheduleVisibleRowsRefresh() {
+        guard !self.visibleRowsRefreshScheduled else {
+            return
+        }
+        self.visibleRowsRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.visibleRowsRefreshScheduled = false
+            self.visibleRowsMaybeChanged(force: true)
+        }
+    }
+
     /// The indicator (ListView.swift:4594-4712, 920-945), from the visible rows' presented frames.
     func updateScrollIndicator() {
         guard let layout = self.layout else {
             return
         }
+        self.updateScrollIndicator(rows: self.loadedRows(), layout: layout)
+    }
+
+    private func updateScrollIndicator(rows: [LoadedRow], layout: (size: CGSize, insets: UIEdgeInsets)) {
         let theme = self.data.interactionHost.currentState.presentationData.theme
         if self.scrollIndicatorColor != theme.list.scrollIndicatorColor {
             self.scrollIndicatorColor = theme.list.scrollIndicatorColor
             self.scrollIndicator.image = generateStretchableFilledCircleImage(diameter: 3.0, color: theme.list.scrollIndicatorColor)
         }
-        let rows = self.loadedRows().filter { $0.frame.height > 0.0 }
-        let top = rows.first(where: { $0.frame.maxY >= layout.insets.top })
-        let bottom = rows.last(where: { $0.frame.minY <= layout.size.height - layout.insets.bottom })
+        let top = rows.first(where: { $0.frame.height > 0.0 && $0.frame.maxY >= layout.insets.top })
+        let bottom = rows.last(where: { $0.frame.height > 0.0 && $0.frame.minY <= layout.size.height - layout.insets.bottom })
         var frame: CGRect?
         if let top, let bottom, let count = self.data.current?.items.count {
             let insets = ChatListV2EdgeInsets(top: layout.insets.top, bottom: layout.insets.bottom)
             frame = chatListV2ScrollIndicatorFrame(size: layout.size, insets: insets, indicatorInsets: insets, sideInset: layout.insets.right, topItem: ChatListV2ScrollIndicatorItem(index: top.index, offset: top.frame.minY, height: top.frame.height), bottomItem: ChatListV2ScrollIndicatorItem(index: bottom.index, offset: bottom.frame.maxY, height: bottom.frame.height), itemCount: count, followsOverscroll: true)
         }
         if let frame {
-            self.scrollIndicator.isHidden = false
-            self.scrollIndicator.frame = frame
-        } else {
+            if self.scrollIndicator.isHidden {
+                self.scrollIndicator.isHidden = false
+            }
+            if self.scrollIndicator.frame != frame {
+                self.scrollIndicator.frame = frame
+            }
+        } else if !self.scrollIndicator.isHidden {
             self.scrollIndicator.isHidden = true
         }
-        if self.listView.isMoving {
+        // The fade sets model alpha to zero when it begins. Only the first
+        // moving tick after that needs to interrupt it and restore opacity.
+        if self.listView.isMoving && self.scrollIndicator.alpha != 1.0 {
             self.scrollIndicator.layer.removeAnimation(forKey: "opacity")
             self.scrollIndicator.alpha = 1.0
         }

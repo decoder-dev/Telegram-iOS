@@ -35,6 +35,7 @@ swift_library(
     name = "LiquidThemeTestsLib",
     testonly = True,
     srcs = [
+        "Tests/ChatLookTests.swift",
         "Tests/LiquidThemeTests.swift",
         "Tests/SystemTextSizeTests.swift",
     ],

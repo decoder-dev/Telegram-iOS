@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from signature_evidence import CASES, CHECKPOINTS, inspect_signature, verify_shelf_redaction
+from signature_evidence import CASES, CHECKPOINTS, inspect_signature, verify_shelf_redaction, verify_important_off
 from shard_evidence import sha256
 from test_shard_evidence import bundle_parts
 from test_evidence import SHA, PNG, MOV
@@ -52,10 +52,10 @@ def fixture():
         nodes=json.loads(ax(ids))
         for n in nodes:
             ident=n["AXIdentifier"]
-            if ident in ("chat.pinned","chat.pinned.dismiss","search.open","banana.shelf.important"):
+            if ident in ("chat.pinned","chat.pinned.dismiss","search.open","banana.shelf.important","banana.shelf.drafts","banana.shelf.replyLater"):
                 n.update(type="Button",AXLabel=ident)
                 n["frame"]["x"]=60 if ident=="chat.pinned.dismiss" else 0
-                n["frame"]["y"]=170 if ident=="banana.shelf.important" else 115
+                n["frame"]["y"]=170 if ident.startswith("banana.shelf.") else 115
         return json.dumps(nodes).encode()
     for a in ("light","dark"):
         for name in CASES:
@@ -63,7 +63,7 @@ def fixture():
             cases.append(dict(scenario=case,passed=True,failure=None,seconds=1))
             stem="interactions/"+case
             out.update({stem+".png":PNG,stem+".mp4":MOV,stem+".json":ax(["actual-content"])})
-        for stage in ("initial","cold"):
+        for stage in ("initial","enabled","cold","disabled","privacy-enabled","restored-off"):
             out[f"interactions/{a}-signature-shelf-{stage}-route.json"]=json.dumps(dict(screen="chats",accountId=777001,controller="ChatListV2Screen",viewAttached=True,rootTabSelected=True,width=402,height=874)).encode()
         for name,ids in CHECKPOINTS.items():
             stem="interactions/"+a+"-"+name
@@ -362,3 +362,26 @@ class SignatureEvidence(unittest.TestCase):
         parts=fixture()
         parts["signature"]["layouts/narrow/interactions/layout-traits.json"]=json.dumps(dict(screen="customization",largestText=False,highContrast=True,width=390,height=844,tablet=False)).encode()
         self.assertTrue(self.inspect(parts)[0])
+
+    def test_important_off_requires_absent_native_target_and_preserved_other_actions(self):
+        def button(identifier, y):
+            return dict(type="Button", AXIdentifier=identifier, AXLabel=identifier,
+                        frame=dict(x=0, y=y, width=120, height=44))
+        search=button("search.open", 115)
+        drafts=button("banana.shelf.drafts", 160)
+        later=button("banana.shelf.replyLater", 160)
+        important=button("banana.shelf.important", 160)
+        verify_important_off([search])
+        verify_important_off([search,drafts,later], expect_other=True)
+        with self.assertRaisesRegex(ValueError, "Disabled Important"):
+            verify_important_off([search,important])
+        with self.assertRaises(ValueError):
+            verify_important_off([search,drafts], expect_other=True)
+        with self.assertRaisesRegex(ValueError, "Search overlaps"):
+            verify_important_off([search,drafts,button("banana.shelf.replyLater",130)], expect_other=True)
+        parts=fixture()
+        key="interactions/light-signature-shelf-privacy-enabled.json"
+        before=json.loads(parts["signature"][key])
+        parts["signature"][key]=json.dumps([n for n in before if n.get("AXIdentifier") != "banana.shelf.important"]).encode()
+        issues,_=self.inspect(parts)
+        self.assertTrue(any("banana.shelf.important" in issue for issue in issues),issues)

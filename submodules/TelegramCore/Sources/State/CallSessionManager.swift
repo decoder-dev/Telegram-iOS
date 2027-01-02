@@ -1232,6 +1232,7 @@ private final class CallSessionManagerContext {
                                                 context.state = .active(id: id, accessHash: accessHash, beginTimestamp: startDate, key: key, keyId: calculatedKeyId, keyVisualHash: keyVisualHash, connections: parseConnectionSet(primary: connections.first!, alternative: Array(connections[1...])), maxLayer: maxLayer, version: versions[0], customParameters: customParametersValue, allowsP2P: allowsP2P, supportsConferenceCalls: supportsConferenceCalls)
                                                 self.contextUpdated(internalId: internalId)
                                             } else {
+                                                Logger.shared.log("CallSetup", "protocolRejected missingVersion=\(versions.isEmpty) missingConnections=\(connections.isEmpty)")
                                                 self.drop(internalId: internalId, reason: .disconnect, debugLog: .single(nil))
                                             }
                                     }
@@ -1261,6 +1262,7 @@ private final class CallSessionManagerContext {
                                         context.state = .active(id: id, accessHash: accessHash, beginTimestamp: startDate, key: key, keyId: keyId, keyVisualHash: keyVisualHash, connections: parseConnectionSet(primary: connections.first!, alternative: Array(connections[1...])), maxLayer: maxLayer, version: versions[0], customParameters: customParametersValue, allowsP2P: allowsP2P, supportsConferenceCalls: supportsConferenceCalls)
                                         self.contextUpdated(internalId: internalId)
                                     } else {
+                                        Logger.shared.log("CallSetup", "protocolRejected missingVersion=\(versions.isEmpty) missingConnections=\(connections.isEmpty)")
                                         self.drop(internalId: internalId, reason: .disconnect, debugLog: .single(nil))
                                     }
                             }
@@ -1657,6 +1659,7 @@ private func acceptCallSession(accountPeerId: PeerId, postbox: Postbox, network:
 
                                             return .success(.call(config: config, gA: gAOrB.makeData(), timestamp: startDate, connections: parseConnectionSet(primary: connections.first!, alternative: Array(connections[1...])), maxLayer: maxLayer, version: versions[0], customParameters: customParametersValue, allowsP2P: (flags & (1 << 5)) != 0, supportsConferenceCalls: (flags & (1 << 8)) != 0))
                                         } else {
+                                            Logger.shared.log("CallSetup", "protocolRejected missingVersion=\(versions.isEmpty) missingConnections=\(connections.isEmpty)")
                                             return .failed
                                         }
                                 }

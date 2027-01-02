@@ -48,6 +48,7 @@ public final class PresentationCallImpl: PresentationCall {
     
     private var sessionState: CallSession?
     private var callContextState: OngoingCallContextState?
+    private var setupDiagnostics = CallSetupDiagnostics()
     private var ongoingContext: OngoingCallContext?
     // The call screen's video debug controls (Debug Settings ▸ "Call video debug controls").
     public private(set) var videoSendOverrides = OngoingCallVideoSendOverrides()
@@ -253,6 +254,10 @@ public final class PresentationCallImpl: PresentationCall {
         self.proxyServer = proxyServer
         self.currentNetworkType = currentNetworkType
         self.updatedNetworkType = updatedNetworkType
+
+        if incomingConferenceSource == nil {
+            Logger.shared.log("CallSetup", "presentationCreated direction=\(isOutgoing ? "outgoing" : "incoming")")
+        }
         
         var didReceiveAudioOutputs = false
         
@@ -674,6 +679,15 @@ public final class PresentationCallImpl: PresentationCall {
         self.sessionState = sessionState
         self.callContextState = callContextState
         self.audioSessionControl = audioSessionControl
+
+        if self.incomingConferenceSource == nil,
+           let breadcrumb = self.setupDiagnostics.record(
+            session: sessionState.state, mediaState: callContextState?.state,
+            contextExists: self.ongoingContext != nil, audioControlAvailable: audioSessionControl != nil,
+            sharedAudioContext: self.sharedAudioContext != nil, outgoing: sessionState.isOutgoing
+           ) {
+            Logger.shared.log("CallSetup", breadcrumb)
+        }
         
         let reception = self.reception
         
@@ -1265,6 +1279,9 @@ public final class PresentationCallImpl: PresentationCall {
                             }
                             Logger.shared.log("PresentationCall", CallDredSettings.logLine(customParameters: customParameters, debugOverride: dredOverride, weightsSize: opusDnnWeights?.count))
 
+                            if self.incomingConferenceSource == nil, let breadcrumb = self.setupDiagnostics.recordMediaRequest() {
+                                Logger.shared.log("CallSetup", breadcrumb)
+                            }
                             let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: .default, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
                             self.ongoingContext = ongoingContext
                             ongoingContext.setIsMuted(self.isMutedValue)

@@ -22,6 +22,8 @@ final class ChatListV2SmartShelfState {
         return self.requiredProtectionRevision == nil || self.page?.current?.protectionPresentationRevision == self.requiredProtectionRevision
     }
     private var bookmarkObserver: NSObjectProtocol?
+    private var importantObserver: NSObjectProtocol?
+    private var showsImportant = false
     private var visible = false
     private var presentationEligible = false
     private var foregroundUnlocked = false
@@ -48,6 +50,9 @@ final class ChatListV2SmartShelfState {
         self.privacyPresentationDisposable.dispose()
         if let bookmarkObserver = self.bookmarkObserver {
             NotificationCenter.default.removeObserver(bookmarkObserver)
+        }
+        if let importantObserver = self.importantObserver {
+            NotificationCenter.default.removeObserver(importantObserver)
         }
     }
 
@@ -112,6 +117,18 @@ final class ChatListV2SmartShelfState {
         guard active != self.active else { return }
         self.active = active
         if active {
+            // Read once before projecting the current source. Preference changes reproject the
+            // same cached, protection-checked metadata; no chat scan/subscription is restarted.
+            self.showsImportant = BananaSmartShelfImportant.isEnabled(accountId: self.context.account.id.int64)
+            self.importantObserver = NotificationCenter.default.addObserver(forName: BananaSmartShelfImportant.didChangeNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let self, self.active,
+                      let account = notification.object as? NSNumber,
+                      account.int64Value == self.context.account.id.int64 else { return }
+                let enabled = BananaSmartShelfImportant.isEnabled(accountId: account.int64Value)
+                guard self.showsImportant != enabled else { return }
+                self.showsImportant = enabled
+                self.updateDestinations()
+            }
             self.page?.onSmartShelfSourceUpdated = { [weak self] source in
                 self?.update(source: source)
             }
@@ -141,6 +158,11 @@ final class ChatListV2SmartShelfState {
                 NotificationCenter.default.removeObserver(bookmarkObserver)
                 self.bookmarkObserver = nil
             }
+            if let importantObserver = self.importantObserver {
+                NotificationCenter.default.removeObserver(importantObserver)
+                self.importantObserver = nil
+            }
+            self.showsImportant = false
             self.generation += 1
             self.chats = []
             self.laterIds = []
@@ -219,7 +241,7 @@ final class ChatListV2SmartShelfState {
         guard self.isPrivacyPresentationReady else { self.setDestinations([]); return }
         let accountId = self.context.account.id.int64
         let input = BananaSmartShelfInput(accountId: accountId, chats: self.chats, laterPeerIds: self.laterIds.map { $0.toInt64() })
-        self.setDestinations(input.destinations(accountId: accountId, protectedPeerIds: self.checkedProtection, eligibleLaterPeerIds: self.checkedLaterIds))
+        self.setDestinations(input.destinations(accountId: accountId, protectedPeerIds: self.checkedProtection, eligibleLaterPeerIds: self.checkedLaterIds, showsImportant: self.showsImportant))
     }
 
     private func setDestinations(_ destinations: [BananaSmartShelfDestination]) {
@@ -292,7 +314,14 @@ final class ChatListV2SmartShelfComponent: Component {
             let font = UIFont.systemFont(ofSize: CGFloat(BananaSmartShelfLayout.fontPointSize(appResolvedSize: Double(component.baseFontSize), preferredSubheadlineSize: Double(UIFont.preferredFont(forTextStyle: .subheadline).pointSize))), weight: .semibold)
             let width = availableSize.width
             let count = component.destinations.count
-            guard count > 0 else { return CGSize(width: width, height: 0.0) }
+            guard count > 0 else {
+                // Also remove stale accessibility targets if the same view instance is updated
+                // to empty before the header removes its zero-height panel.
+                for button in self.buttons.values { button.removeFromSuperview() }
+                self.buttons.removeAll()
+                self.accessibilityElements = []
+                return CGSize(width: width, height: 0.0)
+            }
             let equalWidth = width / CGFloat(count)
             let titles = component.destinations.map { self.title($0, russian: component.russian) }
             let horizontal = BananaSmartShelfLayout.fitsInline(width: Double(width), titleWidths: titles.map { title in

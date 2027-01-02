@@ -37,7 +37,11 @@ CHECKPOINTS = {
     **{f"signature-studio-merge-{stage}": () for stage in ("reset","cancel","apply")},
     **{f"signature-studio-controls-{stage}-preview": () for stage in ("reset","cancel","apply")},
     "signature-studio-applied": ("theme.selected",),
+    "signature-shelf-important-default-off": ("search.open",),
     "signature-shelf-important": ("banana.shelf.important","search.open"),
+    "signature-shelf-important-disabled": ("banana.shelf.drafts","banana.shelf.replyLater","search.open"),
+    "signature-shelf-privacy-enabled": ("banana.shelf.important","banana.shelf.drafts","banana.shelf.replyLater","search.open"),
+    "signature-shelf-important-restored-off": ("search.open",),
     "signature-shelf-drafts": ("banana.shelf.drafts",),
     "signature-shelf-reply-later": ("banana.shelf.replyLater",),
     "signature-shelf-search-hidden": ("search.field",),
@@ -76,6 +80,17 @@ def verify_search_shelf(tree):
     shelf=native_target_rect(tree,"banana.shelf.important")
     if field[1]+field[3]>shelf[1]+.01:
         raise ValueError("Search is not above the live shelf")
+
+
+def verify_important_off(tree, *, expect_other=False):
+    if any("banana.shelf.important" in (n.get("AXIdentifier"), n.get("AXUniqueId")) for n in descendants(tree)):
+        raise ValueError("Disabled Important remains an accessibility target")
+    search=native_target_rect(tree,"search.open")
+    if expect_other:
+        for identifier in ("banana.shelf.drafts","banana.shelf.replyLater"):
+            other=native_target_rect(tree,identifier)
+            if search[1]+search[3]>other[1]+.01:
+                raise ValueError("Search overlaps another shelf action after disabling Important")
 
 
 def verify_shelf_redaction(before, after):
@@ -210,7 +225,11 @@ def inspect_signature(paths, commit, sums, ids):
                 try:
                     verify_adaptive_geometry([report(f"interactions/{a}-signature-nav-{stage}.json") for stage in ("expanded","compact","restored")])
                     verify_pin_native(report(f"interactions/{a}-signature-dialogue-pinned.json"))
+                    verify_important_off(report(f"interactions/{a}-signature-shelf-important-default-off.json"))
                     verify_search_shelf(report(f"interactions/{a}-signature-shelf-important.json"))
+                    verify_important_off(report(f"interactions/{a}-signature-shelf-important-disabled.json"),expect_other=True)
+                    verify_search_shelf(report(f"interactions/{a}-signature-shelf-privacy-enabled.json"))
+                    verify_important_off(report(f"interactions/{a}-signature-shelf-important-restored-off.json"))
                     verify_shelf_redaction(report(f"interactions/{a}-signature-shelf-drafts.json"), report(f"interactions/{a}-signature-shelf-protected.json"))
                 except ValueError as exc:
                     issues.append("Signature actual adaptive proof "+a+": "+str(exc))
@@ -225,7 +244,7 @@ def inspect_signature(paths, commit, sums, ids):
                     verify_profile_surface(profile("profile-dismissed"),expanded=True)
                 except ValueError as exc:
                     issues.append("Signature actual profile accessibility "+a+": "+str(exc))
-                for stage in ("initial","cold"):
+                for stage in ("initial","enabled","cold","disabled","privacy-enabled","restored-off"):
                     route=report(f"interactions/{a}-signature-shelf-{stage}-route.json")
                     if (route.get("screen")!="chats" or route.get("accountId")!=777001 or
                         route.get("controller")!="ChatListV2Screen" or route.get("viewAttached") is not True or

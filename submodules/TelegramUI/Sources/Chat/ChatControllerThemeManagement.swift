@@ -127,6 +127,12 @@ extension ChatControllerImpl {
             return
         }
         let context = self.context
+        if context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds {
+            // The default appearance is private to this app. Do not open Telegram's shared
+            // theme picker, whose Apply action sends a change to the conversation.
+            self.push(themeSettingsController(context: context))
+            return
+        }
         let peerId = self.chatLocation.peerId
         
         self.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
@@ -160,7 +166,7 @@ extension ChatControllerImpl {
         
         let _ = (combineLatest(queue: Queue.mainQueue(), self.chatThemePromise.get(), animatedEmojiStickers)
         |> take(1)).startStandalone(next: { [weak self] chatTheme, animatedEmojiStickers in
-            guard let strongSelf = self, let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer else {
+            guard let strongSelf = self, !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds, let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer else {
                 return
             }
             
@@ -177,13 +183,13 @@ extension ChatControllerImpl {
                 peerName: strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer.flatMap(EnginePeer.init)?.compactDisplayTitle ?? "",
                 canResetWallpaper: canResetWallpaper,
                 previewTheme: { [weak self] chatTheme, dark in
-                    if let strongSelf = self {
+                    if let strongSelf = self, !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds {
                         strongSelf.presentCrossfadeSnapshot()
                         strongSelf.chatThemeAndDarkAppearancePreviewPromise.set(.single((chatTheme, dark)))
                     }
                 },
                 changeWallpaper: { [weak self] in
-                    guard let self, let peerId else {
+                    guard let self, let peerId, !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
                         return
                     }
                     if let themeController = self.themeScreen {
@@ -218,6 +224,9 @@ extension ChatControllerImpl {
                                 let controller = WallpaperGalleryController(context: context, source: .asset(asset), mode: .peer(EnginePeer(peer), false))
                                 controller.navigationPresentation = .modal
                                 controller.apply = { wallpaper, options, editedImage, cropRect, brightness, forBoth in
+                                    guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                                        return
+                                    }
                                     uploadCustomPeerWallpaper(context: context, wallpaper: wallpaper, mode: options, editedImage: editedImage, cropRect: cropRect, brightness: brightness, peerId: peerId, forBoth: forBoth, completion: {
                                         Queue.mainQueue().after(0.3, {
                                             dismissControllers()
@@ -248,13 +257,13 @@ extension ChatControllerImpl {
                     openWallpaperPicker(true)
                 },
                 resetWallpaper: { [weak self] in
-                    guard let self, let peerId else {
+                    guard let self, let peerId, !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
                         return
                     }
                     let _ = self.context.engine.themes.setChatWallpaper(peerId: peerId, wallpaper: nil, forBoth: false).startStandalone()
                 },
                 completion: { [weak self] chatTheme in
-                    guard let self, let peerId else {
+                    guard let self, let peerId, !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
                         return
                     }
                     if canResetWallpaper && chatTheme != nil {

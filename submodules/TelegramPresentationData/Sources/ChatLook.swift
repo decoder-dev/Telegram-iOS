@@ -27,6 +27,9 @@ public struct ChatLookInputs {
     public var autoNightModeTriggered: Bool
     public var themeSettings: PresentationThemeSettings
     public var chatThemes: [TelegramTheme]
+    /// Server-synced themes and wallpapers have no reliable author provenance. Ignore both
+    /// while local-only appearance is selected, without modifying stored or remote values.
+    public var usesLocalAppearance: Bool
     /// The peer's chat theme (its cached data).
     public var chatTheme: ChatTheme?
     /// The peer's own wallpaper (its cached data), or the one uploading for it.
@@ -42,11 +45,12 @@ public struct ChatLookInputs {
     public var forcedTheme: PresentationTheme?
     public var forcedWallpaper: TelegramWallpaper?
 
-    public init(base: ChatLook, autoNightModeTriggered: Bool, themeSettings: PresentationThemeSettings, chatThemes: [TelegramTheme], chatTheme: ChatTheme?, chatWallpaper: TelegramWallpaper?, chatThemePreview: ChatTheme?, darkAppearancePreview: Bool?, isAccountPeer: Bool, forcesBubbleFreeMode: Bool, forcedTheme: PresentationTheme?, forcedWallpaper: TelegramWallpaper?) {
+    public init(base: ChatLook, autoNightModeTriggered: Bool, themeSettings: PresentationThemeSettings, chatThemes: [TelegramTheme], chatTheme: ChatTheme?, chatWallpaper: TelegramWallpaper?, chatThemePreview: ChatTheme?, darkAppearancePreview: Bool?, isAccountPeer: Bool, forcesBubbleFreeMode: Bool, forcedTheme: PresentationTheme?, forcedWallpaper: TelegramWallpaper?, usesLocalAppearance: Bool = true) {
         self.base = base
         self.autoNightModeTriggered = autoNightModeTriggered
         self.themeSettings = themeSettings
         self.chatThemes = chatThemes
+        self.usesLocalAppearance = usesLocalAppearance
         self.chatTheme = chatTheme
         self.chatWallpaper = chatWallpaper
         self.chatThemePreview = chatThemePreview
@@ -108,12 +112,12 @@ private func bubbleFreeModeLook(_ look: ChatLook, theme: PresentationTheme) -> C
 public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeResources, cache: ChatLookCache) -> ChatLookResolution {
     let mediaBox = resources.mediaBox
     let chatThemes = inputs.chatThemes
-    let chatThemePreview = inputs.chatThemePreview
-    let darkAppearancePreview = inputs.darkAppearancePreview
+    let chatThemePreview = inputs.usesLocalAppearance ? nil : inputs.chatThemePreview
+    let darkAppearancePreview = inputs.usesLocalAppearance ? nil : inputs.darkAppearancePreview
 
-    var chatWallpaper = inputs.chatWallpaper
+    var chatWallpaper = inputs.usesLocalAppearance ? nil : inputs.chatWallpaper
 
-    var chatTheme = inputs.chatTheme
+    var chatTheme = inputs.usesLocalAppearance ? nil : inputs.chatTheme
     if let chatThemePreview {
         if !chatThemePreview.isEmpty {
             if chatTheme?.id != chatThemePreview.id {

@@ -965,6 +965,9 @@ public final class OngoingCallContext {
     // once, and the native context exists only after the audio session is active, so a first "no" would be lost.
     private var videoSendAv1AllowedByPower: Bool?
     private var videoSendOverrides: OngoingCallVideoSendOverrides?
+    // Queue-confined, bounded, endpoint-free transport diagnostics.
+    private var lastLoggedTransportState: OngoingCallContextState.State?
+    private var loggedTransportStateCount = 0
     
     private let contextState = Promise<OngoingCallContextState?>(nil)
     public var state: Signal<OngoingCallContextState?, NoError> {
@@ -1184,6 +1187,24 @@ public final class OngoingCallContext {
                 }
                 #endif*/
                 
+                // Log only fixed route/engine categories and supplied server counts. Never log
+                // the proxy configuration, addresses, credentials, peer tags or custom parameters.
+                let engineFamily: String
+                switch version {
+                case "7.0.0", "8.0.0", "9.0.0", "12.0.0", "13.0.0": engineFamily = "custom"
+                case "10.0.0", "11.0.0": engineFamily = "reference"
+                case "14.0.0": engineFamily = "compat"
+                case "18.0.0": engineFamily = "pump-native"
+                case "19.0.0": engineFamily = "pump-wasm"
+                default: engineFamily = "unknown"
+                }
+                let route = voipProxyServer.map { $0.managed ? "managed-proxy" : "socks-proxy" } ?? "system"
+                let signalingRoute = strongSelf.signalingConnectionManager != nil ? "relay-and-account" : "account"
+                let stunCount = filteredConnections.filter { $0.hasStun }.count
+                let udpRelayCount = filteredConnections.filter { $0.hasTurn && !$0.hasTcp }.count
+                let tcpRelayCount = filteredConnections.filter { $0.hasTcp }.count
+                Logger.shared.log("CallTransport", "setup engine=\(engineFamily) configuredRoute=\(route) signaling=\(signalingRoute) stun=\(stunCount) udpRelay=\(udpRelayCount) tcpRelay=\(tcpRelayCount) requestedP2P=\(allowP2P) requestedTCP=\(enableTCP)")
+
                 let context = OngoingCallThreadLocalContextWebrtc(
                     version: version,
                     customParameters: customParameters,
@@ -1239,6 +1260,20 @@ public final class OngoingCallContext {
                             return
                         }
                         let mappedState = OngoingCallContextState.State(state)
+                        // Media callbacks may report the same transport state on every video or
+                        // battery change. Deduplicate and cap this log independently per call.
+                        if strongSelf.lastLoggedTransportState != mappedState && strongSelf.loggedTransportStateCount < 8 {
+                            strongSelf.lastLoggedTransportState = mappedState
+                            strongSelf.loggedTransportStateCount += 1
+                            let diagnosticState: String
+                            switch mappedState {
+                            case .initializing: diagnosticState = "initializing"
+                            case .connected: diagnosticState = "connected"
+                            case .reconnecting: diagnosticState = "reconnecting"
+                            case .failed: diagnosticState = "failed"
+                            }
+                            Logger.shared.log("CallTransport", "state=\(diagnosticState)")
+                        }
                         let mappedVideoState: OngoingCallContextState.VideoState
                         switch videoState {
                         case .inactive:

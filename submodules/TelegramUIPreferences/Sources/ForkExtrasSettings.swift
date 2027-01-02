@@ -315,6 +315,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
     public var bypassStickerRestrictions: Bool
     /// The profile grows out of the chat's header when opened from it (Telegram 13.1.1's expansion). Off: the plain slide.
     public var profileExpansionAnimation: Bool
+    /// Use local app appearance, not the peer's server-synced chat theme or wallpaper.
     public var disableCustomBackgrounds: Bool
     public var channelBottomDiscuss: Bool
     public var hideChannelBottomButton: Bool
@@ -788,7 +789,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         self.hideEmptyReplyDrafts = false
         self.bypassStickerRestrictions = false
         self.profileExpansionAnimation = false
-        self.disableCustomBackgrounds = false
+        self.disableCustomBackgrounds = true
         self.channelBottomDiscuss = false
         self.hideChannelBottomButton = false
         self.hideShareButton = false
@@ -1037,7 +1038,10 @@ public struct ForkExtrasSettings: Codable, Equatable {
         self.hideEmptyReplyDrafts = try container.decodeIfPresent(Bool.self, forKey: "hideEmptyReplyDrafts") ?? false
         self.bypassStickerRestrictions = try container.decodeIfPresent(Bool.self, forKey: "bypassStickerRestrictions") ?? false
         self.profileExpansionAnimation = try container.decodeIfPresent(Bool.self, forKey: "profileExpansionAnimation") ?? false
-        self.disableCustomBackgrounds = try container.decodeIfPresent(Bool.self, forKey: "disableCustomBackgrounds") ?? false
+        // The legacy key was always serialized, including its old false default. It cannot
+        // distinguish a deliberate opt-in from the old default. Start local-only on upgrade;
+        // remember an explicit choice made with the new setting thereafter.
+        self.disableCustomBackgrounds = try container.decodeIfPresent(Bool.self, forKey: "localChatAppearanceV1") ?? true
         self.channelBottomDiscuss = try container.decodeIfPresent(Bool.self, forKey: "channelBottomDiscuss") ?? false
         self.hideChannelBottomButton = try container.decodeIfPresent(Bool.self, forKey: "hideChannelBottomButton") ?? false
         self.hideShareButton = try container.decodeIfPresent(Bool.self, forKey: "hideShareButton") ?? false
@@ -1284,6 +1288,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         try container.encode(self.bypassStickerRestrictions, forKey: "bypassStickerRestrictions")
         try container.encode(self.profileExpansionAnimation, forKey: "profileExpansionAnimation")
         try container.encode(self.disableCustomBackgrounds, forKey: "disableCustomBackgrounds")
+        try container.encode(self.disableCustomBackgrounds, forKey: "localChatAppearanceV1")
         try container.encode(self.channelBottomDiscuss, forKey: "channelBottomDiscuss")
         try container.encode(self.hideChannelBottomButton, forKey: "hideChannelBottomButton")
         try container.encode(self.hideShareButton, forKey: "hideShareButton")

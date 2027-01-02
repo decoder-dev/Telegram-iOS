@@ -1623,6 +1623,9 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             
             let context = self.context
+            guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                return
+            }
             
             let themePeerId = Promise<EnginePeer.Id?>()
             themePeerId.set(
@@ -1643,6 +1646,10 @@ private final class GiftViewSheetContent: CombinedComponent {
             peerController.peerSelected = { [weak peerController, weak navigationController] peer, _ in
                 if let navigationController {
                     let proceed = {
+                        // A peer selection or transfer confirmation can outlive the opt-in.
+                        guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                            return
+                        }
                         let _ = context.engine.themes.setChatWallpaper(peerId: peer.id, wallpaper: nil, forBoth: true).startStandalone()
                         let _ = context.engine.themes.setChatTheme(peerId: peer.id, chatTheme: .gift(.unique(gift), [])).startStandalone()
                         
@@ -2654,7 +2661,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     })))
                 }
                                 
-                if gift.flags.contains(.isThemeAvailable) {
+                if gift.flags.contains(.isThemeAvailable) && !self.context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds {
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_SetAsTheme, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ApplyTheme"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] c, _ in

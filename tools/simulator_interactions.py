@@ -2467,6 +2467,16 @@ def signature_shelf_routes(sim):
     later=has_id("banana.shelf.replyLater")
     signature_launch_shelf_root(sim,appearance,"initial")
     sim.wait("chat list",MARIA)
+    sim.wait("Important default off",important,absent=True,required=MARIA)
+    reveal_chat_list_search(sim,"default-off All Chats search",allow_pull=False)
+    sim.snapshot(f"{appearance}-signature-shelf-important-default-off")
+    # Real settings control, not an injected preference or a fixture override. The
+    # initial absence must hold before changing the switch.
+    sim.launch_screen("extras:chatList",appearance)
+    if ux_next_toggle(sim,"Show Important"):
+        raise AssertionError("Important shortcut must default off")
+    ux_next_toggle(sim,"Show Important",True)
+    signature_launch_shelf_root(sim,appearance,"enabled")
     signature_target(sim,"banana.shelf.important")
     sim.wait("real Search on first All Chats page",SEARCH_OPEN)
     reveal_chat_list_search(sim,"initial All Chats search",allow_pull=False)
@@ -2513,20 +2523,50 @@ def signature_shelf_routes(sim):
     sim.snapshot(f"{appearance}-signature-shelf-search-hidden")
     sim.tap("close actual search",lambda n: has_id("search.cancel")(n) or has_label("Cancel")(n))
     sim.wait("draft shelf restored",drafts)
+    sim.launch_screen("extras:chatList",appearance)
+    if not ux_next_toggle(sim,"Show Important"):
+        raise AssertionError("Important opt-in was not retained")
+    ux_next_toggle(sim,"Show Important",False)
+    signature_launch_shelf_root(sim,appearance,"disabled")
+    sim.wait("Important disabled again",important,absent=True,required=MARIA)
+    signature_target(sim,"banana.shelf.drafts")
+    signature_target(sim,"banana.shelf.replyLater")
+    reveal_chat_list_search(sim,"disabled Important retains real Search",allow_pull=False)
+    sim.snapshot(f"{appearance}-signature-shelf-important-disabled")
+    # Exercise the protected-peer path with Important truly opted in, not suppressed by
+    # the preference. The actual switch is checked/tapped again; no direct defaults write.
+    sim.launch_screen("extras:chatList",appearance)
+    if ux_next_toggle(sim,"Show Important"):
+        raise AssertionError("Important disabled state was not retained")
+    ux_next_toggle(sim,"Show Important",True)
+    signature_launch_shelf_root(sim,appearance,"privacy-enabled")
+    signature_target(sim,"banana.shelf.important")
+    signature_target(sim,"banana.shelf.drafts")
+    signature_target(sim,"banana.shelf.replyLater")
+    reveal_chat_list_search(sim,"enabled Important before locking a peer",allow_pull=False)
+    sim.snapshot(f"{appearance}-signature-shelf-privacy-enabled")
     signature_lock_shelf_chat(sim)
     # If another eligible fixture owns a chip, opening it must exclude the locked
     # exact peer; if all qualifying records were in Maria, the chip must disappear.
-    for identifier,predicate in (("Drafts",drafts),("Later",later)):
+    for identifier,predicate in (("Important",important),("Drafts",drafts),("Later",later)):
         nodes=list(descendants(sim.screen()))
         if not any(predicate(n) and frame(n)[2]>0 and frame(n)[3]>0 for n in nodes):
             sim.wait("protected-only "+identifier+" chip absent",predicate,absent=True,required=MARIA)
         else:
             sim.tap("check other eligible "+identifier+" route",predicate)
-            required=has_label("Show" if identifier=="Drafts" else "Status")
+            required=has_label("Status" if identifier=="Later" else "Show")
             sim.wait("filtered route",lambda n: required(n) and has_text(identifier)(n))
             sim.wait("locked peer excluded from route",MARIA,absent=True,required=required)
             go_back(sim);sim.wait("chat list restored",MARIA)
     sim.snapshot(f"{appearance}-signature-shelf-protected")
+    sim.launch_screen("extras:chatList",appearance)
+    if not ux_next_toggle(sim,"Show Important"):
+        raise AssertionError("Important opt-in was lost during the real lock test")
+    ux_next_toggle(sim,"Show Important",False)
+    signature_launch_shelf_root(sim,appearance,"restored-off")
+    sim.wait("Important off after native privacy test",important,absent=True,required=MARIA)
+    reveal_chat_list_search(sim,"Search after restoring Important off",allow_pull=False)
+    sim.snapshot(f"{appearance}-signature-shelf-important-restored-off")
 
 
 # Separate native containment shard; no changes to the 91+8+2 baseline.

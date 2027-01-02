@@ -14,7 +14,7 @@ import WallpaperBackgroundNode
 func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: ChatLookCache) -> Signal<ChatLookResolution, NoError> {
     let themeSettings = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
     |> map { sharedData -> PresentationThemeSettings in
-        return sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+        return forkNormalizedThemeSettings(sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings)
     }
     // Every change of the peer's cached data emits here: only a new theme or wallpaper may re-theme the tabs (a chat
     // theme makes a new theme object each time; the chat screen de-duplicates its inputs as well; the final review's I3).
@@ -34,6 +34,16 @@ func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: Chat
         }
     }
     |> distinctUntilChanged
+    let localAppearance = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+    |> map { $0.disableCustomBackgrounds }
+    |> distinctUntilChanged
+    let customLook = combineLatest(peerLook, uploadingWallpaper, localAppearance)
+    |> map { peerLook, uploadingWallpaper, localOnly -> (ChatTheme?, TelegramWallpaper?, Bool) in
+        return (localOnly ? nil : peerLook.0, localOnly ? nil : (uploadingWallpaper ?? peerLook.1), localOnly)
+    }
+    |> distinctUntilChanged(isEqual: { lhs, rhs in
+        return lhs.0 == rhs.0 && lhs.1 == rhs.1 && lhs.2 == rhs.2
+    })
     let resources = ChatLookThemeResources(mediaBox: context.sharedContext.accountManager.mediaBox)
     let isAccountPeer = peerId == context.account.peerId
     let forcesBubbleFreeMode = chatForcesBubbleFreeMode(peerId: peerId)
@@ -42,24 +52,24 @@ func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: Chat
         context.sharedContext.presentationData,
         themeSettings,
         context.engine.themes.getChatThemes(accountManager: context.sharedContext.accountManager, onlyCached: true),
-        peerLook,
-        uploadingWallpaper
+        customLook
     )
-    |> map { presentationData, themeSettings, chatThemes, peerLook, uploadingWallpaper -> ChatLookResolution in
-        let (chatTheme, wallpaper) = peerLook
+    |> map { presentationData, themeSettings, chatThemes, customLook -> ChatLookResolution in
+        let (chatTheme, wallpaper, usesLocalAppearance) = customLook
         return resolveChatLook(ChatLookInputs(
             base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
             autoNightModeTriggered: presentationData.autoNightModeTriggered,
             themeSettings: themeSettings,
             chatThemes: chatThemes,
             chatTheme: chatTheme,
-            chatWallpaper: uploadingWallpaper ?? wallpaper,
+            chatWallpaper: wallpaper,
             chatThemePreview: nil,
             darkAppearancePreview: nil,
             isAccountPeer: isAccountPeer,
             forcesBubbleFreeMode: forcesBubbleFreeMode,
             forcedTheme: nil,
-            forcedWallpaper: nil
+            forcedWallpaper: nil,
+            usesLocalAppearance: usesLocalAppearance
         ), resources: resources, cache: cache)
     }
 }

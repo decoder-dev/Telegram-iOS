@@ -1391,6 +1391,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                 }
                                 return true
                             }
+                            if self.context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds {
+                                self.presentThemeSelection()
+                                return true
+                            }
                             guard message.effectivelyIncoming(self.context.account.peerId), let peer = self.presentationInterfaceState.renderedPeer?.peer else {
                                 self.presentThemeSelection()
                                 return true
@@ -1410,7 +1414,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                 }
                             }
                             let wallpaperPreviewController = WallpaperGalleryController(context: self.context, source: .wallpaper(wallpaper, options, [], intensity, nil, nil), mode: .peer(EnginePeer(peer), true))
-                            wallpaperPreviewController.apply = { [weak wallpaperPreviewController] entry, options, _, _, brightness, forBoth in
+                            wallpaperPreviewController.apply = { [weak self, weak wallpaperPreviewController] entry, options, _, _, brightness, forBoth in
+                                guard let self, !self.context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                                    return
+                                }
                                 var settings: WallpaperSettings?
                                 if case let .wallpaper(wallpaper, _) = entry {
                                     let baseSettings = wallpaper.settings
@@ -7128,6 +7135,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         |> distinctUntilChanged
         
+        // React to the persisted local-only choice. Collapse peer-only changes before resolving
+        // the look, so an arriving shared theme or wallpaper cannot rebuild or crossfade the chat.
+        let localAppearance = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { $0.disableCustomBackgrounds }
+        |> distinctUntilChanged
+        let customLook = combineLatest(chatTheme, chatWallpaper, localAppearance)
+        |> map { theme, wallpaper, localOnly -> (ChatTheme?, TelegramWallpaper?, Bool) in
+            return (localOnly ? nil : theme, localOnly ? nil : wallpaper, localOnly)
+        }
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs.0 == rhs.0 && lhs.1 == rhs.1 && lhs.2 == rhs.2
+        })
+
         let themeSettings = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
         |> map { sharedData -> PresentationThemeSettings in
             let themeSettings: PresentationThemeSettings
@@ -7159,11 +7179,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             context.sharedContext.presentationData,
             themeSettings,
             context.engine.themes.getChatThemes(accountManager: accountManager, onlyCached: true),
-            chatTheme,
+            customLook,
             self.chatThemeAndDarkAppearancePreviewPromise.get(),
-            chatWallpaper,
             externalLook
-        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper, externalLook in
+        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, customLook, chatThemeAndDarkAppearance, externalLook in
             if let strongSelf = self {
                 let (chatThemePreview, darkAppearancePreview) = chatThemeAndDarkAppearance
 
@@ -7171,27 +7190,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 let previousStrings = strongSelf.presentationData.strings
                 let previousChatWallpaper = strongSelf.presentationData.chatWallpaper
 
-                var chatWallpaper = chatWallpaper
-                var chatTheme = chatTheme
-                // Extras "disable custom backgrounds" (Donutgram): a chat's own wallpaper and theme are
-                // ignored and it draws with the app's. A theme being previewed still applies below.
-                if ArenaSettings.shared.disablesCustomBackgrounds {
-                    chatWallpaper = nil
-                    chatTheme = nil
-                }
-                if let chatThemePreview {
-                    if !chatThemePreview.isEmpty {
-                        if chatTheme?.id != chatThemePreview.id {
-                            chatWallpaper = nil
-                            chatTheme = chatThemePreview
-                        }
-                    } else {
-                        chatTheme = nil
-                    }
-                }
-                if strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
-                    chatTheme = nil
-                }
+                let (chatTheme, chatWallpaper, usesLocalAppearance) = customLook
 
                 // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
                 let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
@@ -7206,7 +7205,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     isAccountPeer: strongSelf.chatLocation.peerId == strongSelf.context.account.peerId,
                     forcesBubbleFreeMode: strongSelf.forcesBubbleFreeMode,
                     forcedTheme: strongSelf.forcedTheme,
-                    forcedWallpaper: strongSelf.forcedWallpaper
+                    forcedWallpaper: strongSelf.forcedWallpaper,
+                    usesLocalAppearance: usesLocalAppearance
                 ), resources: ChatLookThemeResources(mediaBox: accountManager.mediaBox), cache: chatLookCache)
                 let resolvedChatTheme = resolution.chatTheme
                 let useDarkAppearance = resolution.useDarkAppearance
@@ -7229,6 +7229,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                 }
                 strongSelf.presentationReady.set(.single(true))
+
+                // Discard previews from a previously open shared-theme picker when the user
+                // switches to private appearance, so re-enabling sharing cannot resurrect one.
+                if usesLocalAppearance && (chatThemePreview != nil || darkAppearancePreview != nil) {
+                    strongSelf.chatThemeAndDarkAppearancePreviewPromise.set(.single((nil, nil)))
+                }
             }
         })
         

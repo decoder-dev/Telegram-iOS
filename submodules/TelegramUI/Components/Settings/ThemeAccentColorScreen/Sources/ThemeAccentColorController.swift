@@ -199,6 +199,9 @@ public final class ThemeAccentColorController: ViewController {
                 }
                 
                 if case let .peer(peer) = strongSelf.resultMode {
+                    guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                        return
+                    }
                     let _ = strongSelf.context.engine.themes.setChatWallpaper(peerId: peer.id, wallpaper: coloredWallpaper, forBoth: forBoth).start()
                     strongSelf.completion?()
                     return

@@ -289,6 +289,9 @@ public func getTemporaryCustomPeerWallpaper(context: AccountContext, wallpaper: 
 }
 
 public func uploadCustomPeerWallpaper(context: AccountContext, wallpaper: WallpaperGalleryEntry, mode: WallpaperPresentationOptions, editedImage: UIImage?, cropRect: CGRect?, brightness: CGFloat?, peerId: EnginePeer.Id, forBoth: Bool, completion: @escaping () -> Void) {
+    guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+        return
+    }
     var imageSignal: Signal<UIImage, NoError>
     switch wallpaper {
         case let .wallpaper(wallpaper, _):
@@ -386,6 +389,10 @@ public func uploadCustomPeerWallpaper(context: AccountContext, wallpaper: Wallpa
             }
             
             Queue.mainQueue().after(0.05) {
+                // Cropping may have happened asynchronously while the user changed appearance.
+                guard !context.sharedContext.immediateForkExtrasSettings.disableCustomBackgrounds else {
+                    return
+                }
                 let settings = WallpaperSettings(blur: mode.contains(.blur), motion: mode.contains(.motion), colors: [], intensity: intensity)
                 let temporaryWallpaper: TelegramWallpaper = .image([TelegramMediaImageRepresentation(dimensions: PixelDimensions(thumbnailDimensions), resource: thumbnailResource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false), TelegramMediaImageRepresentation(dimensions: PixelDimensions(croppedImage.size), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)], settings)
                 

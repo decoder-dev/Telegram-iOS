@@ -595,6 +595,7 @@ private enum ForkExtrasDestination: Equatable {
 
 private final class ForkExtrasControllerArguments {
     let updateSimpleMode: (Bool) -> Void
+    let updateImportantShelf: (Bool) -> Void
     let updateGhostModeMaster: (Bool) -> Void
     let updateGhostReadOnInteract: (Bool) -> Void
     let openAccentSaturation: () -> Void
@@ -621,6 +622,7 @@ private final class ForkExtrasControllerArguments {
 
     init(
         updateSimpleMode: @escaping (Bool) -> Void,
+        updateImportantShelf: @escaping (Bool) -> Void,
         updateGhostModeMaster: @escaping (Bool) -> Void,
         updateGhostReadOnInteract: @escaping (Bool) -> Void,
         openAccentSaturation: @escaping () -> Void,
@@ -646,6 +648,7 @@ private final class ForkExtrasControllerArguments {
         openIntChoice: @escaping (Int32) -> Void
     ) {
         self.updateSimpleMode = updateSimpleMode
+        self.updateImportantShelf = updateImportantShelf
         self.updateGhostModeMaster = updateGhostModeMaster
         self.updateGhostReadOnInteract = updateGhostReadOnInteract
         self.openAccentSaturation = openAccentSaturation
@@ -723,7 +726,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     private static let regroupedCategories: [(focus: ForkExtrasControllerFocus, groups: [[Int32]])] = [
         (.chatList, [
             [1602, 50, 51, 53],
-            [1601, 52, 1499, 1546, 1547, 1548, 1549],
+            [1601, 52, 1499, 1546, 1547, 1548, 1549, 2703],
             [59, 60],
             [61, 62],
             [1512],
@@ -743,13 +746,13 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             [1598],
             [1505, 1506]
         ]),
-        (.appearance, [[1618, 1531, 1532, 1553, 1619], [1597]]),
+        (.appearance, [[1716, 2719], [1618, 1531, 1532, 1553, 1619], [1597]]),
         // Scene 38: the input panel opens Messages. Scene 39: round videos and voice open Media, calls follow.
         (.messages, [
             [2200, 2201, 2043],
             [1605, 65, 1557, 1558, 67, 69, 68],
             [1508, 1509, 1735, 54, 1521, 1550, 1519],
-            [1720, 1711, 1703, 1713, 1716, 1719, 1717, 1718, 1791],
+            [1720, 1711, 1703, 1713, 1719, 1717, 1718, 1791],
             [88, 89],
             [85, 2300, 2301, 2302, 86, 87],
             [2036, 2037]
@@ -834,6 +837,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     }
 
     case simpleMode(Bool)
+    case importantShelf(Bool)
     case hubAppearance
     case hubNinja
     case hubGhost
@@ -925,7 +929,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             return ForkExtrasSection.messageFilters.rawValue
         case .textReplacementRules:
             return ForkExtrasSection.appearance.rawValue
-        case .tabPreview, .callsTab, .appearanceToggle, .visualPhoneNumber, .intChoice, .stickerSize, .profileV2, .profileCover:
+        case .tabPreview, .callsTab, .appearanceToggle, .visualPhoneNumber, .intChoice, .stickerSize, .profileV2, .profileCover, .importantShelf:
             return ForkExtrasSection.appearance.rawValue
         case .outgoingPhotoQuality:
             return ForkExtrasSection.chatExtras.rawValue
@@ -949,6 +953,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case let .settingFooter(id, _, _): return id
         case let .intChoice(id, _, _): return id
         case .simpleMode: return 2701
+        case .importantShelf: return 2703
         case .hubAppearance: return 1540
         case .hubNinja: return 0
         case .hubGhost: return 1
@@ -1027,6 +1032,8 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         switch self {
         case let .musicPolicy(_, title, _), let .appearanceToggle(_, title, _, _), let .settingToggle(_, _, title, _, _), let .intChoice(_, title, _):
             return title
+        case .importantShelf:
+            return ForkPresentationLanguage.prefersRussianStrings ? "Показывать «Важное»" : "Show Important"
         case .profileV2:
             return "Profile v2"
         case .profileCover:
@@ -1118,6 +1125,9 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: description, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateAppearance(keyPath, value)
             }, tag: BananaSettingsItemTag(id: self.stableId), rowWideToggle: id == 1827)
+        case let .importantShelf(enabled):
+            let ru = ForkPresentationLanguage.prefersRussianStrings
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ru ? "Показывать «Важное»" : "Show Important", text: ru ? "Быстрый переход под поиском в списке чатов. Черновики и «Ответить позже» остаются." : "A shortcut below Search in the chat list. Drafts and Reply Later are unchanged.", value: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateImportantShelf, tag: BananaSettingsItemTag(id: self.stableId), rowWideToggle: true)
         case let .simpleMode(enabled):
             let ru = ForkPresentationLanguage.prefersRussianStrings
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ru ? "Простой режим настроек" : "Simple Settings", text: ru ? "Оставляет основные разделы. Все настройки сохраняются; поиск и избранное работают как прежде." : "Shows everyday sections. All preferences are retained; search and favorites still work.", value: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateSimpleMode, rowWideToggle: true)
@@ -1400,7 +1410,7 @@ private func forkIntChoiceLabel(_ options: [(String, Int32)], _ value: Int32) ->
     return options.first(where: { $0.1 == value })?.0 ?? ""
 }
 
-private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil, simpleMode: Bool = false) -> [ForkExtrasEntry] {
+private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil, simpleMode: Bool = false, importantShelf: Bool = false) -> [ForkExtrasEntry] {
     let category = focus.resolvedCategory
     if category == .top {
         // Keep existing item identifiers so search results and shared links still work.
@@ -1488,6 +1498,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .appearanceToggle(1547, russian ? "Скрыть эмодзи-статус в заголовке" : "Hide Emoji Status in the Title", settings.chatListHidesEmojiStatus, \.chatListHidesEmojiStatus),
             .appearanceToggle(1548, russian ? "Заголовок по центру" : "Centered Title", settings.chatListCentersTitle, \.chatListCentersTitle),
             .appearanceToggle(1549, russian ? "Скрыть поиск в списке чатов" : "Hide Search in the Chat List", settings.chatListHidesSearch, \.chatListHidesSearch),
+            .importantShelf(importantShelf),
             .settingToggle(59, .folders, ForkExtrasLocalizedString.hideAllChats, settings.hideAllChats, \.hideAllChats),
             .settingFooter(60, .folders, ForkExtrasLocalizedString.hideAllChatsFooter),
             .settingToggle(61, .folders, ForkExtrasLocalizedString.rememberLastFolder, settings.rememberLastFolder, \.rememberLastFolder),
@@ -1527,6 +1538,8 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
         }
     case .appearance:
         entries = [
+            .appearanceToggle(1716, russian ? "Только моя тема приложения" : "Use My App Theme Only", settings.disableCustomBackgrounds, \.disableCustomBackgrounds),
+            .designFooter(2719, russian ? "Темы и обои собеседников не меняют ваш чат. Отключите, только если хотите использовать общие темы и обои." : "Conversation themes and wallpapers do not change your chat. Turn off only if you want to use shared themes and wallpapers."),
             .designHeader(1618, russian ? "Бананчик наверху" : "Banana island"),
             .appearanceToggle(1531, russian ? "Показывать бананчик" : "Show Banana Island", settings.bananaIslandEnabled, \.bananaIslandEnabled),
             .appearanceToggle(1532, russian ? "Подпись BananaGram" : "BananaGram Label", settings.bananaIslandShowsName, \.bananaIslandShowsName),
@@ -1557,7 +1570,6 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .appearanceToggle(1711, russian ? "Ответы без цвета имени" : "Replies Without Name Colors", settings.disableColoredReplies, \.disableColoredReplies),
             .appearanceToggle(1713, russian ? "Аватарки в упоминаниях" : "Avatars in Mentions", settings.mentionAvatars, \.mentionAvatars),
             .appearanceToggle(1719, russian ? "Скрыть кнопку «Поделиться»" : "Hide the Share Button", settings.hideShareButton, \.hideShareButton),
-            .appearanceToggle(1716, russian ? "Без своих фонов у чатов" : "No Custom Chat Backgrounds", settings.disableCustomBackgrounds, \.disableCustomBackgrounds),
             .appearanceToggle(1717, russian ? "Канал: кнопка «Обсудить»" : "Channel: Discuss Button", settings.channelBottomDiscuss, \.channelBottomDiscuss),
             .appearanceToggle(1718, russian ? "Канал: скрыть нижнюю кнопку" : "Channel: Hide Bottom Button", settings.hideChannelBottomButton, \.hideChannelBottomButton),
             .appearanceToggle(1791, russian ? "«В начало чата» в меню аватарки" : "Jump to Start in the Avatar Menu", settings.jumpToStartInChatMenu, \.jumpToStartInChatMenu),
@@ -1976,10 +1988,15 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
     }
 
     let simpleMode = ValuePromise<Bool>(BananaSimpleMode.isEnabled(accountId: context.account.id.int64), ignoreRepeated: true)
+    let importantShelf = ValuePromise<Bool>(BananaSmartShelfImportant.isEnabled(accountId: context.account.id.int64), ignoreRepeated: true)
     let arguments = ForkExtrasControllerArguments(
         updateSimpleMode: { enabled in
             BananaSimpleMode.setEnabled(enabled, accountId: context.account.id.int64)
             simpleMode.set(enabled)
+        },
+        updateImportantShelf: { enabled in
+            BananaSmartShelfImportant.setEnabled(enabled, accountId: context.account.id.int64)
+            importantShelf.set(enabled)
         },
         updateGhostModeMaster: { value in
             updateDisposable.set(updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
@@ -2383,10 +2400,11 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         context.sharedContext.presentationData,
         forkExtrasSettings(accountManager: context.sharedContext.accountManager),
         context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings, ApplicationSpecificSharedDataKeys.callListSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings]),
-        simpleMode.get()
+        combineLatest(simpleMode.get(), importantShelf.get())
     )
     |> deliverOnMainQueue
-    |> map { contentSize, presentationData, settings, sharedData, simpleMode -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { contentSize, presentationData, settings, sharedData, localPreferences -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let (simpleMode, importantShelf) = localPreferences
         let proxySettings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
         // The Network page shows how the app connects: the active proxy's kind and host (no secret, no password).
         let connectionSummary: (viaProxy: Bool, detail: String)
@@ -2406,7 +2424,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         } else {
             connectionSummary = (false, ForkPresentationLanguage.prefersRussianStrings ? "Без прокси" : "No proxy")
         }
-        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, contentSize: contentSize, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary, simpleMode: simpleMode)
+        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, contentSize: contentSize, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary, simpleMode: simpleMode, importantShelf: importantShelf)
         let focusedSection: ItemListSectionId?
         switch focus {
         case .messageSaving:

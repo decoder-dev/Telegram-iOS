@@ -155,7 +155,7 @@ public class ArenaSettings {
     private var disableColoredRepliesValue = false
     private var hideStickerChecksValue = false
     private var mentionAvatarsValue = false
-    private var disableCustomBackgroundsValue = false
+    private var disableCustomBackgroundsValue = true
     private var channelBottomDiscussValue = false
     private var hideChannelBottomButtonValue = false
     private var hideShareButtonValue = false
