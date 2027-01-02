@@ -44,6 +44,9 @@ on:
       - 'Tests/ArchiveLock/**'
       - 'Tests/CallKitActionIdentity/**'
       - 'Tests/CallHistoryTerminal/**'
+      - 'submodules/ContactListUI/**'
+      - 'submodules/CallListUI/**'
+      - 'submodules/TelegramUI/Components/SendInviteLinkScreen/**'
       - 'submodules/ShareItems/**'
       - 'submodules/TelegramUI/Components/ShareScreen/**'
       - 'submodules/TelegramUI/Components/ShareExtensionContext/**'
@@ -165,6 +168,12 @@ jobs:
           python3 Tests/ArchiveLock/password_flow.py
           python3 Tests/ArchiveLock/external_route_policy.py
           python3 Tests/ArchiveLock/target_scope_plan.py
+        if: ${{ !cancelled() }}
+      - name: Contact and call selection privacy
+        run: |
+          python3 Tests/ArchiveLock/candidate_lists.py
+          python3 Tests/ArchiveLock/phone_import.py
+          python3 Tests/ArchiveLock/call_effects.py
         if: ${{ !cancelled() }}
       - name: Share recipient and extension privacy controls
         run: |
@@ -289,6 +298,12 @@ jobs:
       - run: python3 Tests/ArchiveLock/migration.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/wiring.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/candidate_lists.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/phone_import.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/call_effects.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/external_route_policy.py
         if: ${{ !cancelled() }}
