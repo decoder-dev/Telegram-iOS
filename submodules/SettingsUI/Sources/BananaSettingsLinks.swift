@@ -143,7 +143,7 @@ final class BananaSettingsLinkGesture: NSObject, UIGestureRecognizerDelegate {
         let url = "tg://settings/bananagram/\(page)/\(target)"
         let sheet = ActionSheetController(presentationData: data)
         var actions: [ActionSheetItem] = [ActionSheetTextItem(title: url)]
-        if forkExtrasSearchableRows(strings: data.strings).contains(where: { $0.id == target && bananaSettingsPage($0.focus) == self.page }) {
+        if forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility(settings: context.sharedContext.immediateForkExtrasSettings), isPad: UIDevice.current.userInterfaceIdiom == .pad).contains(where: { $0.id == target && bananaSettingsPage($0.focus) == self.page }) {
             let favorite = BananaFavoriteSettings.ids(context).contains(target)
             let russian = ForkPresentationLanguage.prefersRussianStrings
             let title = favorite ? (russian ? "Убрать из избранного" : "Remove from Favorites") : (russian ? "Добавить в избранное" : "Add to Favorites")

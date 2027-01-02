@@ -662,10 +662,16 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
 
     def test_every_titled_extras_row_is_searchable(self):
         extras = read('submodules/SettingsUI/Sources/ForkExtrasController.swift')
-        self.assertIn('func searchTitle(strings: PresentationStrings) -> String?', extras)
-        self.assertIn('func forkExtrasSearchableRows(', extras)
+        self.assertIn('func searchTitle() -> String?', extras)
+        self.assertIn('func forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility, isPad: Bool)', extras)
+        self.assertIn('settings: visibility.searchSettings', extras)
+        self.assertIn('ForkExtrasSearchVisibility(settings: context.sharedContext.immediateForkExtrasSettings)', extras)
         search = read('submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift')
-        self.assertIn('forkExtrasSearchableRows(strings: strings)', search)
+        self.assertIn('forkExtrasSearchableRows(visibility: extrasVisibility, isPad: UIDevice.current.userInterfaceIdiom == .pad)', search)
+        self.assertIn('combineLatest(activeWebSessionsContext, extrasVisibility)', search)
+        self.assertIn('|> map { ForkExtrasSearchVisibility(settings: $0) }', search)
+        links = read('submodules/SettingsUI/Sources/BananaSettingsLinks.swift')
+        self.assertIn('forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility(settings: context.sharedContext.immediateForkExtrasSettings)', links)
 
 
     def test_settings_icons_follow_bananagram_theme_accent(self):

@@ -84,7 +84,7 @@ enum ForkTranslationAPIKeys { enum Service: Equatable { case deepl, yandex }; st
     stubs+='enum ForkExtrasLocalizedString { static func string(forKey key: String) -> String { key }\n'+'\n'.join('static let '+name+'="'+name+'"' for name in sorted(localized))+'\n}\n'
     badge=declaration(read('submodules/TelegramCore/Sources/Arena/BananaIdentityBadges.swift'),'public enum BananaLocalVerificationBadge:')
     profile_settings=declaration(read('submodules/TelegramCore/Sources/GhostSettings.swift'),'public enum GhostSettings {')
-    defs='\n'.join([badge,profile_settings,declaration(source,'private enum ForkExtrasDestination:'),declaration(source,'private enum ForkExtrasSection:'),focus,entry,*[declaration(source,'private func '+name+'(') for name in ['forkVisualLabelOptions','forkLocalVerificationOptions','forkStickerShapeOptions','forkDoubleTapSeekOptions','forkDoubleTapActionOptions','forkSendFormattingOptions','forkVideoQualityOptions','forkVoiceChangerPresetOptions','forkVoiceChangerPitchOptions','forkVoiceChangerAmountOptions','forkEqualizerGainOptions','forkIntChoiceLabel']],factory])
+    defs='\n'.join([badge,profile_settings,declaration(source,'private enum ForkExtrasDestination:'),declaration(source,'private enum ForkExtrasSection:'),focus,entry,declaration(source,'public struct ForkExtrasSearchVisibility:'),declaration(source,'public func forkExtrasSearchableRows('),*[declaration(source,'private func '+name+'(') for name in ['forkVisualLabelOptions','forkLocalVerificationOptions','forkStickerShapeOptions','forkDoubleTapSeekOptions','forkDoubleTapActionOptions','forkSendFormattingOptions','forkVideoQualityOptions','forkVoiceChangerPresetOptions','forkVoiceChangerPitchOptions','forkVoiceChangerAmountOptions','forkEqualizerGainOptions','forkIntChoiceLabel']],factory])
     tests=r"""
 for russian in [false,true] {
  ForkPresentationLanguage.prefersRussianStrings=russian
@@ -101,7 +101,7 @@ for russian in [false,true] {
      precondition(Set(ids).count == ids.count,"Duplicate IDs")
      for (a,b) in zip(entries,entries.dropFirst()) { precondition(a < b,"Incorrect stable order: \(category): \(a.stableId)/\(b.stableId)") }
      if category != .top {
-      let titled=entries.compactMap { $0.searchTitle(strings: PresentationStrings()) }
+      let titled=entries.compactMap { $0.searchTitle() }
       precondition(!titled.isEmpty && !titled.contains(""),"No searchable titles: \(category)")
       if category == .tabBar { precondition(titled.contains(ForkPresentationLanguage.prefersRussianStrings ? "Вкладка «Звонки»" : "Calls Tab")) }
      }
@@ -155,7 +155,44 @@ for (accountId, value, label) in [(Int64(101), Int32(1), "SCAM"), (Int64(202), I
  precondition(found)
  precondition((settings.visualLabels[accountId] ?? 0) == value)
 }
-print("Actual Extras factory: 576 preference/device/language combinations, unique ordered IDs, destinations and persisted audio values passed")
+for russian in [false,true] {
+ ForkPresentationLanguage.prefersRussianStrings=russian
+ for isPad in [false,true] {
+  var settings=ForkExtrasSettings.defaultSettings
+  func searchableIDs(_ current: ForkExtrasSettings) -> Set<Int32> {
+   let rows = forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility(settings: current), isPad: isPad)
+   precondition(rows.allSatisfy { !$0.title.isEmpty })
+   precondition(Set(rows.map { $0.id }).count == rows.count)
+   return Set(rows.map { $0.id })
+  }
+  let baseline=searchableIDs(settings)
+  precondition(baseline.contains(63) == !isPad)
+  precondition(baseline.contains(1716) && baseline.contains(2703))
+  precondition(baseline.isDisjoint(with: Set<Int32>([135,136,2300,2301,2442,2443,2444,2445,2452,2462,2463,2464,2465,2466])))
+  settings.voiceChangerInCallsEnabled=true
+  precondition(searchableIDs(settings).subtracting(baseline) == Set<Int32>([2442]))
+  settings.voiceChangerPreset=5
+  settings.equalizerEnabled=true
+  settings.regexMessageFiltersEnabled=true
+  let enabled=searchableIDs(settings)
+  precondition(enabled.subtracting(baseline)==Set<Int32>([135,2442,2443,2444,2445,2462,2463,2464,2465,2466]))
+  let visibility=ForkExtrasSearchVisibility(settings: settings)
+  settings.regexMessageFilterPatterns=["sensitive-synthetic-pattern"]
+  settings.translationBackend = .deepl
+  settings.translationFallback = true
+  precondition(ForkExtrasSearchVisibility(settings: settings)==visibility)
+  precondition(searchableIDs(settings)==enabled)
+  settings.voiceChangerInCallsEnabled=false
+  settings.equalizerEnabled=false
+  settings.regexMessageFiltersEnabled=false
+  let disabled=ForkExtrasSearchVisibility(settings: settings)
+  precondition(searchableIDs(settings)==baseline)
+  precondition(disabled.visibleTarget(for:2444,isPad:isPad)==2441)
+  precondition(disabled.visibleTarget(for:2465,isPad:isPad)==2461)
+  precondition(disabled.visibleTarget(for:135,isPad:isPad)==134)
+ }
+}
+print("Actual Extras factory: 576 preference/device/language combinations, unique ordered IDs, destinations, persisted audio values and conditional search visibility passed")
 """
     with tempfile.TemporaryDirectory(prefix='banana-menus-') as temp:
         path=pathlib.Path(temp)/'main.swift';path.write_text(stubs+prefs+'\n'+media+'\n'+read('submodules/TelegramUIPreferences/Sources/BananaSimpleMode.swift')+'\n'+defs+'\n'+tests,encoding='utf-8')

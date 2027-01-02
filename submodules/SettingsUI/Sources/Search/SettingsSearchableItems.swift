@@ -4333,6 +4333,10 @@ func settingsSearchableItems(
         }
     }
     
+    let extrasVisibility = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+    |> map { ForkExtrasSearchVisibility(settings: $0) }
+    |> distinctUntilChanged
+
     return combineLatest(
         canAddAccount,
         localizations,
@@ -4344,7 +4348,7 @@ func settingsSearchableItems(
         hasTwoStepAuth,
         twoStepAuthData,
         activeSessionsContext,
-        activeWebSessionsContext
+        combineLatest(activeWebSessionsContext, extrasVisibility)
     )
     |> deliverOnMainQueue
     |> map {
@@ -4358,7 +4362,8 @@ func settingsSearchableItems(
         hasTwoStepAuth,
         twoStepAuthData,
         activeSessionsContext,
-        activeWebSessionsContext in
+        webSessionsAndExtrasVisibility in
+        let (activeWebSessionsContext, extrasVisibility) = webSessionsAndExtrasVisibility
         let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
         
         var allItems: [SettingsSearchableItem] = []
@@ -4434,7 +4439,7 @@ func settingsSearchableItems(
         ]
         // Rows that have their own search entry elsewhere (Data and Storage, Appearance) are not offered twice.
         let rowsWithOwnSearchItem: Set<Int32> = [2001, 2002, 2003, 147, 1521]
-        for row in forkExtrasSearchableRows(strings: strings) where !rowsWithOwnSearchItem.contains(row.id) {
+        for row in forkExtrasSearchableRows(visibility: extrasVisibility, isPad: UIDevice.current.userInterfaceIdiom == .pad) where !rowsWithOwnSearchItem.contains(row.id) {
             allItems.append(SettingsSearchableItem(id: "bananagram/\(bananaSettingsPage(row.focus))/\(row.id)", title: row.title, alternate: BananaUXSearchAliases.terms(settingId: row.id), icon: .appearance, breadcrumbs: [forkExtrasSettingsTitle(strings), row.focus.title], present: { context, _, present in
                 present(.push, forkExtrasController(context: context, focus: row.focus, focusItemId: row.id))
             }))

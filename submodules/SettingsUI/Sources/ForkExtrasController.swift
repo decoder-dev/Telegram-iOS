@@ -1028,7 +1028,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     }
 
     /// The row's title for Settings search, or nil for headers, footers and rows search should not offer.
-    func searchTitle(strings: PresentationStrings) -> String? {
+    func searchTitle() -> String? {
         switch self {
         case let .musicPolicy(_, title, _), let .appearanceToggle(_, title, _, _), let .settingToggle(_, _, title, _, _), let .intChoice(_, title, _):
             return title
@@ -1247,7 +1247,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             })
         case let .textReplacementRules(value):
             let russian = ForkPresentationLanguage.prefersRussianStrings
-            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .glass, text: value, placeholder: russian ? "привет = здравствуйте" : "hi = hello", maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
+            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .glass, text: value, placeholder: russian ? "Правила замены текста" : "Text replacement rules", maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
                 arguments.updateTextReplacementRulesText(value)
             })
         case let .regexFiltersFooter(unusable):
@@ -1410,7 +1410,7 @@ private func forkIntChoiceLabel(_ options: [(String, Int32)], _ value: Int32) ->
     return options.first(where: { $0.1 == value })?.0 ?? ""
 }
 
-private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil, simpleMode: Bool = false, importantShelf: Bool = false) -> [ForkExtrasEntry] {
+private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil, simpleMode: Bool = false, importantShelf: Bool = false, isPad: Bool = UIDevice.current.userInterfaceIdiom == .pad) -> [ForkExtrasEntry] {
     let category = focus.resolvedCategory
     if category == .top {
         // Keep existing item identifiers so search results and shared links still work.
@@ -1516,7 +1516,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .designFooter(2421, russian ? "Когда лимит закреплённых чатов исчерпан, чат закрепляется только на этом устройстве — под остальными закреплёнными во «Всех чатах»." : "Once Telegram's pinned chat limit is reached, a chat is pinned on this device only, below the other pinned chats in All Chats."),
         ]
     case .tabBar, .tabSearch:
-        let layout = BananaTabBarLayout(hidden: ForkExtrasHotFlags.hidesTabBar(settings.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad), contacts: settings.showContactsTab, calls: showCallsTab, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)
+        let layout = BananaTabBarLayout(hidden: ForkExtrasHotFlags.hidesTabBar(settings.hideTabBar, isPad: isPad), contacts: settings.showContactsTab, calls: showCallsTab, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)
         if category == .tabSearch {
             entries = [
                 .tabPreview(1598, layout, contentSize),
@@ -1525,7 +1525,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             ]
         } else {
             entries = [.tabPreview(1507, layout, contentSize)]
-            if UIDevice.current.userInterfaceIdiom != .pad {
+            if !isPad {
                 entries.append(.settingToggle(63, .folders, ForkExtrasLocalizedString.hideTabBar, settings.hideTabBar, \.hideTabBar))
                 entries.append(.settingFooter(64, .folders, ForkExtrasLocalizedString.hideTabBarFooter))
             }
@@ -1920,15 +1920,64 @@ public enum ForkExtrasControllerFocus {
     }
 }
 
-/// Every Extras row that has a title, with the screen that shows it, so Settings search can offer each one.
-func forkExtrasSearchableRows(strings: PresentationStrings) -> [(id: Int32, title: String, focus: ForkExtrasControllerFocus)] {
+/// Only the settings which determine whether a searchable conditional row is displayed.
+/// Do not retain actual message filter text, personal identifiers, API keys, or other setting values.
+public struct ForkExtrasSearchVisibility: Equatable {
+    private let voiceMessages: Bool
+    private let voiceCalls: Bool
+    private let customVoice: Bool
+    private let equalizer: Bool
+    private let regex: Bool
+
+    public init(settings: ForkExtrasSettings) {
+        self.voiceMessages = settings.voiceChangerEnabled
+        self.voiceCalls = settings.voiceChangerInCallsEnabled
+        self.customVoice = (settings.voiceChangerEnabled || settings.voiceChangerInCallsEnabled) && settings.voiceChangerPreset == 5
+        self.equalizer = settings.equalizerEnabled
+        self.regex = settings.regexMessageFiltersEnabled
+    }
+
+    fileprivate var searchSettings: ForkExtrasSettings {
+        // Reuse the actual row builder with only the conditions that affect search. Its titles
+        // do not depend on private values; the default translation backend never reads API keys.
+        var settings = ForkExtrasSettings.defaultSettings
+        settings.voiceChangerEnabled = self.voiceMessages
+        settings.voiceChangerInCallsEnabled = self.voiceCalls
+        settings.voiceChangerPreset = self.customVoice ? 5 : 0
+        settings.equalizerEnabled = self.equalizer
+        settings.regexMessageFiltersEnabled = self.regex
+        return settings
+    }
+
+    /// A stale shared link, recent result, or favorite can target a child whose prerequisite
+    /// has since been switched off. Open the existing parent control, never enable it.
+    public func visibleTarget(for id: Int32, isPad: Bool) -> Int32? {
+        switch id {
+        case 63 where isPad:
+            return nil
+        case 2442 where !self.voiceMessages && !self.voiceCalls:
+            return 2441
+        case 2443...2445 where !self.customVoice:
+            return (self.voiceMessages || self.voiceCalls) ? 2442 : 2441
+        case 2462...2466 where !self.equalizer:
+            return 2461
+        case 135, 136:
+            return self.regex ? id : 134
+        default:
+            return id
+        }
+    }
+}
+
+/// Search only rows currently reachable. Tests also exercise both iPhone and iPad visibility.
+public func forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility, isPad: Bool) -> [(id: Int32, title: String, focus: ForkExtrasControllerFocus)] {
     var result: [(id: Int32, title: String, focus: ForkExtrasControllerFocus)] = []
     var seen = Set<Int32>()
     let categories: [ForkExtrasControllerFocus] = [.ninja, .ghost, .privacy, .appearance, .chatList, .tabBar, .tabSearch, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network]
     for focus in categories {
-        let entries = forkExtrasControllerEntries(settings: .defaultSettings, autoFetchPublicMtProxy: false, showCallsTab: true, mediaInputSettings: .defaultSettings, focus: focus)
+        let entries = forkExtrasControllerEntries(settings: visibility.searchSettings, autoFetchPublicMtProxy: false, showCallsTab: true, mediaInputSettings: .defaultSettings, focus: focus, isPad: isPad)
         for entry in entries {
-            guard let title = entry.searchTitle(strings: strings), !title.isEmpty, seen.insert(entry.stableId).inserted else {
+            guard let title = entry.searchTitle(), !title.isEmpty, seen.insert(entry.stableId).inserted else {
                 continue
             }
             result.append((entry.stableId, title, focus))
@@ -2435,7 +2484,8 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             focusedSection = nil
         }
         let initialScrollToItem: ListViewScrollToItem?
-        if let focusItemId, let index = entries.firstIndex(where: { $0.stableId == focusItemId }) {
+        let scrollTarget = focusItemId.flatMap { ForkExtrasSearchVisibility(settings: settings).visibleTarget(for: $0, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
+        if let scrollTarget, let index = entries.firstIndex(where: { $0.stableId == scrollTarget }) {
             initialScrollToItem = ListViewScrollToItem(index: index, position: .top(0.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Down)
         } else if let focusedSection, let index = entries.firstIndex(where: { $0.section == focusedSection }) {
             initialScrollToItem = ListViewScrollToItem(index: index, position: .top(0.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Down)
@@ -2465,7 +2515,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         } else if focus == .top {
             shortcut = ItemListNavigationButton(content: .text(ForkPresentationLanguage.prefersRussianStrings ? "Избранное" : "Favorites"), style: .regular, enabled: true, action: {
                 let sheet = ActionSheetController(presentationData: presentationData)
-                let rows = forkExtrasSearchableRows(strings: presentationData.strings)
+                let rows = forkExtrasSearchableRows(visibility: ForkExtrasSearchVisibility(settings: context.sharedContext.immediateForkExtrasSettings), isPad: UIDevice.current.userInterfaceIdiom == .pad)
                 var items: [ActionSheetItem] = []
                 for id in BananaFavoriteSettings.ids(context) {
                     guard let row = rows.first(where: { $0.id == id }) else { continue }
@@ -2505,7 +2555,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
     let linkGesture = BananaSettingsLinkGesture(controller: controller, context: context, focus: focus)
     controller.afterTransactionCompleted = {
         // The callback owns its gesture target; the target only weakly references the controller.
-        linkGesture.highlight(id: focusItemId)
+        linkGesture.highlight(id: focusItemId.flatMap { ForkExtrasSearchVisibility(settings: context.sharedContext.immediateForkExtrasSettings).visibleTarget(for: $0, isPad: UIDevice.current.userInterfaceIdiom == .pad) })
     }
     presentControllerImpl = { [weak controller] presented in
         controller?.present(presented, in: .window(.root))
