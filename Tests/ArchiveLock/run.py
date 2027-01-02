@@ -59,3 +59,7 @@ subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_parent_chr
 subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/picker_parent_privacy.py')], check=True)
 subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_selection_handoff.py')], check=True)
 subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_hydrated_vcard.py')], check=True)
+
+# Scoped native contact and checkout terminal tests use synthetic storage and transport.
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/selected_contact_consumers.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/selected_contact_terminal.py')], check=True)

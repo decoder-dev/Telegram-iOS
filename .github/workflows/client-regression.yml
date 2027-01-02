@@ -181,6 +181,8 @@ jobs:
           python3 Tests/ArchiveLock/picker_parent_privacy.py
           python3 Tests/ArchiveLock/contact_selection_handoff.py
           python3 Tests/ArchiveLock/contact_hydrated_vcard.py
+          python3 Tests/ArchiveLock/selected_contact_consumers.py
+          python3 Tests/ArchiveLock/selected_contact_terminal.py
         if: ${{ !cancelled() }}
       - name: Share recipient and extension privacy controls
         run: |
@@ -319,6 +321,10 @@ jobs:
       - run: python3 Tests/ArchiveLock/contact_selection_handoff.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/contact_hydrated_vcard.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/selected_contact_consumers.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/selected_contact_terminal.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/external_route_policy.py
         if: ${{ !cancelled() }}
