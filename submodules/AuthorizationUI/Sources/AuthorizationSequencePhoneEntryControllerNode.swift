@@ -347,13 +347,23 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     private var qrNode: ASImageNode?
     private var qrOverlayView: UIView?
     private var qrCardView: UIView?
+    private var qrScrollView: UIScrollView?
     private var qrTitleLabel: UILabel?
     private var qrSubtitleLabel: UILabel?
     private var qrCloseButton: UIButton?
     private var qrImageContainerView: UIView?
     private var qrActivityIndicator: UIActivityIndicatorView?
+    private var qrRetryButton: UIButton?
+    private var qrInstructions: String?
+    private var qrGeneration: UInt64 = 0
     private let exportTokenDisposable = MetaDisposable()
     private let tokenEventsDisposable = MetaDisposable()
+    private let qrImageDisposable = MetaDisposable()
+    private let qrRefreshTimerDisposable = MetaDisposable()
+
+    var isQrLoginVisible: Bool {
+        return self.qrOverlayView != nil
+    }
     var accountUpdated: ((UnauthorizedAccount) -> Void)?
     
     var retryPasskey: (() -> Void)?
@@ -518,12 +528,6 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             }
         }
         
-        if let account = account {
-            self.tokenEventsDisposable.set((account.updateLoginTokenEvents
-            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-                self?.refreshQrToken()
-            }))
-        }
         
         self.proceedNode.pressed = { [weak self] in
             if let self, !self.inProgress {
@@ -543,6 +547,8 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     deinit {
         self.exportTokenDisposable.dispose()
         self.tokenEventsDisposable.dispose()
+        self.qrImageDisposable.dispose()
+        self.qrRefreshTimerDisposable.dispose()
     }
     
     override func didLoad() {
@@ -769,6 +775,9 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             self?.retryPasskey?()
         })
         self.noticeActivateAreaNode.frame = self.noticeNode.frame
+        if self.qrOverlayView != nil {
+            self.updateQrOverlayLayout(size: layout.size)
+        }
     }
     
     func activateInput() {
@@ -811,12 +820,12 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     }
     
     private func showQrLogin() {
-        guard self.qrOverlayView == nil, let account = self.account else {
+        guard self.qrOverlayView == nil, !self.inProgress, let account = self.account else {
             return
         }
         
         let isChinese = self.strings.baseLanguageCode.lowercased().hasPrefix("zh")
-        let isRussian = self.strings.baseLanguageCode.lowercased().hasPrefix("ru")
+        let isRussian = ["ru", "uk", "be"].contains(String(self.strings.baseLanguageCode.lowercased().prefix(2)))
         
         let overlayView = UIView(frame: self.bounds)
         overlayView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -826,26 +835,35 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         backdropButton.frame = overlayView.bounds
         backdropButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdropButton.addTarget(self, action: #selector(self.closeQrPressed), for: .touchUpInside)
+        backdropButton.isAccessibilityElement = false
         overlayView.addSubview(backdropButton)
         
         let cardView = UIView()
         cardView.backgroundColor = self.theme.list.blocksBackgroundColor
         cardView.layer.cornerRadius = 20.0
         cardView.layer.masksToBounds = true
+        cardView.accessibilityViewIsModal = true
         overlayView.addSubview(cardView)
+
+        let scrollView = UIScrollView()
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.scrollsToTop = false
+        cardView.addSubview(scrollView)
         
         let titleLabel = UILabel()
-        titleLabel.font = Font.semibold(20.0)
+        titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: Font.semibold(20.0))
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = self.theme.list.itemPrimaryTextColor
         titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
         titleLabel.text = isChinese ? "扫码登录" : isRussian ? "Вход по QR-коду" : "Log in by QR Code"
-        cardView.addSubview(titleLabel)
+        scrollView.addSubview(titleLabel)
         
         let qrContainerView = UIView()
         qrContainerView.backgroundColor = .white
         qrContainerView.layer.cornerRadius = 16.0
         qrContainerView.layer.masksToBounds = true
-        cardView.addSubview(qrContainerView)
+        scrollView.addSubview(qrContainerView)
         
         let activityIndicator = UIActivityIndicatorView(style: .medium)
         activityIndicator.color = .gray
@@ -855,9 +873,19 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         let qrNode = ASImageNode()
         qrNode.displaysAsynchronously = false
         qrContainerView.addSubview(qrNode.view)
+
+        let retryButton = UIButton(type: .system)
+        retryButton.setTitle(isChinese ? "重试" : isRussian ? "Повторить" : "Retry", for: .normal)
+        retryButton.setTitleColor(.systemBlue, for: .normal)
+        retryButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        retryButton.addTarget(self, action: #selector(self.retryQrPressed), for: .touchUpInside)
+        retryButton.isHidden = true
+        qrContainerView.addSubview(retryButton)
         
         let subtitleLabel = UILabel()
-        subtitleLabel.font = Font.regular(14.0)
+        subtitleLabel.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: Font.regular(14.0))
+        subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = self.theme.list.itemSecondaryTextColor
         subtitleLabel.textAlignment = .center
         subtitleLabel.numberOfLines = 0
@@ -866,28 +894,34 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             : isRussian
             ? "1. Откройте Telegram на устройстве, где выполнен вход\n2. Перейдите в «Настройки» → «Устройства» → «Подключить устройство»\n3. Наведите камеру на этот QR-код"
             : "1. Open Telegram on your logged-in device\n2. Go to Settings → Devices → Link Desktop Device\n3. Point your camera at this QR code to log in"
-        cardView.addSubview(subtitleLabel)
+        scrollView.addSubview(subtitleLabel)
         
         let closeButton = UIButton(type: .system)
-        closeButton.titleLabel?.font = Font.semibold(16.0)
+        closeButton.titleLabel?.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: Font.semibold(16.0))
+        closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        closeButton.titleLabel?.numberOfLines = 0
+        closeButton.titleLabel?.textAlignment = .center
         closeButton.setTitle(isChinese ? "关闭" : isRussian ? "Закрыть" : "Close", for: .normal)
         closeButton.setTitleColor(self.theme.list.itemAccentColor, for: .normal)
         closeButton.addTarget(self, action: #selector(self.closeQrPressed), for: .touchUpInside)
-        cardView.addSubview(closeButton)
+        scrollView.addSubview(closeButton)
         
         self.qrOverlayView = overlayView
         self.qrCardView = cardView
+        self.qrScrollView = scrollView
         self.qrTitleLabel = titleLabel
         self.qrSubtitleLabel = subtitleLabel
         self.qrCloseButton = closeButton
         self.qrImageContainerView = qrContainerView
         self.qrActivityIndicator = activityIndicator
         self.qrNode = qrNode
+        self.qrRetryButton = retryButton
+        self.qrInstructions = subtitleLabel.text
         
         self.view.addSubview(overlayView)
         self.updateQrOverlayLayout(size: self.bounds.size)
         
-        UIView.animate(withDuration: 0.2) {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.2) {
             overlayView.alpha = 1.0
         }
         
@@ -899,22 +933,29 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     }
     
     func hideQrLogin() {
+        self.qrGeneration &+= 1
         self.exportTokenDisposable.set(nil)
         self.tokenEventsDisposable.set(nil)
+        self.qrImageDisposable.set(nil)
+        self.qrRefreshTimerDisposable.set(nil)
+        self.qrNode?.image = nil
         
         guard let overlayView = self.qrOverlayView else {
             return
         }
         self.qrOverlayView = nil
         self.qrCardView = nil
+        self.qrScrollView = nil
         self.qrTitleLabel = nil
         self.qrSubtitleLabel = nil
         self.qrCloseButton = nil
         self.qrImageContainerView = nil
         self.qrActivityIndicator = nil
         self.qrNode = nil
+        self.qrRetryButton = nil
+        self.qrInstructions = nil
         
-        UIView.animate(withDuration: 0.18, animations: {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.18, animations: {
             overlayView.alpha = 0.0
         }, completion: { _ in
             overlayView.removeFromSuperview()
@@ -924,17 +965,36 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     @objc private func closeQrPressed() {
         self.hideQrLogin()
     }
+
+    @objc private func retryQrPressed() {
+        self.refreshQrToken()
+    }
+
+    private func showQrFailure(_ error: ExportAuthTransferTokenError) {
+        self.qrNode?.image = nil
+        self.qrActivityIndicator?.stopAnimating()
+        switch error {
+        case .limitExceeded:
+            self.qrSubtitleLabel?.text = self.strings.Login_CodeFloodError
+            self.qrRetryButton?.isHidden = true
+        case .generic:
+            self.qrSubtitleLabel?.text = self.strings.Login_NetworkError
+            self.qrRetryButton?.isHidden = false
+        }
+        self.updateQrOverlayLayout(size: self.bounds.size)
+    }
     
     private func updateQrOverlayLayout(size: CGSize) {
         guard let overlayView = self.qrOverlayView,
               let cardView = self.qrCardView,
+              let scrollView = self.qrScrollView,
               let titleLabel = self.qrTitleLabel,
               let subtitleLabel = self.qrSubtitleLabel,
               let closeButton = self.qrCloseButton,
               let qrContainerView = self.qrImageContainerView,
               let activityIndicator = self.qrActivityIndicator,
               let qrNode = self.qrNode,
-              size.width > 0.0 else {
+              size.width > 120.0, size.height > 0.0 else {
             return
         }
         
@@ -947,7 +1007,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         let titleSize = titleLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
         titleLabel.frame = CGRect(x: horizontalPadding, y: 22.0, width: contentWidth, height: ceil(titleSize.height))
         
-        let qrBoxSize: CGFloat = 220.0
+        let qrBoxSize: CGFloat = min(220.0, contentWidth)
         let qrPadding: CGFloat = 14.0
         qrContainerView.frame = CGRect(
             x: floor((cardWidth - qrBoxSize) / 2.0),
@@ -956,6 +1016,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             height: qrBoxSize
         )
         activityIndicator.center = CGPoint(x: qrBoxSize / 2.0, y: qrBoxSize / 2.0)
+        self.qrRetryButton?.frame = CGRect(x: 12.0, y: (qrBoxSize - 44.0) / 2.0, width: qrBoxSize - 24.0, height: 44.0)
         qrNode.frame = CGRect(
             x: qrPadding,
             y: qrPadding,
@@ -971,26 +1032,43 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             height: ceil(subtitleSize.height)
         )
         
+        let closeHeight = max(44.0, ceil(closeButton.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude)).height))
         closeButton.frame = CGRect(
             x: horizontalPadding,
             y: subtitleLabel.frame.maxY + 12.0,
             width: contentWidth,
-            height: 44.0
+            height: closeHeight
         )
         
         let cardHeight = closeButton.frame.maxY + 14.0
+        let availableHeight = max(0.0, size.height - self.view.safeAreaInsets.top - self.view.safeAreaInsets.bottom - 24.0)
+        let visibleHeight = min(cardHeight, availableHeight)
         cardView.frame = CGRect(
             x: floor((size.width - cardWidth) / 2.0),
-            y: floor((size.height - cardHeight) / 2.0),
+            y: self.view.safeAreaInsets.top + 12.0 + floor((availableHeight - visibleHeight) / 2.0),
             width: cardWidth,
-            height: cardHeight
+            height: visibleHeight
         )
+        scrollView.frame = cardView.bounds
+        scrollView.contentSize = CGSize(width: cardWidth, height: cardHeight)
+        scrollView.isScrollEnabled = cardHeight > visibleHeight
     }
     
     private func refreshQrToken() {
-        guard let account = self.account else {
+        guard self.qrOverlayView != nil, let account = self.account else {
             return
         }
+        self.qrGeneration &+= 1
+        let generation = self.qrGeneration
+        self.qrImageDisposable.set(nil)
+        self.qrRefreshTimerDisposable.set(nil)
+        self.qrNode?.image = nil
+        self.qrRetryButton?.isHidden = true
+        self.qrActivityIndicator?.startAnimating()
+        self.qrSubtitleLabel?.text = self.qrInstructions
+        self.updateQrOverlayLayout(size: self.bounds.size)
+
+        let syncContacts = self.syncContacts
         let sharedContext = self.sharedContext
         let tokenSignal = sharedContext.activeAccountContexts
         |> castError(ExportAuthTransferTokenError.self)
@@ -1003,24 +1081,31 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             let allProductionUserIds = activeProductionUserIds
             let allTestingUserIds = activeTestingUserIds
             
-            return TelegramEngineUnauthorized(account: account).auth.exportAuthTransferToken(accountManager: sharedContext.accountManager, otherAccountUserIds: account.testingEnvironment ? allTestingUserIds : allProductionUserIds, syncContacts: true)
+            return TelegramEngineUnauthorized(account: account).auth.exportAuthTransferToken(accountManager: sharedContext.accountManager, otherAccountUserIds: account.testingEnvironment ? allTestingUserIds : allProductionUserIds, syncContacts: syncContacts)
         }
         
         self.exportTokenDisposable.set((tokenSignal
+        |> timeout(20.0, queue: .mainQueue(), alternate: .fail(.generic))
         |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, strongSelf.qrGeneration == generation, strongSelf.qrOverlayView != nil else {
                 return
             }
             switch result {
             case let .displayToken(token):
+                let timeout = Double(token.validUntil) - Date().timeIntervalSince1970
+                guard timeout > 0 else {
+                    strongSelf.showQrFailure(.generic)
+                    return
+                }
                 var tokenString = token.value.base64EncodedString()
                 tokenString = tokenString.replacingOccurrences(of: "+", with: "-")
                 tokenString = tokenString.replacingOccurrences(of: "/", with: "_")
                 let urlString = "tg://login?token=\(tokenString)"
                 let qrImageSide: CGFloat = 192.0
-                let _ = (qrCode(string: urlString, color: .black, backgroundColor: .white, icon: .none)
-                |> deliverOnMainQueue).startStandalone(next: { _, generate in
-                    guard let strongSelf = self else {
+                strongSelf.qrImageDisposable.set((qrCode(string: urlString, color: .black, backgroundColor: .white, icon: .none)
+                |> deliverOnMainQueue).startStrict(next: { [weak self] _, generate in
+                    guard let strongSelf = self, strongSelf.qrGeneration == generation, strongSelf.qrOverlayView != nil,
+                          Date().timeIntervalSince1970 < Double(token.validUntil) else {
                         return
                     }
                     
@@ -1028,14 +1113,14 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
                     if let image = context?.generateImage() {
                         strongSelf.qrActivityIndicator?.stopAnimating()
                         strongSelf.qrNode?.image = image
+                    } else {
+                        strongSelf.showQrFailure(.generic)
                     }
-                })
+                }))
                 
-                let timestamp = Int32(Date().timeIntervalSince1970)
-                let timeout = max(5, token.validUntil - timestamp)
-                strongSelf.exportTokenDisposable.set((Signal<Never, NoError>.complete()
-                |> delay(Double(timeout), queue: .mainQueue())).startStrict(completed: {
-                    guard let strongSelf = self else {
+                strongSelf.qrRefreshTimerDisposable.set((Signal<Never, NoError>.complete()
+                |> delay(timeout, queue: .mainQueue())).startStrict(completed: { [weak self] in
+                    guard let strongSelf = self, strongSelf.qrGeneration == generation, strongSelf.qrOverlayView != nil else {
                         return
                     }
                     strongSelf.refreshQrToken()
@@ -1056,6 +1141,9 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             case .loggedIn:
                 strongSelf.hideQrLogin()
             }
+        }, error: { [weak self] error in
+            guard let self, self.qrGeneration == generation, self.qrOverlayView != nil else { return }
+            self.showQrFailure(error)
         }))
     }
 }

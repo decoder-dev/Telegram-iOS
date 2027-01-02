@@ -13,14 +13,14 @@ final class AudioSessionOutputStateDescriptionTests: XCTestCase {
         let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP]
         XCTAssertEqual(
             audioSessionOutputStateDescription(category: .playAndRecord, mode: .voiceChat, options: options, outputs: [self.wiredHeadphones], outputVolume: 0.0625),
-            "category=AVAudioSessionCategoryPlayAndRecord mode=AVAudioSessionModeVoiceChat options=37 route.outputs=[Headphones [Headphones]] outputVolume=0.062"
+            "category=AVAudioSessionCategoryPlayAndRecord mode=AVAudioSessionModeVoiceChat options=37 route.outputs=[Headphones] outputVolume=0.062"
         )
     }
 
     func testSeveralOutputsAndNone() {
         XCTAssertEqual(
             audioSessionOutputStateDescription(category: .playback, mode: .default, options: [], outputs: [self.wiredHeadphones, self.speaker], outputVolume: 1.0),
-            "category=AVAudioSessionCategoryPlayback mode=AVAudioSessionModeDefault options=0 route.outputs=[Headphones [Headphones], Speaker [Speaker]] outputVolume=1.000"
+            "category=AVAudioSessionCategoryPlayback mode=AVAudioSessionModeDefault options=0 route.outputs=[Headphones, Speaker] outputVolume=1.000"
         )
         XCTAssertEqual(
             audioSessionOutputStateDescription(category: .playAndRecord, mode: .voiceChat, options: [], outputs: [], outputVolume: 0.0),
@@ -35,5 +35,13 @@ final class AudioSessionOutputStateDescriptionTests: XCTestCase {
         XCTAssertEqual(audioSessionRouteChangeReasonDescription(.override), "override")
         XCTAssertEqual(audioSessionRouteChangeReasonDescription(.routeConfigurationChange), "routeConfigurationChange")
         XCTAssertEqual(audioSessionRouteChangeReasonDescription(AVAudioSession.RouteChangeReason(rawValue: 99)!), "99")
+    }
+
+    func testOutputDiagnosticDoesNotRevealAccessoryNameOrUID() {
+        let privatePort = AudioSessionRoutePort(portType: .bluetoothHFP, uid: "private-device-id", name: "Private Person's AirPods")
+        let line = audioSessionOutputStateDescription(category: .playAndRecord, mode: .voiceChat, options: [], outputs: [privatePort], outputVolume: 0.5)
+        XCTAssertTrue(line.contains(privatePort.portType.rawValue))
+        XCTAssertFalse(line.contains(privatePort.uid))
+        XCTAssertFalse(line.contains(privatePort.name))
     }
 }

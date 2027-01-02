@@ -69,9 +69,9 @@ private enum BananaAboutStrings {
     }
     static func protectiveChangeCount(_ total: Int, protective: Int) -> String {
         if ru {
-            return "Изменится настроек: \(total), из них настроек защиты: \(protective) (раздел «Безопасность», блокировка, подтверждение ссылок, скриншоты, режим призрака)."
+            return "Изменится настроек: \(total), из них настроек защиты: \(protective) (безопасность, блокировка, подтверждение ссылок, скриншоты, режим призрака, локальные темы и обои)."
         } else {
-            return "\(total) settings will change, \(protective) of them protective: Security, lock, link confirmations, screenshots, Ghost Mode."
+            return "\(total) settings will change, \(protective) of them protective: Security, lock, link confirmations, screenshots, Ghost Mode, local themes and wallpapers."
         }
     }
     static var importAction: String { ru ? "Импортировать" : "Import" }

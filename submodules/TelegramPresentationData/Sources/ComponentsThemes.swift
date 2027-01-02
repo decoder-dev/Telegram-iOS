@@ -6,6 +6,10 @@ import PresentationStrings
 
 public extension PresentationFontSize {
     init(systemFontSize: CGFloat) {
+        guard systemFontSize.isFinite, systemFontSize > 0.0 else {
+            self = .regular
+            return
+        }
         var closestIndex = 0
         let allSizes = PresentationFontSize.allCases
         for i in 0 ..< allSizes.count {
@@ -34,6 +38,18 @@ public extension PresentationFontSize {
             return 23.0
         case .extraLargeX2:
             return 26.0
+        case .systemExtraExtraLarge:
+            return 21.0
+        case .accessibilityMedium:
+            return 28.0
+        case .accessibilityLarge:
+            return 33.0
+        case .accessibilityExtraLarge:
+            return 40.0
+        case .accessibilityExtraExtraLarge:
+            return 47.0
+        case .accessibilityExtraExtraExtraLarge:
+            return 53.0
         }
     }
 }

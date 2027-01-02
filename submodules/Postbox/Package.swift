@@ -30,7 +30,8 @@ let package = Package(
         // Targets can depend on other targets in this package, and on products in packages this package depends on.
         .target(
             name: "Postbox",
-            dependencies: [.product(name: "MurMurHash32", package: "MurMurHash32", condition: nil),
+            dependencies: ["PostboxShareNotify",
+                           .product(name: "MurMurHash32", package: "MurMurHash32", condition: nil),
                             .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
                            .product(name: "ManagedFile", package: "ManagedFile", condition: nil),
                            .product(name: "RangeSet", package: "RangeSet", condition: nil),
@@ -40,5 +41,10 @@ let package = Package(
                            .product(name: "CryptoUtils", package: "CryptoUtils", condition: nil),
                            .product(name: "Crc32", package: "Crc32", condition: nil)],
             path: "Sources"),
+        .target(
+            name: "PostboxShareNotify",
+            path: "ShareNotify",
+            sources: ["Sources"],
+            publicHeadersPath: "PublicHeaders"),
     ]
 )

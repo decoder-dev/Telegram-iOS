@@ -24,7 +24,7 @@ func presentUnavailableCallProxy(_ context: AccountContext) {
     let _ = eligibility.startStandalone(next: { [weak context] accounts, foreground in
         guard let context, foreground, accounts.primary === context else { return }
         let data = context.sharedContext.currentPresentationData.with { $0 }
-        let text = data.strings.baseLanguageCode.hasPrefix("ru")
+        let text = ForkPresentationLanguage.prefersRussianStrings
             ? "Звонок не начат: для выбранных настроек нет поддерживаемого маршрута. Приложение не будет звонить в обход прокси."
             : "Call unavailable: these settings have no supported call route. The app will not bypass your proxy."
         context.sharedContext.presentGlobalController(textAlertController(context: context, title: nil, text: text, actions: [

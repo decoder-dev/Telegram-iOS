@@ -49,6 +49,8 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
     
     private var presentationThemeSettings: PresentationThemeSettings
     private var presentationData: PresentationData
+    private var systemFontSize: CGFloat?
+    private var systemFontSizeDisposable: Disposable?
     
     private let animationCache: AnimationCache
     private let animationRenderer: MultiAnimationRenderer
@@ -199,6 +201,21 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         |> deliverOnMainQueue).start(next: { [weak self] serviceColor in
             self?.pageControlBackgroundNode.backgroundColor = serviceColor
         })
+
+        // The text-size preview may have an unsaved "Use system" selection, so don't depend on the persisted
+        // settings' presentation signal: the Control Center's text-size changes must reach this local preview too.
+        self.systemFontSizeDisposable = (systemBodyFontSize()
+        |> deliverOnMainQueue).start(next: { [weak self] size in
+            guard let self else { return }
+            self.systemFontSize = size
+            if self.presentationThemeSettings.useSystemFont {
+                self.updatePresentationThemeSettings(self.presentationThemeSettings)
+            }
+        })
+    }
+
+    deinit {
+        self.systemFontSizeDisposable?.dispose()
     }
     
     override func didLoad() {
@@ -567,12 +584,12 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         let fontSize: PresentationFontSize
         let listsFontSize: PresentationFontSize
         if presentationThemeSettings.useSystemFont {
-            let pointSize = UIFont.preferredFont(forTextStyle: .body).pointSize
+            let pointSize = self.systemFontSize ?? UIFont.preferredFont(forTextStyle: .body).pointSize
             fontSize = PresentationFontSize(systemFontSize: pointSize)
             listsFontSize = fontSize
         } else {
-            fontSize = presentationThemeSettings.fontSize
-            listsFontSize = presentationThemeSettings.listsFontSize
+            fontSize = presentationThemeSettings.fontSize.manualSelection
+            listsFontSize = presentationThemeSettings.listsFontSize.manualSelection
         }
         self.presentationData = self.presentationData.withFontSizes(chatFontSize: fontSize, listsFontSize: listsFontSize)
         var chatBubbleCorners = self.presentationData.chatBubbleCorners
@@ -897,6 +914,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
     }
     
     func updatePresentationData(presentationData: PresentationData) {
+        self.presentationData = presentationData
         self.sectionNode.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
         self.buttonsNode.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings, listFontSize: presentationData.listsFontSize.baseDisplaySize)
     }

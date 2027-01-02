@@ -20,6 +20,11 @@ SHARE_GROUPING_CORE = PROXY_CORE + "#StandaloneSendGroupingTests"
 SHARE_BATCHES_CORE = PROXY_CORE + "#StandaloneSendBatchesTests"
 SHARE_ITEMS = "//submodules/ShareItems:ShareItemsTests"
 SHARE_SCREEN = "//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests"
+COMPONENT_FLOW = "//submodules/ComponentFlow:ComponentFlowTests"
+GLASS_BACKGROUND = "//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests"
+STORY_FOOTER = "//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests"
+AUDIO = "//submodules/TelegramAudio:TelegramAudioTests"
+ITEM_LIST_LAYOUT = "//submodules/ItemListUI:SettingsRowLayoutTests"
 CLASS_FILTERS = {PROXY_CORE: "ProxySettingsTests",
                  SHARE_GROUPING_CORE:"StandaloneSendGroupingTests",
                  SHARE_BATCHES_CORE:"StandaloneSendBatchesTests"}
@@ -40,6 +45,18 @@ TARGETS = {
     SHARE_SCREEN: ("TelegramUI/Components/ShareScreen", "ShareScreenTestsLib"),
     SHARE_GROUPING_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
     SHARE_BATCHES_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
+    COMPONENT_FLOW: ("ComponentFlow", "ComponentFlowTestsLib"),
+    GLASS_BACKGROUND: ("TelegramUI/Components/GlassBackgroundComponent", "GlassBackgroundComponentTestsLib"),
+    STORY_FOOTER: ("TelegramUI/Components/Stories/StoryFooterPanelComponent", "StoryFooterPanelComponentTestsLib"),
+    AUDIO: ("TelegramAudio", "TelegramAudioTestsLib"),
+    ITEM_LIST_LAYOUT: ("ItemListUI", "SettingsRowLayoutTestsLib"),
+}
+ADDITIONAL_RUNNERS = {
+    COMPONENT_FLOW: "ComponentFlowTestRunner",
+    GLASS_BACKGROUND: "GlassBackgroundComponentTestRunner",
+    STORY_FOOTER: "StoryFooterPanelComponentTestRunner",
+    AUDIO: "TelegramAudioTestRunner",
+    ITEM_LIST_LAYOUT: "SettingsRowLayoutTestRunner",
 }
 # The pinned XCTest sources use top-level classes and four-space test methods.
 # Fail closed on a different shape instead of assigning a method to a stale class.
@@ -120,6 +137,16 @@ def source_inventory(root):
                         if other not in files:
                             require(watched.search(other.read_text()) is None, "Core send class/base extended outside frozen sources")
                     core_send_sources_checked = True
+        elif target == AUDIO:
+            # The native audio library explicitly excludes the separate macOS
+            # policy suite. Reject any other exclusion or glob instead of
+            # silently claiming the host-only XCTest methods ran on iOS.
+            require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1 and
+                    re.search(r'(?m)^\s*srcs\s*=\s*glob\(\s*\[\s*"Tests/\*\*/\*\.swift"\s*,?\s*\]\s*,\s*'
+                              r'exclude\s*=\s*\[\s*"Tests/Policy/\*\*"\s*,?\s*\]\s*\)\s*,\s*$', body),
+                    "changed audio native/host boundary; audit before repinning")
+            files = sorted(path for path in (base / "Tests").rglob("*.swift")
+                           if not path.is_relative_to(base / "Tests/Policy"))
         else:
             require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1, "unexpected test srcs count")
             src = re.search(r'(?ms)^\s*srcs\s*=\s*(glob\(\s*)?\[(.*?)\]\s*(\))?\s*,\s*$', body)
@@ -139,7 +166,7 @@ def source_inventory(root):
         require(native is not None, "missing exact native target")
         runner_name = ("TelegramCoreTestRunner" if target in CORE_SELECTIONS else
                        "ShareItemsTestRunner" if target == SHARE_ITEMS else
-                       "ShareScreenTestRunner" if target == SHARE_SCREEN else None)
+                       "ShareScreenTestRunner" if target == SHARE_SCREEN else ADDITIONAL_RUNNERS.get(target))
         if runner_name:
             require(re.search(r'(?m)^\s*runner\s*=\s*":'+re.escape(runner_name)+r'"\s*,\s*$', native[1]),
                     "unexpected selected test runner")

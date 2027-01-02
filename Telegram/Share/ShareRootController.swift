@@ -19,13 +19,22 @@ class ShareRootController: UIViewController {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    private func cancelUnavailableShare() {
+        // A missing entitlement/configuration means we cannot establish the
+        // shared account and passcode state. Do not initialize a fallback store,
+        // and return to the host app instead of displaying an empty extension.
+        self.extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: nil))
+    }
     
     override func loadView() {
         super.loadView()
         
         if self.impl == nil {
-            let appBundleIdentifier = Bundle.main.bundleIdentifier!
-            guard let lastDotRange = appBundleIdentifier.range(of: ".", options: [.backwards]) else {
+            guard let appBundleIdentifier = Bundle.main.bundleIdentifier,
+                  let lastDotRange = appBundleIdentifier.range(of: ".", options: [.backwards]),
+                  lastDotRange.lowerBound > appBundleIdentifier.startIndex else {
+                self.cancelUnavailableShare()
                 return
             }
             
@@ -36,10 +45,14 @@ class ShareRootController: UIViewController {
             let languagesCategory = "ios"
             
             let appGroupName = "group.\(baseAppBundleId)"
-            try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
-            let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-            
-            guard let appGroupUrl = maybeAppGroupUrl else {
+            guard let appGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) else {
+                self.cancelUnavailableShare()
+                return
+            }
+            do {
+                try PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
+            } catch {
+                self.cancelUnavailableShare()
                 return
             }
             
@@ -47,6 +60,11 @@ class ShareRootController: UIViewController {
             
             let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
             let encryptionParameters: (Data, Data) = (deviceSpecificEncryptionParameters.key, deviceSpecificEncryptionParameters.salt)
+            guard let encryptionKey = EngineValueBoxEncryptionParameters.Key(data: encryptionParameters.0),
+                  let encryptionSalt = EngineValueBoxEncryptionParameters.Salt(data: encryptionParameters.1) else {
+                self.cancelUnavailableShare()
+                return
+            }
             
             let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
             
@@ -59,8 +77,8 @@ class ShareRootController: UIViewController {
                     appLockContext: appLockContext,
                     encryptionParameters: EngineValueBoxEncryptionParameters(
                         forceEncryptionIfNoSet: false,
-                        key: EngineValueBoxEncryptionParameters.Key(data: encryptionParameters.0)!,
-                        salt: EngineValueBoxEncryptionParameters.Salt(data: encryptionParameters.1)!
+                        key: encryptionKey,
+                        salt: encryptionSalt
                     ),
                     applicationBindings: applicationBindings,
                     initialPresentationDataAndSettings: InitialPresentationDataAndSettings,

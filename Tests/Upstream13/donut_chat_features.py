@@ -22,9 +22,16 @@ class DonutChatFeatures(unittest.TestCase):
         source = read(SETTINGS)
         for name in NAMES:
             self.assertIn('public var %s: Bool' % name, source)
-            self.assertIn('self.%s = false' % name, source)
-            self.assertIn('self.%s = try container.decodeIfPresent(Bool.self, forKey: "%s") ?? false' % (name, name), source)
             self.assertIn('try container.encode(self.%s, forKey: "%s")' % (name, name), source)
+            if name == 'disableCustomBackgrounds':
+                # 13.6 privacy/default migration: former implicit false is not
+                # consent. Only the canonical newer opt-out may persist.
+                self.assertIn('self.disableCustomBackgrounds = true', source)
+                self.assertIn('self.disableCustomBackgrounds = try container.decodeIfPresent(Bool.self, forKey: "localChatAppearanceV1") ?? true', source)
+                self.assertIn('try container.encode(self.disableCustomBackgrounds, forKey: "localChatAppearanceV1")', source)
+            else:
+                self.assertIn('self.%s = false' % name, source)
+                self.assertIn('self.%s = try container.decodeIfPresent(Bool.self, forKey: "%s") ?? false' % (name, name), source)
 
     def test_runtime_projection(self):
         source = read(SETTINGS)
@@ -75,12 +82,21 @@ class DonutChatFeatures(unittest.TestCase):
 
     def test_disable_custom_backgrounds(self):
         controller = read('submodules/TelegramUI/Sources/ChatController.swift')
-        hook = controller.index('if ArenaSettings.shared.disablesCustomBackgrounds {')
-        block = controller[hook:hook + 200]
-        self.assertIn('chatWallpaper = nil', block)
-        self.assertIn('chatTheme = nil', block)
-        # Applied before the theme preview, so a previewed theme still shows.
-        self.assertLess(controller.index('if let chatThemePreview {', hook) - hook, 600)
+        # 13.6 private appearance is a live persisted choice; partner theme
+        # and wallpaper must both be suppressed upstream of the shared resolver.
+        self.assertIn('let localAppearance = forkExtrasSettings(accountManager: context.sharedContext.accountManager)', controller)
+        self.assertIn('|> map { $0.disableCustomBackgrounds }', controller)
+        self.assertIn('return (localOnly ? nil : theme, localOnly ? nil : wallpaper, localOnly)', controller)
+        self.assertIn('usesLocalAppearance: usesLocalAppearance', controller)
+        self.assertIn('if usesLocalAppearance && (chatThemePreview != nil || darkAppearancePreview != nil)', controller)
+        self.assertIn('strongSelf.chatThemeAndDarkAppearancePreviewPromise.set(.single((nil, nil)))', controller)
+        resolver = read('submodules/TelegramPresentationData/Sources/ChatLook.swift')
+        resolution = resolver.split('public func resolveChatLook(', 1)[1]
+        preview = resolution.index('if let chatThemePreview {')
+        for field in ('chatTheme', 'chatWallpaper', 'chatThemePreview', 'darkAppearancePreview'):
+            self.assertIn('inputs.usesLocalAppearance ? nil : inputs.' + field, resolution[:preview])
+        # Native ChatLookTests separately check local/explicit shared mode,
+        # forced wallpaper/bubble mode and the old-default migration.
 
     def test_channel_bottom_button(self):
         panels = read('submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift')
@@ -104,7 +120,8 @@ class DonutChatFeatures(unittest.TestCase):
         for row, name in ROWS.items():
             self.assertRegex(controller, r'\.appearanceToggle\(%d, [^\n]*settings\.%s, \\\.%s\)' % (row, name, name))
         self.assertIn('.designHeader(1720, ', controller)
-        self.assertIn('[1720, 1711, 1703, 1713, 1716, 1719, 1717, 1718, 1791]', controller)
+        self.assertIn('(.appearance, [[1716, 2719], [1618, 1531, 1532, 1553, 1619], [1597]])', controller)
+        self.assertIn('[1720, 1711, 1703, 1713, 1719, 1717, 1718, 1791]', controller)
         self.assertIn('[55, 56, 1551, 1714, 2020, 1552, 1543, 58]', controller)
 
 

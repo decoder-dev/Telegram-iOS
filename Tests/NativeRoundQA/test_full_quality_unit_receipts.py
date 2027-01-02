@@ -179,11 +179,134 @@ ios_unit_test(
                 with self.assertRaises(ValueError):gate.source_inventory(self.d)
             screen.write_text(correct)
 
+    def test_three_added_whole_targets_pin_exact_runner_and_recursive_sources(self):
+        for target, runner in gate.ADDITIONAL_RUNNERS.items():
+            if target in (gate.AUDIO, gate.ITEM_LIST_LAYOUT):  # checked separately with actual source rules
+                continue
+            with self.subTest(target=target), patch.dict(gate.TARGETS, {target: gate.TARGETS[target]}, clear=True):
+                base = self.d / target.removeprefix("//").split(":")[0]
+                (base / "Tests/Nested").mkdir(parents=True)
+                (base / "Tests/Root.swift").write_text("class RootTests: XCTestCase {\n    func testRoot() {}\n}\n")
+                (base / "Tests/Nested/Leaf.swift").write_text("class LeafTests: XCTestCase {\n    func testLeaf() {}\n}\n")
+                rule, library = target.split(":")[1], gate.TARGETS[target][1]
+                declaration = f'''swift_library(
+    name = "{library}",
+    testonly = True,
+    srcs = glob(["Tests/**/*.swift"]),
+)
+ios_test_runner(
+    name = "{runner}",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+ios_unit_test(
+    name = "{rule}",
+    runner = ":{runner}",
+    deps = [":{library}"],
+)
+'''
+                build = base / "BUILD"
+                build.write_text(declaration)
+                actual = gate.source_inventory(self.d)[target]
+                self.assertEqual(actual["method_count"], 2)
+                self.assertEqual({m for f in actual["files"] for m in f["methods"]}, {"RootTests/testRoot", "LeafTests/testLeaf"})
+                for wrong in (
+                    declaration.replace("26.5", "26.4"),
+                    declaration.replace("iPhone 17", "iPhone 16"),
+                    declaration.replace('runner = ":' + runner + '"', 'runner = ":Unpinned"'),
+                    declaration.replace('"Tests/**/*.swift"', '"Tests/*.swift"'),
+                ):
+                    build.write_text(wrong)
+                    with self.assertRaises(ValueError):
+                        gate.source_inventory(self.d)
+
+    def test_audio_native_inventory_excludes_only_separate_mac_policy_tests(self):
+        target = gate.AUDIO
+        base = self.d / "submodules/TelegramAudio"
+        (base / "Tests/Policy").mkdir(parents=True)
+        (base / "Tests/Native.swift").write_text("class AudioTests: XCTestCase {\n    func testNative() {}\n}\n")
+        (base / "Tests/Policy/Host.swift").write_text("class MacPolicyTests: XCTestCase {\n    func testMacOnly() {}\n}\n")
+        declaration = '''swift_library(
+    name = "TelegramAudioTestsLib",
+    testonly = True,
+    srcs = glob(["Tests/**/*.swift"], exclude = ["Tests/Policy/**"]),
+)
+ios_test_runner(
+    name = "TelegramAudioTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+ios_unit_test(
+    name = "TelegramAudioTests",
+    runner = ":TelegramAudioTestRunner",
+    deps = [":TelegramAudioTestsLib"],
+)
+'''
+        build = base / "BUILD"
+        with patch.dict(gate.TARGETS, {target: gate.TARGETS[target]}, clear=True):
+            build.write_text(declaration)
+            actual = gate.source_inventory(self.d)[target]
+            self.assertEqual(actual["method_count"], 1)
+            self.assertEqual([m for f in actual["files"] for m in f["methods"]], ["AudioTests/testNative"])
+            for wrong in (
+                declaration.replace('Tests/Policy/**', 'Tests/Native.swift'),
+                declaration.replace(', exclude = ["Tests/Policy/**"]', ''),
+                declaration.replace("26.5", "26.4"),
+            ):
+                build.write_text(wrong)
+                with self.assertRaises(ValueError):
+                    gate.source_inventory(self.d)
+
+    def test_item_list_native_target_follows_explicit_sources_and_pinned_runner(self):
+        target = gate.ITEM_LIST_LAYOUT
+        base = self.d / "submodules/ItemListUI"
+        (base / "Tests").mkdir(parents=True)
+        for file in ("SettingsRowLayout", "ButtonAccessibility", "InputRowLayout", "ChoiceRowLayout", "Other"):
+            (base / f"Tests/{file}Tests.swift").write_text(f"class {file}Tests: XCTestCase {{\n    func testOne() {{}}\n}}\n")
+        declaration = '''swift_library(
+    name = "SettingsRowLayoutTestsLib",
+    testonly = True,
+    srcs = [
+        "Tests/SettingsRowLayoutTests.swift",
+        "Tests/ButtonAccessibilityTests.swift",
+        "Tests/InputRowLayoutTests.swift",
+        "Tests/ChoiceRowLayoutTests.swift",
+    ],
+)
+ios_test_runner(
+    name = "SettingsRowLayoutTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+ios_unit_test(
+    name = "SettingsRowLayoutTests",
+    runner = ":SettingsRowLayoutTestRunner",
+    deps = [":SettingsRowLayoutTestsLib"],
+)
+'''
+        build = base / "BUILD"
+        with patch.dict(gate.TARGETS, {target: gate.TARGETS[target]}, clear=True):
+            build.write_text(declaration)
+            actual = gate.source_inventory(self.d)[target]
+            self.assertEqual(actual["method_count"], 4)
+            self.assertNotIn("OtherTests/testOne", {m for f in actual["files"] for m in f["methods"]})
+            build.write_text(declaration.replace("26.5", "26.4"))
+            with self.assertRaises(ValueError):
+                gate.source_inventory(self.d)
+            build.write_text(declaration)
+            (base / "Tests/SettingsRowLayoutTests.swift").unlink()
+            with self.assertRaises(ValueError):
+                gate.source_inventory(self.d)
+
     def test_shared_core_file_two_exact_classes_and_inherited_case_guard(self):
         from run_full_quality_unit import LANES
         original_keys=("appearance","calls","voip","settings","composer","intents","proxycore")
         self.assertEqual(tuple(LANES)[:7],original_keys)
-        self.assertEqual(len(LANES),11)
+        self.assertEqual(tuple(LANES)[7:], (
+            "shareitems", "sharescreen", "sharecore-grouping", "sharecore-batches",
+            "component-accessibility", "glass-accessibility", "story-footer", "audio", "item-list-layout",
+        ))
+        self.assertEqual(len(LANES),16)
         base=self.d/"submodules/TelegramCore";tests=base/"Tests";(tests/"StateSync").mkdir(parents=True)
         build=base/"BUILD"
         build.write_text('''swift_library(

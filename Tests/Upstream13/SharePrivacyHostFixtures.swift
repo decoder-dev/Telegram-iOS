@@ -4,24 +4,24 @@ func CFAbsoluteTimeGetCurrent() -> Double { Date.timeIntervalSinceReferenceDate 
 // Synthetic system clock and notification service: these never claim native Darwin/OS proof.
 var uptime: Int32 = 100
 func getDeviceUptimeSeconds(_ boot: inout Int32) -> Int32 { boot = 7; return uptime }
-let NOTIFY_STATUS_OK: UInt32 = 0
 var rejectRegistration = false
+var rejectCheck = false
+var rejectDispatchRegistration = false
 var serial: UInt64 = 0
 var nextToken: Int32 = 0
 var receipts: [Int32: UInt64] = [:]
 var callbacks: [Int32: (Int32) -> Void] = [:]
 var beforePost: (() -> Void)?
-func notify_post(_ name: String) -> UInt32 {
+func PBShareNotifyPost(_ name: String) {
     let injected = beforePost
     beforePost = nil
     injected?()
     serial += 1
-    return 0
 }
-func notify_register_check(_ name: String, _ out: inout Int32) -> UInt32 { if rejectRegistration { return 1 }; nextToken += 1; out = nextToken; receipts[out] = serial; return 0 }
-func notify_register_dispatch(_ name: String, _ out: inout Int32, _ queue: DispatchQueue, _ f: @escaping (Int32) -> Void) -> UInt32 { nextToken += 1; out = nextToken; callbacks[out] = f; return 0 }
-func notify_check(_ token: Int32, _ out: inout Int32) -> UInt32 { guard let old = receipts[token] else { return 1 }; out = old == serial ? 0 : 1; receipts[token] = serial; return 0 }
-func notify_cancel(_ token: Int32) -> UInt32 { receipts[token] = nil; callbacks[token] = nil; return 0 }
+func PBShareNotifyRegisterCheck(_ name: String, _ out: inout Int32) -> Bool { if rejectRegistration { return false }; nextToken += 1; out = nextToken; receipts[out] = serial; return true }
+func PBShareNotifyRegisterMainQueue(_ name: String, _ out: inout Int32, _ f: @escaping () -> Void) -> Bool { if rejectDispatchRegistration { return false }; nextToken += 1; out = nextToken; callbacks[out] = { _ in f() }; return true }
+func PBShareNotifyCheck(_ token: Int32, _ out: inout Int32) -> Bool { guard !rejectCheck, let old = receipts[token] else { return false }; out = old == serial ? 0 : 1; receipts[token] = serial; return true }
+func PBShareNotifyCancel(_ token: Int32) { receipts[token] = nil; callbacks[token] = nil }
 // PRODUCTION_NOTIFY
 // PRODUCTION_STORY
 // PRODUCTION_LOCK
@@ -67,6 +67,14 @@ func check(_ value: @autoclosure () -> Bool, _ message: String) {
 rejectRegistration = true
 check(PostboxSharePresentationBoundary.Observation(onInvalidation: {}) == nil,"cannot register must fail closed")
 rejectRegistration = false
+rejectCheck = true
+check(PostboxSharePresentationBoundary.Observation(onInvalidation: {}) == nil, "initial check failure must deny")
+check(receipts.isEmpty && callbacks.isEmpty, "partially registered initial-check failure cancels token")
+rejectCheck = false
+rejectDispatchRegistration = true
+check(PostboxSharePresentationBoundary.Observation(onInvalidation: {}) == nil, "callback-registration failure must deny")
+check(receipts.isEmpty && callbacks.isEmpty, "partially registered callback failure cancels token")
+rejectDispatchRegistration = false
 var invalidations = 0
 var observed = PostboxSharePresentationBoundary.Observation { invalidations += 1 }
 check(observed?.isCurrent == true,"new subscription")

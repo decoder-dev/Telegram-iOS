@@ -999,7 +999,7 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         controller = read('submodules/ChatListUI/Sources/ChatListController.swift')
         self.assertIn('BananaChatListHeader.current.hidesConnectionStatus', controller)
         self.assertIn('BananaChatListHeader.didChangeNotification', controller)
-        self.assertIn('[1601, 52, 1499, 1546, 1547, 1548, 1549]', read('submodules/SettingsUI/Sources/ForkExtrasController.swift'))
+        self.assertIn('[1601, 52, 1499, 1546, 1547, 1548, 1549, 2703]', read('submodules/SettingsUI/Sources/ForkExtrasController.swift'))
         self.assertIn('BananaChatListHeader.current = BananaChatListHeader(', read('submodules/TelegramUI/Sources/SharedAccountContext.swift'))
 
 
@@ -1312,10 +1312,21 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
         # performs the action within 10-200 ms when it is healthy).
         src = read('submodules/TelegramCallsUI/Sources/CallKitIntegration.swift')
         start = src.split('func startCall(context: AccountContext, peerId: EnginePeer.Id, phoneNumber: String?, isVideo: Bool', 1)[1]
-        self.assertIn('self.currentStartCallAccount != nil, self.currentStartCallPeerId == peerId, CACurrentMediaTime() - self.currentStartCallTimestamp < 6.0', start)
-        self.assertLess(start.index('ignoring a repeated start call'), start.index('let uuid = UUID()'))
+        # The duplicate guard must match the SAME account context and peer, not
+        # orphan another account's start for a peer with the same numeric ID.
+        repeat = start[:start.index('let uuid = UUID()')]
+        self.assertIn('if let current = self.currentStartCallAccount, current.1 === context', repeat)
+        self.assertIn('self.currentStartCallPeerId == peerId, CACurrentMediaTime() - self.currentStartCallTimestamp < 6.0', repeat)
+        self.assertIn('self.currentStartCallAuthorization?.permits() ?? true', repeat)
+        self.assertIn('ignoring a repeated start call', repeat)
+        self.assertIn('return false', repeat)
         self.assertIn('Queue.mainQueue().after(1.0, {\n            fallBack("perform action did not arrive in time")', start)
-        self.assertEqual(src.count('self.currentStartCallPeerId = nil'), 2)
+        # Every terminal/reset/transfer path must clear the paired pending peer,
+        # not just the two original ordinary callback paths.
+        cleared = re.findall(r'self\.currentStartCallAccount = nil\s+self\.currentStartCallPeerId = nil', src)
+        self.assertGreaterEqual(len(cleared), 5)
+        self.assertEqual(len(cleared), src.count('self.currentStartCallAccount = nil'))
+        self.assertEqual(len(cleared), src.count('self.currentStartCallPeerId = nil'))
 
 
     def test_wallet_server_state_requests_respect_the_failure_cooldown(self):

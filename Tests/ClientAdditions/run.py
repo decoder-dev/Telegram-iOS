@@ -39,7 +39,15 @@ class WiringTests(unittest.TestCase):
         for source in (legacy, current):
             self.assertNotIn("previousSearchToggleTimestamp", source)
         self.assertIn("guard !self.isActivatingSearch", legacy)
-        self.assertIn("defer { self.isActivatingSearch = false }", legacy)
+        # Legacy screen also binds deferred cleanup to the privacy epoch:
+        # invalidation can reset the flag before an old Task resumes.
+        legacy_activation = legacy.split("    func activateSearch(filter: ChatListSearchFilter = .chats", 1)[1].split("    public func deactivateSearch", 1)[0]
+        self.assertIn("let privacyEpoch = self.archivePrivacySearchEpoch", legacy_activation)
+        self.assertIn("guard let self, self.archivePrivacySearchEpoch == privacyEpoch", legacy_activation)
+        self.assertIn("defer {\n                if self.archivePrivacySearchEpoch == privacyEpoch { self.isActivatingSearch = false }", legacy_activation)
+        self.assertGreaterEqual(legacy_activation.count("guard self.archivePrivacySearchEpoch == privacyEpoch"), 3)
+        legacy_retire = legacy.split("public func retireArchivePrivacyTransientContent()", 1)[1].split("\n    }", 1)[0]
+        self.assertLess(legacy_retire.index("self.archivePrivacySearchEpoch &+= 1"), legacy_retire.index("self.isActivatingSearch = false"))
         # V2 guards the in-flight task with both an activation ID and the
         # archive authorization generation. A stale completion must not
         # clear the flag belonging to a newer activation.
@@ -207,6 +215,7 @@ precondition(primaryStringsDictionary(downloaded, languageCode: "fr") == downloa
 '''
     container = read("submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift")
     handler = container[container.index("    private func currentPaneUpdated("):container.index("    public func search(filter:")]
+    picker_input = container[container.index("    private func changePickerInput()"):container.index("    public func pickerPaintedRow(")]
     fixture += '''
 enum ChatListSearchFilterEntry: Equatable { case filter(Int) }
 struct ChatListSearchPaneKey { let filter: Int }
@@ -220,20 +229,28 @@ final class SearchHarness {
     var displaySearchFilters = true
     var transitionFraction: CGFloat = 0
     var events = 0, layouts = 0, moves = 0
+    var pickerInputRevision: UInt64 = 0
+    var pickerInputInvalidated: (() -> Void)?
     func set(_ value: SelectionUpdate) { events += 1 }
     func filterContainerFrame(layout: Int, navigationBarHeight: Int) -> CGRect { .zero }
     func updateFilterContainerNode(size: CGSize, transition: ContainedViewLayoutTransition) { layouts += 1 }
     func updateSwipe(fraction: CGFloat, transition: ContainedViewLayoutTransition) { moves += 1 }
-''' + handler + '''
+''' + picker_input + handler + '''
     func check() {
+        var invalidations = 0
+        pickerInputInvalidated = { invalidations += 1 }
         for step in 1...120 {
             for _ in 0..<2 {
                 currentPaneUpdated(.init(filter: 0), transitionFraction: CGFloat(step) / 120, transition: .immediate)
             }
         }
         precondition(events == 0 && layouts == 0 && moves == 120)
+        precondition(pickerInputRevision == 0 && invalidations == 0)
         currentPaneUpdated(.init(filter: 1), transition: .immediate)
         precondition(events == 1 && layouts == 1 && transitionFraction == 0)
+        precondition(pickerInputRevision == 1 && invalidations == 1)
+        currentPaneUpdated(.init(filter: 1), transition: .immediate)
+        precondition(pickerInputRevision == 1 && invalidations == 1)
     }
 }
 SearchHarness().check()

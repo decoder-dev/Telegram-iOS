@@ -111,8 +111,70 @@ class Backup(unittest.TestCase):
         source = read(BACKUP)
         for key in ['"app": appName', '"version":', '"build":', '"exportedAt":', '"settings": object']:
             self.assertIn(key, source)
-        self.assertIn('for (key, value) in values where known.contains(key) && (includingProtective || !isProtective(key))', source)
+        self.assertIn('known.contains(key) && !isExcluded(key) && (includingProtective || !isProtective(key))', source)
+        self.assertLess(source.index('if let updated = settings(from: merged)'), source.index('var candidate = object'))
         self.assertIn('options: [.prettyPrinted, .sortedKeys]', source)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift toolchain required')
+    def test_local_appearance_backup_canonical_and_explicit(self):
+        # Compile the actual backup implementation with a minimal Codable model mirroring the production
+        # setting's old alias/new canonical serialization. The full model is additionally covered by XCTest.
+        settings = read(SETTINGS)
+        self.assertIn('self.disableCustomBackgrounds = try container.decodeIfPresent(Bool.self, forKey: "localChatAppearanceV1") ?? true', settings)
+        self.assertIn('try container.encode(self.disableCustomBackgrounds, forKey: "disableCustomBackgrounds")', settings)
+        self.assertIn('try container.encode(self.disableCustomBackgrounds, forKey: "localChatAppearanceV1")', settings)
+        with tempfile.TemporaryDirectory() as work:
+            path = pathlib.Path(work)
+            (path / 'Backup.swift').write_text(read(BACKUP).replace('import TelegramUIPreferences\n', ''), encoding='utf-8')
+            (path / 'main.swift').write_text(r'''import Foundation
+struct ForkExtrasSettings: Codable {
+    static var decodeCount = 0
+    var disableCustomBackgrounds: Bool = true
+    var updateCheckAutomatically: Bool = false
+    enum CodingKeys: String, CodingKey {
+        case disableCustomBackgrounds, localChatAppearanceV1, updateCheckAutomatically
+    }
+    init() {}
+    init(from decoder: Decoder) throws {
+        Self.decodeCount += 1
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        disableCustomBackgrounds = try container.decodeIfPresent(Bool.self, forKey: .localChatAppearanceV1) ?? true
+        updateCheckAutomatically = try container.decodeIfPresent(Bool.self, forKey: .updateCheckAutomatically) ?? false
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(disableCustomBackgrounds, forKey: .disableCustomBackgrounds)
+        try container.encode(disableCustomBackgrounds, forKey: .localChatAppearanceV1)
+        try container.encode(updateCheckAutomatically, forKey: .updateCheckAutomatically)
+    }
+}
+let current = ForkExtrasSettings()
+let old = BananaSettingsBackup.apply(["disableCustomBackgrounds": false], to: current)
+precondition(old.disableCustomBackgrounds)
+let values: [String: Any] = ["disableCustomBackgrounds": true, "localChatAppearanceV1": false, "updateCheckAutomatically": true]
+ForkExtrasSettings.decodeCount = 0
+let preview = BananaSettingsBackup.apply(values, to: current)
+precondition(ForkExtrasSettings.decodeCount == 1, "Valid backups should need only one decode")
+precondition(!preview.disableCustomBackgrounds && preview.updateCheckAutomatically)
+precondition(BananaSettingsBackup.changeCount(from: current, to: preview) == 2)
+precondition(BananaSettingsBackup.protectiveChangeCount(from: current, to: preview) == 1)
+let ordinary = BananaSettingsBackup.apply(values, to: current, includingProtective: false)
+precondition(ordinary.disableCustomBackgrounds && ordinary.updateCheckAutomatically)
+let malformed = BananaSettingsBackup.apply(["updateCheckAutomatically": "invalid", "localChatAppearanceV1": false], to: current)
+precondition(!malformed.disableCustomBackgrounds && !malformed.updateCheckAutomatically)
+let confirmed = BananaSettingsBackup.valuesForConfirmedPreview(values, from: current, to: preview)
+precondition(!BananaSettingsBackup.apply(confirmed, to: current).disableCustomBackgrounds)
+let data = BananaSettingsBackup.exportData(preview)!
+let file = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+let encoded = file["settings"] as! [String: Any]
+precondition(encoded["disableCustomBackgrounds"] == nil)
+precondition(encoded["localChatAppearanceV1"] as? Bool == false)
+let imported = BananaSettingsBackup.importedValues(from: data)!
+precondition(!BananaSettingsBackup.apply(imported, to: current).disableCustomBackgrounds)
+print("Canonical appearance, explicit opt-in, export and round trip passed")
+''', encoding='utf-8')
+            subprocess.run(['swiftc', str(path / 'Backup.swift'), str(path / 'main.swift'), '-o', str(path / 'check')], check=True)
+            subprocess.run([str(path / 'check')], check=True)
 
     def test_import_previews_and_applies_through_the_shared_settings(self):
         source = read(ABOUT)

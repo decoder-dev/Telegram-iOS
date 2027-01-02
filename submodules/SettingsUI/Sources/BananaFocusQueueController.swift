@@ -146,7 +146,7 @@ public func bananaFocusQueueController(context: AccountContext, initialFilter: B
         refreshGeneration += 1
         refresh.set(refreshGeneration)
     }, open: { peer in
-        guard snapshotReady, !protectedPeers.contains(peer.id), !ArchiveLockSession.shared.isLockedArchivedPeer(peer.id),
+        guard snapshotReady, !protectedPeers.contains(peer.id), !ArchiveLockSession.shared.isLockedArchivedPeer(peer.id, accountId: context.account.id.int64, accountPeerId: context.account.peerId),
               let nav = navigation?() else { return }
         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: nav, context: context, chatLocation: .peer(peer), keepStack: .always))
     })

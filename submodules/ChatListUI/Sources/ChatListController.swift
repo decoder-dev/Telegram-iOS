@@ -1894,7 +1894,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
 
                 // A locked chat (Saved Messages under its own lock, or an archived chat) gets no long-press preview: the
                 // preview is the chat itself, and a tap already asks for the password.
-                if ArchiveLockSession.shared.isLockedArchivedPeer(peer.peerId) {
+                if ArchiveLockSession.shared.isLockedArchivedPeer(peer.peerId, accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId) {
                     let _ = (strongSelf.context.engine.data.get(
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
                     )
@@ -7655,7 +7655,7 @@ private final class ChatListLocationContext {
         }
         // Scene 12: an open protected Archive offers Lock Now in its bar. Relocking closes the Archive list through
         // `relockedSignal`, as Lock Now in Archive settings does.
-        if case .chatList(.archive) = self.location, !stateAndFilterId.state.editing, ArchiveLockSession.shared.isUnlocked(accountPeerId: self.context.account.peerId), let lockImage = UIImage(systemName: "lock.fill")?.withRenderingMode(.alwaysTemplate) {
+        if case .chatList(.archive) = self.location, !stateAndFilterId.state.editing, ArchiveLockSession.shared.isUnlocked(accountId: self.context.account.id.int64, accountPeerId: self.context.account.peerId), let lockImage = UIImage(systemName: "lock.fill")?.withRenderingMode(.alwaysTemplate) {
             let lockNow: (UIView) -> Void = { _ in
                 ArchiveLockSession.shared.relock()
                 HiddenAccountsSession.shared.relock()

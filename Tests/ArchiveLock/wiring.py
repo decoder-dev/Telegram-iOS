@@ -51,8 +51,8 @@ shared = read("submodules/TelegramUI/Sources/SharedAccountContext.swift")
 switch = shared[shared.index("public func switchToAccount(id: AccountRecordId"):shared.index("private func performSwitchToAccount(")]
 assert "ensureHiddenAccountUnlocked(context: primary, owner: owner" in switch, "A hidden account opens with its owner's password"
 assert "state.revealedOwnerId == ownerId" in switch, "Only the owner's Settings × 10 lets it be opened"
-assert "HiddenAccountsSession.shared.unlock(accountId: id.int64)" in switch
-assert "HiddenAccountsSession.shared.updateOwners(" in shared and ".isPasswordConfigured ? id.int64 : nil" in shared, "Only owners with a password hide anything"
+assert "HiddenAccountsSession.shared.unlock(accountId: id.int64, ownerAccountId: ownerId)" in switch
+assert "HiddenAccountsSession.shared.updateOwners(" in shared and "policy.isPasswordConfigured || policy.pendingCredentialRevision != nil" in shared and "guard let policy = preference.get(ChatArchiveSettings.self) else { return id.int64 }" in shared, "Unknown/pending owner policy must not expose a hidden account"
 assert "HiddenAccountsSession.shared.unlockAccounts(ownerAccountId:" in shared, "Opening the owner's Archive opens what it hides"
 assert "state.isLocked(accountId: primary.account.id.int64)" in shared, "A locked hidden account on screen must be left"
 assert "$0.0.int64 == ownerId" in shared, "Leaving a hidden account goes back to its owner"
@@ -134,7 +134,7 @@ assert "archiveSearchFilteredPeers(context: self.context, peers: peers)" in shar
 assert "externalConfiguration.visiblePeerIds(self.context, ids)" in share_projection and "sharePresentationProjection(peers, identities: identities, visible: visible)" in share_projection, "External Share must project only positively authorized peer aliases"
 share_search = share[share.index("private func peersSignal("):share.index("private func filteredPeers(")]
 assert "searchLocalPeers(" in share_search and "searchRemotePeers(" in share_search and "return self.presentable(peers)" in share_search, "Both Share search paths and the initial chat list must use the single gated projection"
-assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }" in helpers, "The shared filter must use the open-archive policy"
+assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id, accountId: context.account.id.int64) }" in helpers, "The shared filter must use the open-archive policy"
 assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"
 # These lists use the mounted account's current render receipt, not the old password-only
 # boolean plus a sample of the top 100 archived messages.
@@ -238,7 +238,10 @@ print("Archive lock entry points, recovery, biometrics, cooldown clamp, notifica
 
 # 2026-11-06 lock audit: each of these was a way the lock failed on a real device.
 helpers = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
-assert helpers.count("ArchiveLockSession.shared.isBound(accountPeerId: accountPeerId)") >= 2, "Legacy same-account password/Face ID prompt compatibility must remain"
+assert "session.unlockAfterLegacyPrompt(accountId: accountId, accountPeerId: accountPeerId, generation: legacyGeneration)" in helpers, "Legacy foreground prompt must retain the exact login/epoch"
+assert "session.legacyPromptGeneration(accountId: accountId, accountPeerId: accountPeerId) == legacyGeneration" in helpers
+assert helpers.count("bindArchiveLockSession(context: context)") == 0, "Retained helpers must never rebind the active login"
+assert "let domainState, !domainState.isEmpty else" in helpers and "guard domainState == trusted else" in helpers, "Biometric success without trusted enrolment is not proof"
 assert "unlock(accountId: accountId, accountPeerId: accountPeerId, generation: expectedGeneration)" in helpers, "Strict V2 prompt must atomically bind the real login and generation"
 assert "archiveBiometricsInFlight" in helpers, "Face ID must run once at a time per account"
 remove = helpers[helpers.index("public func removeArchivePassword("):]
@@ -249,12 +252,12 @@ change = change[:change.index("\npublic func ")]
 assert "setArchivePassword(context: context, expectedGeneration: generation, unlockSession: false, requiresUnconfigured: false, closeProtectedScreensOnSuccess: true" in change, "Change must use the authenticated durable verifier replacement path without opening the session"
 assert "noteBackupVerifier(preparedVerifier" in helpers[helpers.index("public func setArchivePassword("):helpers.index("private func resetArchivePasswordAfterDeviceOwnerAuth(")], "The shared replacement path must replace the cached backup verifier"
 assert "didPresent" in helpers, "A password alert that UIKit did not show must release its prompt"
-assert "isUnlocked(accountPeerId: context.account.peerId) ? LocalAuth.currentBiometricsDomainState()" in helpers, "Face ID trusts an enrolment only after the password"
+assert "isUnlocked(accountId: context.account.id.int64, accountPeerId: context.account.peerId) ? LocalAuth.currentBiometricsDomainState()" in helpers, "Face ID trusts an enrolment only after the password"
 session = read("submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift")
 assert "return self.savedMessagesLocked" in session, "Saved Messages under its own lock is a locked peer"
 assert 'preconditionFailure("debug tap")' not in chat_list, "Ten taps on Chats must not crash the app"
 peer_preview = chat_list[chat_list.index("case let .peer(peerData):"):]
-assert "isLockedArchivedPeer(peer.peerId)" in peer_preview[:800], "A locked chat gets no long-press preview"
+assert "isLockedArchivedPeer(peer.peerId, accountId: strongSelf.context.account.id.int64, accountPeerId: strongSelf.context.account.peerId)" in peer_preview[:800], "A locked chat gets no long-press preview"
 hashtag = read("submodules/HashtagSearchUI/Sources/HashtagSearchGlobalChatContents.swift")
 assert hashtag.count("archiveLockHidesSearchResult(") == 2, "Hashtag search must not list chats behind the lock"
 peer_info = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift")

@@ -174,41 +174,12 @@ public extension PresentationFontSize {
     }
     
     var itemListBaseFontSize: CGFloat {
-        switch self {
-        case .extraSmall:
-            return 14.0
-        case .small:
-            return 15.0
-        case .medium:
-            return 16.0
-        case .regular:
-            return 17.0
-        case .large:
-            return 19.0
-        case .extraLarge:
-            return 23.0
-        case .extraLargeX2:
-            return 26.0
-        }
+        return self.baseDisplaySize
     }
     
     var itemListBaseLabelFontSize: CGFloat {
-        switch self {
-        case .extraSmall:
-            return 11.0
-        case .small:
-            return 12.0
-        case .medium:
-            return 13.0
-        case .regular:
-            return 14.0
-        case .large:
-            return 16.0
-        case .extraLarge:
-            return 20.0
-        case .extraLargeX2:
-            return 23.0
-        }
+        // Preserve the original hierarchy (every label was body minus three points), including system categories.
+        return self.baseDisplaySize - 3.0
     }
 }
 

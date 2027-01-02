@@ -70,10 +70,14 @@ final class HiddenAccountsTests: XCTestCase {
     func testChangingOwnerRevokesAnEarlierUnlock() {
         let session = HiddenAccountsSession.shared
         session.updateOwners([self.second: self.owner])
-        session.unlock(accountId: self.second)
+        XCTAssertTrue(session.unlock(accountId: self.second, ownerAccountId: self.owner))
         session.updateOwners([self.second: self.other])
+        XCTAssertFalse(session.unlock(accountId: self.second, ownerAccountId: self.owner), "A late success from the previous owner cannot unlock")
+        XCTAssertFalse(session.unlock(accountId: self.third, ownerAccountId: self.owner), "Unknown account receives no grant")
         XCTAssertTrue(session.state.isLocked(accountId: self.second))
         XCTAssertNil(session.state.listing(accountId: self.second))
+        XCTAssertTrue(session.unlock(accountId: self.second, ownerAccountId: self.other))
+        XCTAssertFalse(session.state.isLocked(accountId: self.second))
     }
 
     func testShowingAndHidingAgainRequiresFreshAuthorization() {

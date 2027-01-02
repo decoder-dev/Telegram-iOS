@@ -82,3 +82,11 @@ subprocess.run([sys.executable, str(root / 'Tests/Customization/media_placeholde
 subprocess.run([sys.executable, str(root / "Tests/Customization/profile_saved_scroll.py")], check=True)
 
 subprocess.run([sys.executable, str(root / "Tests/Customization/profile_pop_lifecycle.py")], check=True)
+
+subprocess.run([sys.executable, str(root / "Tests/Customization/story_footer_state.py")], check=True)
+
+subprocess.run([sys.executable, str(root / "Tests/Customization/shared_glass_accessibility.py")], check=True)
+
+subprocess.run([sys.executable, str(root / "Tests/Customization/composer_attachment_control.py")], check=True)
+
+subprocess.run([sys.executable, str(root / "Tests/Customization/dynamic_type_system_sizes.py")], check=True)

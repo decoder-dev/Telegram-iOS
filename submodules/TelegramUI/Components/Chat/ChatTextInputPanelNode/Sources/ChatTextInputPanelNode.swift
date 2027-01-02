@@ -298,6 +298,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     // capsule), not in the text field. See the 3-line capsule geometry in updateLayout.
     private var attachmentAIButton: (button: HighlightTrackingButton, icon: UIImageView)?
     private var attachmentAIUsesAccessibilityFallback = false
+    private var attachmentAllowsSecondaryActions = true
     /// The existing Send/Edit action menu needs an explicit AI editor entry when
     /// the direct-conversation composer cannot fit two full vertical targets.
     public var usesConstrainedAIEditorMenu: Bool {
@@ -2315,15 +2316,29 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         transition.updateAlpha(layer: self.attachmentButtonBackground.layer, alpha: attachmentButtonAlpha)
-        self.attachmentButton.isEnabled = isMediaEnabled && !isRecording
-        self.attachmentButton.accessibilityTraits = (!isSlowmodeActive || isMediaEnabled) ? [.button] : [.button, .notEnabled]
-        // With a recorded voice message under preview the button shows a trash can and deletes the recording.
-        if self.customLeftAction == nil && interfaceState.interfaceState.mediaDraftState != nil {
+        let isDictating = self.dictationStorage?.isDictating ?? false
+        let attachmentControl = ChatInputAttachmentControlPolicy(
+            displayMediaButton: displayMediaButton,
+            isMediaEnabled: isMediaEnabled,
+            isRecording: isRecording,
+            isDictating: isDictating,
+            hasMediaDraft: interfaceState.interfaceState.mediaDraftState != nil,
+            hasCustomLeftAction: self.customLeftAction != nil
+        )
+        self.attachmentButton.isEnabled = attachmentControl.isEnabled
+        self.attachmentButton.isAccessibilityElement = attachmentControl.isVisible
+        self.attachmentButton.accessibilityElementsHidden = !attachmentControl.isVisible
+        self.attachmentButton.accessibilityTraits = attachmentControl.isEnabled ? [.button] : [.button, .notEnabled]
+        if attachmentControl.discardsInput {
             self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_MessageContextDelete
         } else {
             self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_AttachMedia
         }
-        self.attachmentButtonDisabledNode.isHidden = !isSlowmodeActive || isMediaEnabled
+        if self.attachmentAllowsSecondaryActions != attachmentControl.allowsSecondaryActions {
+            self.attachmentAllowsSecondaryActions = attachmentControl.allowsSecondaryActions
+            self.updateDictationAccessibilityAction()
+        }
+        self.attachmentButtonDisabledNode.isHidden = !attachmentControl.isVisible || !isSlowmodeActive || isMediaEnabled
         
         let canBypassRestrictions = canBypassRestrictions(chatPresentationInterfaceState: interfaceState)
         
@@ -2349,7 +2364,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let inputHasActualText = !isRecording && !(self.richTextInputNode?.inputContentIsEmpty ?? true)
         // While dictating the field is a text field with its send button, before any word has come in too.
-        let isDictating = self.dictationStorage?.isDictating ?? false
         let inputHasText = !isRecording && (inputHasActualText || isDictating)
         
         // A drag from the microphone up and to the left turns a voice recording into dictation.
@@ -4960,7 +4974,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateDictationAccessibilityAction() {
-        guard let strings = self.strings else {
+        guard self.attachmentAllowsSecondaryActions, let strings = self.strings else {
             self.attachmentButton.accessibilityCustomActions = nil
             return
         }
@@ -4975,7 +4989,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
 
     @objc private func accessibilityOpenAICompose() -> Bool {
-        guard self.attachmentAIUsesAccessibilityFallback, self.presentationInterfaceState?.usesDirectConversationChrome == true,
+        guard self.attachmentAllowsSecondaryActions, self.attachmentAIUsesAccessibilityFallback, self.presentationInterfaceState?.usesDirectConversationChrome == true,
               self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton,
               self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed == false,
               let interfaceInteraction = self.interfaceInteraction else {
@@ -4986,7 +5000,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
 
     @objc private func accessibilityOpenOfflineDictation() -> Bool {
-        guard let open = self.interfaceInteraction?.openOfflineDictation else {
+        guard self.attachmentAllowsSecondaryActions, let open = self.interfaceInteraction?.openOfflineDictation else {
             return false
         }
         open()
@@ -4994,7 +5008,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
 
     @objc private func attachmentButtonHeld(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else {
+        guard self.attachmentAllowsSecondaryActions, recognizer.state == .began else {
             return
         }
         self.interfaceInteraction?.openOfflineDictation?()

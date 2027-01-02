@@ -63,7 +63,8 @@ enum CallVideoAudioOutputDecision: Equatable, CustomStringConvertible {
 }
 
 extension AudioSessionOutput {
-    /// For log lines: the kind of output, and a port's name and type.
+    /// For diagnostics only: a bounded route category, never a user-supplied
+    /// Bluetooth device name or device UID. The audio menu still uses the name.
     var callLogDescription: String {
         switch self {
         case .builtin:
@@ -73,7 +74,14 @@ extension AudioSessionOutput {
         case .headphones:
             return "headphones"
         case let .port(port):
-            return "port(\(port.name), \(port.type))"
+            switch port.type {
+            case .generic:
+                return "port(generic)"
+            case .bluetooth:
+                return "port(bluetooth)"
+            case .wired:
+                return "port(wired)"
+            }
         }
     }
 }

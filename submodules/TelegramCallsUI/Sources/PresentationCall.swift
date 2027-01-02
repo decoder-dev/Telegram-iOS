@@ -836,7 +836,8 @@ public final class PresentationCallImpl: PresentationCall {
                                             }*/
                                         }
                                     } else {
-                                        Logger.shared.log("PresentationCall", "reportIncomingCall error \(error)")
+                                        // NSError's description/userInfo may contain call or device identifiers.
+                                        Logger.shared.log("PresentationCall", "reportIncomingCall failed: code=\(error.code)")
                                         Queue.mainQueue().async {
                                             if let strongSelf = self {
                                                 strongSelf.callSessionManager.drop(internalId: strongSelf.internalId, reason: .hangUp, debugLog: .single(nil))
@@ -1332,7 +1333,7 @@ public final class PresentationCallImpl: PresentationCall {
                                     }
                                     let context = self.context
                                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                    let russian = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+                                    let russian = ForkPresentationLanguage.prefersRussianStrings
                                     let text = russian
                                         ? "Этот звонок не поддерживает выбранный защищённый прокси. Звонок завершён, чтобы не передавать данные в обход прокси."
                                         : "This call does not support the selected protected proxy. The call ended to prevent traffic from bypassing the proxy."

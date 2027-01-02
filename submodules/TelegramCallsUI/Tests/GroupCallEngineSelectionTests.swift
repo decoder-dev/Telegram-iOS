@@ -67,4 +67,13 @@ final class GroupCallEngineSelectionTests: XCTestCase {
         XCTAssertFalse(GroupCallEngineSelection.appConfigSwitchIsOn(nil))
         XCTAssertFalse(GroupCallEngineSelection.appConfigSwitchIsOn("1"))
     }
+
+    func testInvalidOutgoingBitrateUsesEngineDefault() {
+        XCTAssertEqual(GroupCallEngineSelection.outgoingAudioBitrateKbit(40.0), 40)
+        XCTAssertEqual(GroupCallEngineSelection.outgoingAudioBitrateKbit(40.9), 40)
+        let invalid: [Any?] = [nil, "40", true, 0.0, -1.0, 0.01, Double.nan, Double.infinity, -Double.infinity, Double(Int32.max), 1.0e99]
+        for value in invalid {
+            XCTAssertNil(GroupCallEngineSelection.outgoingAudioBitrateKbit(value))
+        }
+    }
 }

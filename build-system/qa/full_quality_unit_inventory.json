@@ -45,13 +45,15 @@
       },
       {
         "path": "submodules/TelegramPresentationData/Tests/SystemTextSizeTests.swift",
-        "sha256": "16483318b8c8cf31ac8b3372380ca9bdcc83f4b8d3bf3fd78cd886e396f24879",
+        "sha256": "a2cf3311eac4ba584e30fe0bd3d7e17a8ce06b91a74371013f0f16e2733738de",
         "methods": [
+          "SystemTextSizeTests/testEverySystemContentSizeCategoryKeepsItsBodyPointSize",
+          "SystemTextSizeTests/testManualFontSettingsKeepTheirSevenPersistedValues",
           "SystemTextSizeTests/testFontChangesAreDeliveredAndStopAfterDisposal"
         ]
       }
     ],
-    "method_count": 30
+    "method_count": 32
   },
   "//submodules/TelegramCallsUI:TelegramCallsUITests": {
     "build_sha256": "1f4c59f1c7c3be2bbefb3b338d42297ffaab2e963b489c4649e969a23f791102",
@@ -126,7 +128,7 @@
       },
       {
         "path": "submodules/TelegramCallsUI/Tests/CallVideoAudioOutputTests.swift",
-        "sha256": "21d822b54de45ed123c193e738301e18df004ce8d1642ca6c2560c89bd391057",
+        "sha256": "3500076c765c81b47f0058e3176130253a14bb79075d8eb89328438451438cd4",
         "methods": [
           "CallVideoAudioOutputTests/testVideoMovesTheReceiverToTheSpeaker",
           "CallVideoAudioOutputTests/testWithoutVideoTheReceiverStays",
@@ -138,7 +140,8 @@
           "CallVideoAudioOutputTests/testUSBHeadphonesWithoutMicrophoneStay",
           "CallVideoAudioOutputTests/testChoosingEarPodsFromTheSpeakerStays",
           "CallVideoAudioOutputTests/testAirPodsStay",
-          "CallVideoAudioOutputTests/testCarPlayStays"
+          "CallVideoAudioOutputTests/testCarPlayStays",
+          "CallVideoAudioOutputTests/testDiagnosticRouteRedactsNamesAndIdentifiers"
         ]
       },
       {
@@ -224,7 +227,7 @@
       },
       {
         "path": "submodules/TelegramCallsUI/Tests/GroupCallEngineSelectionTests.swift",
-        "sha256": "bbb845bb3235bbba68f5894f6d96cd4bb92db746f4501975281e874841298904",
+        "sha256": "631736b830cb3283883b81aa9456df97331a3c23b849ddb820e0160d3c7312d2",
         "methods": [
           "GroupCallEngineSelectionTests/testDefaultIsReference",
           "GroupCallEngineSelectionTests/testAppConfigKillswitchSelectsCustom",
@@ -234,7 +237,8 @@
           "GroupCallEngineSelectionTests/testReplayKitShareStaysCustom",
           "GroupCallEngineSelectionTests/testTheAv1DebugSwitchReachesOnlyTheInAppShare",
           "GroupCallEngineSelectionTests/testAStreamNeverSendsAv1",
-          "GroupCallEngineSelectionTests/testTheAppConfigSwitchTakesANumberOrABool"
+          "GroupCallEngineSelectionTests/testTheAppConfigSwitchTakesANumberOrABool",
+          "GroupCallEngineSelectionTests/testInvalidOutgoingBitrateUsesEngineDefault"
         ]
       },
       {
@@ -561,7 +565,7 @@
         ]
       }
     ],
-    "method_count": 276
+    "method_count": 278
   },
   "//submodules/TelegramVoip:TelegramVoipTests": {
     "build_sha256": "9a5d9f2ea83b0827228e755b68e5f36a06232bd0baa8c87af4213e878941d25d",
@@ -665,11 +669,13 @@
     "files": [
       {
         "path": "submodules/SettingsUI/Tests/BananaSettingsBackupImportTests.swift",
-        "sha256": "8874e08b5312d804cfd93f5fef7882638d9b596def5eaf6271c8be470097ed26",
+        "sha256": "9ed6060330424a9414c2a2bf2bd99462c43829c6d4ba9791a2419505ed1b7a0b",
         "methods": [
           "BananaSettingsBackupImportTests/testOrdinaryImportKeepsProtectionChangedAfterPreview",
           "BananaSettingsBackupImportTests/testExplicitConfirmationChangesOnlyProtectionThatDifferedInPreview",
-          "BananaSettingsBackupImportTests/testReaderAcceptsShortReadsAndExactEOFButNeverAByteOverLimit"
+          "BananaSettingsBackupImportTests/testReaderAcceptsShortReadsAndExactEOFButNeverAByteOverLimit",
+          "BananaSettingsBackupImportTests/testLocalAppearanceBackupUsesOnlyCanonicalKeyAndCountsOneChoice",
+          "BananaSettingsBackupImportTests/testLocalAppearanceCannotBeChangedByOrdinaryImport"
         ]
       },
       {
@@ -738,7 +744,7 @@
         ]
       }
     ],
-    "method_count": 38
+    "method_count": 40
   },
   "//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests": {
     "build_sha256": "5404b67a700cffb740dc8f310bf91bb43924ba43c75cac539646050add5ca9f0",
@@ -751,6 +757,16 @@
           "BotStartButtonTests/testAnUnblockedBotWithMessagesShowsTheInput",
           "BotStartButtonTests/testABotWithNoMessagesShowsStartOutsideAThread",
           "BotStartButtonTests/testScheduledMessagesAndOtherPeersNeverShowStart"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatInputAttachmentControlPolicyTests.swift",
+        "sha256": "f37183feb018e7ad8619bba955149675b7ce804dadc53f88c3b3f01231f72c32",
+        "methods": [
+          "ChatInputAttachmentControlPolicyTests/testPaperclipOffersSecondaryActions",
+          "ChatInputAttachmentControlPolicyTests/testDictationDiscardCannotOfferNewDictationOrAIAction",
+          "ChatInputAttachmentControlPolicyTests/testDraftDiscardAndCustomLeftActionRemainDistinct",
+          "ChatInputAttachmentControlPolicyTests/testHiddenRecordingAndDisabledControlsHaveNoSecondaryActions"
         ]
       },
       {
@@ -879,12 +895,13 @@
       },
       {
         "path": "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Tests/ChatTextInputFontMetricsTests.swift",
-        "sha256": "235d8d37b8854c919d60b6f6e3044cb4a490a9872166fa8bbb9e31103e0d900f",
+        "sha256": "2ef3e768da7bf144044de0247ee447a5c5332c87bcac51443763472e6193865b",
         "methods": [
           "ChatTextInputFontMetricsTests/testHeightBudgetForLargeTextAndLandscapeKeyboard",
           "ChatTextInputFontMetricsTests/testBaseFontSizeFollowsTextSizeAtEveryStep",
           "ChatTextInputFontMetricsTests/testMinHeightIsTheSettledHeightOfAnEmptyField",
-          "ChatTextInputFontMetricsTests/testRegularStepIsTheCapsule"
+          "ChatTextInputFontMetricsTests/testRegularStepIsTheCapsule",
+          "ChatTextInputFontMetricsTests/testAccessibilityCapsuleAdmitsACompleteFirstLine"
         ]
       },
       {
@@ -962,7 +979,7 @@
         ]
       }
     ],
-    "method_count": 128
+    "method_count": 133
   },
   "//Telegram:IntentsExtensionTests": {
     "build_sha256": "af7a4928b43de5973eebbaeb5268ab01bf0fc59ee7a9d61422d0e7c97c8ad530",
@@ -1353,5 +1370,293 @@
       "kind": "xctest-class",
       "name": "StandaloneSendBatchesTests"
     }
+  },
+  "//submodules/ComponentFlow:ComponentFlowTests": {
+    "build_sha256": "df42144efbd4c89b1ee3d9863627c0375fd56546f2b08468d184accfa3f85f29",
+    "files": [
+      {
+        "path": "submodules/ComponentFlow/Tests/ComponentAccessibilityListTests.swift",
+        "sha256": "6095ccd67616225b260fd2e587ce0dd6529206dab704528d6cd450be010c09ae",
+        "methods": [
+          "ComponentAccessibilityListTests/testActionRowIsSingleButtonElement",
+          "ComponentAccessibilityListTests/testSwitchRowValueAndActivate",
+          "ComponentAccessibilityListTests/testRowDescriptionFollowsUpdates",
+          "ComponentAccessibilityListTests/testSectionHeaderTrait",
+          "ComponentAccessibilityListTests/testPreIOS17SwitchValueUsesLocalizedStrings"
+        ]
+      },
+      {
+        "path": "submodules/ComponentFlow/Tests/ComponentAccessibilityTests.swift",
+        "sha256": "10ceb77cc4e3db45c50ebcb8fa8d999387e9e236aa91c718178c5ddf508ea6e2",
+        "methods": [
+          "ComponentAccessibilityTests/testButtonAppliesLabelAndButtonTrait",
+          "ComponentAccessibilityTests/testDisabledButtonHasNotEnabledTrait",
+          "ComponentAccessibilityTests/testHiddenAccessibilityRemovesElement",
+          "ComponentAccessibilityTests/testButtonComponentDerivesLabelFromTitle",
+          "ComponentAccessibilityTests/testLabelledButtonHidesInnerTextElements",
+          "ComponentAccessibilityTests/testMarkdownTitleDoesNotLeakMarkup",
+          "ComponentAccessibilityTests/testCallSiteLabelSurvivesUpdateWithNilAccessibility",
+          "ComponentAccessibilityTests/testGlassBarButtonAccessibilityActivate",
+          "ComponentAccessibilityTests/testGlassBarButtonDisablesEveryActivationPathAndRestoresOnReuse",
+          "ComponentAccessibilityTests/testButtonWithoutLabelReadsItsText",
+          "ComponentAccessibilityTests/testButtonComponentDerivesLabelThroughStacks"
+        ]
+      },
+      {
+        "path": "submodules/ComponentFlow/Tests/TextComponentAccessibilityTests.swift",
+        "sha256": "d7cf2521abc01b3ae74d05ee4befa95b1d1a01425fd172c5840c6010dce2c0fd",
+        "methods": [
+          "TextComponentAccessibilityTests/testMultilineTextIsStaticTextReadingItsText",
+          "TextComponentAccessibilityTests/testPlainTextComponentIsStaticText",
+          "TextComponentAccessibilityTests/testEmptyOrHiddenTextIsNotAnElement",
+          "TextComponentAccessibilityTests/testCallSiteSettingsWin",
+          "TextComponentAccessibilityTests/testBalancedTextIsStaticText",
+          "TextComponentAccessibilityTests/testStaticTextElementsAreTextNotControlsInDisplayedContent",
+          "TextComponentAccessibilityTests/testControlDeclaredAsTextIsTextInDisplayedContent",
+          "TextComponentAccessibilityTests/testStandardGlyphBarButtonReadsItsName",
+          "TextComponentAccessibilityTests/testTextBesideAnAreaSpeakingItIsSilent",
+          "TextComponentAccessibilityTests/testTextInsideALabelledContainerIsSilent",
+          "TextComponentAccessibilityTests/testTextInsideAnElementIsSilent",
+          "TextComponentAccessibilityTests/testShortTextInsideALongerWordIsNotSilenced",
+          "TextComponentAccessibilityTests/testOverlappingCopiesDoNotSilenceEachOther",
+          "TextComponentAccessibilityTests/testAttachmentsAreNotRead"
+        ]
+      },
+      {
+        "path": "submodules/ComponentFlow/Tests/TextNodeTintTests.swift",
+        "sha256": "d72d34e95a19a85578c78dbe91fdad853698baf3938a725fd568d197004050db",
+        "methods": [
+          "TextNodeTintTests/testAFreshLayersMultiplyColourIsOpaqueWhite",
+          "TextNodeTintTests/testWhiteTextKeepsTheColourAsTheTint",
+          "TextNodeTintTests/testWhiteTextLeavesATextWithoutAColour",
+          "TextNodeTintTests/testWhiteTextLeavesATextInSeveralColours",
+          "TextNodeTintTests/testWhiteTextKeepsACustomEmojisColour",
+          "TextNodeTintTests/testTheTwinsArgumentsHaveNoDecorations",
+          "TextNodeTintTests/testWhiteTextOffLeavesTheText",
+          "TextNodeTintTests/testEnabledDrawsTheTextWithoutEmojiTintedAndTheTwinAbove",
+          "TextNodeTintTests/testATwinNoLongerNeededLeaves",
+          "TextNodeTintTests/testTheFirstTintIsImmediateAndALaterOneAnimates",
+          "TextNodeTintTests/testNoTintClearsTheTint",
+          "TextNodeTintTests/testOffAfterOnPutsTheNodeBack",
+          "TextNodeTintTests/testOffLeavesANodeItNeverTinted"
+        ]
+      }
+    ],
+    "method_count": 43
+  },
+  "//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests": {
+    "build_sha256": "42d396a247fffcee03e59075aaacf9663bd41a49d30b7e5ecf9159416faf0813",
+    "files": [
+      {
+        "path": "submodules/TelegramUI/Components/GlassBackgroundComponent/Tests/GlassAccessibilityElementsTests.swift",
+        "sha256": "1f1decfa100a9c42d656ff1c827916239cbe2a9d150d26142bf8c608a5380cb7",
+        "methods": [
+          "GlassAccessibilityElementsTests/testContainerListsOnlyShownContentInReadingOrder",
+          "GlassAccessibilityElementsTests/testViewsOnOneLineReadLeftToRightWhateverTheirHeight",
+          "GlassAccessibilityElementsTests/testContainerUsesRightToLeftOrderWithinRowsOnly",
+          "GlassAccessibilityElementsTests/testBackgroundUsesEffectiveRightToLeftDirection",
+          "GlassAccessibilityElementsTests/testEffectivelyInvisibleGlassDoesNotInterceptTouches",
+          "GlassAccessibilityElementsTests/testStackedLinesInOneRowReadFromTheTop",
+          "GlassAccessibilityElementsTests/testZeroSizeContainerIsKeptForItsChildren",
+          "GlassAccessibilityElementsTests/testBackgroundViewListsContentAndOwnSubviewsButNotItsLayers",
+          "GlassAccessibilityElementsTests/testGlassThatDoesNotOptInKeepsUIKitsOwnWalk"
+        ]
+      },
+      {
+        "path": "submodules/TelegramUI/Components/GlassBackgroundComponent/Tests/GlassLegacyShadowTests.swift",
+        "sha256": "8b0a3db622edb89f872b78563f00e03633db891a9594b5a2b8fb00ffbdbc993d",
+        "methods": [
+          "GlassLegacyShadowTests/testTintVariantAndVisibilityKeepTheShadowImage",
+          "GlassLegacyShadowTests/testShapeChangeRedrawsTheShadowImage"
+        ]
+      }
+    ],
+    "method_count": 11
+  },
+  "//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests": {
+    "build_sha256": "08f3a9f2d30729619a9661cea251e3822725aada2b893eb259b4bee03c692978",
+    "files": [
+      {
+        "path": "submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent/Tests/StoryFooterCountSegmentTests.swift",
+        "sha256": "e1edebc68e795e1f74d32bb68d7597c8f6a3da5afd0ddaa66fbc0085a240c38c",
+        "methods": [
+          "StoryFooterCountSegmentTests/testSmallCountsReadInFull",
+          "StoryFooterCountSegmentTests/testThousandsAreCompact",
+          "StoryFooterCountSegmentTests/testMillionsAreCompact",
+          "StoryFooterCountSegmentTests/testCompactCountsRespectResolvedFontSize",
+          "StoryFooterCountSegmentTests/testChannelViewCounterRemainsAccessibleWithoutTextSuffix"
+        ]
+      }
+    ],
+    "method_count": 5
+  },
+  "//submodules/TelegramAudio:TelegramAudioTests": {
+    "build_sha256": "6f5d9fec6bb17254feeb7ce7b1d516ea5666b7adcd2612dd56eafde51fcaab69",
+    "files": [
+      {
+        "path": "submodules/TelegramAudio/Tests/AudioSessionOutputStateDescriptionTests.swift",
+        "sha256": "e06af8a32650bbfaba1a674aadab9cccb79d353f0408f9087083f76c7e95220e",
+        "methods": [
+          "AudioSessionOutputStateDescriptionTests/testAVoiceChatOnWiredHeadphones",
+          "AudioSessionOutputStateDescriptionTests/testSeveralOutputsAndNone",
+          "AudioSessionOutputStateDescriptionTests/testRouteChangeReasons",
+          "AudioSessionOutputStateDescriptionTests/testOutputDiagnosticDoesNotRevealAccessoryNameOrUID"
+        ]
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/AudioSessionOutputsTests.swift",
+        "sha256": "bed2265ffd394c4b9bd3ce9ef2571fb18c79b30363a38ed1fac6f253a435efb3",
+        "methods": [
+          "AudioSessionOutputsTests/testIPadWithEarPodsIsOneHeadphonesRoute",
+          "AudioSessionOutputsTests/testIPadWithUSBCEarPodsIsOneHeadphonesRoute",
+          "AudioSessionOutputsTests/testIPadWithEarPodsOnItsSpeakerTogglesBackToHeadphones",
+          "AudioSessionOutputsTests/testIPadWithEarPodsAndBuiltInMicPinnedOffersTheHeadsetMicrophone",
+          "AudioSessionOutputsTests/testWiredHeadphonesWithoutMicrophoneAreCurrent",
+          "AudioSessionOutputsTests/testUSBMicrophoneNextToWiredHeadphonesIsPartOfHeadphones",
+          "AudioSessionOutputsTests/testUSBHeadphonesWithoutMicrophoneAreCurrent",
+          "AudioSessionOutputsTests/testUSBCEarPodsAsAUSBDeviceAreOneHeadphonesRoute",
+          "AudioSessionOutputsTests/testIPhoneWithEarPodsIsOneHeadphonesRoute",
+          "AudioSessionOutputsTests/testIPhoneWithEarPodsOnSpeakerOffersHeadphones",
+          "AudioSessionOutputsTests/testWiredHeadsetIsOfferedByItsMicrophoneWhileAirPodsAreCurrent",
+          "AudioSessionOutputsTests/testWiredHeadsetIsOfferedByItsMicrophoneWhileABluetoothSpeakerIsCurrent",
+          "AudioSessionOutputsTests/testUSBCEarPodsMicrophoneIsAPortWhileTheSpeakerIsCurrent",
+          "AudioSessionOutputsTests/testIPhoneWithEarPodsAndBuiltInMicPinnedOffersTheHeadsetMicrophone",
+          "AudioSessionOutputsTests/testEarPodsCurrentWithAirPodsAvailable",
+          "AudioSessionOutputsTests/testAirPodsAreABluetoothPort",
+          "AudioSessionOutputsTests/testAirPodsOnIPadAreABluetoothPort",
+          "AudioSessionOutputsTests/testBluetoothSpeakerWithoutMicrophone",
+          "AudioSessionOutputsTests/testBluetoothHandsFreeCarKitIsABluetoothPort",
+          "AudioSessionOutputsTests/testCarPlayIsAGenericPort",
+          "AudioSessionOutputsTests/testIPhoneReceiver",
+          "AudioSessionOutputsTests/testIPhoneSpeaker",
+          "AudioSessionOutputsTests/testIPadBuiltInOnly",
+          "AudioSessionOutputsTests/testUSBMicrophoneWithoutHeadphonesStaysAPort",
+          "AudioSessionOutputsTests/testNoAvailableInputsOffersNothing",
+          "AudioSessionOutputsTests/testSelectingHeadphonesPinsTheEarPodsMicrophone",
+          "AudioSessionOutputsTests/testSelectingHeadphonesFromTheSpeakerPinsTheWiredHeadset",
+          "AudioSessionOutputsTests/testHeadphonesWhileABluetoothDeviceIsCurrentPinsNothing",
+          "AudioSessionOutputsTests/testSelectingHeadphonesWithoutAHeadsetMicrophonePinsNothing"
+        ]
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/ConcurrentManagedAudioSessionTests.swift",
+        "sha256": "94690963f304497853dcfdbddccaffbc49365a85fb855498ea9774d2652530de",
+        "methods": [
+          "ConcurrentManagedAudioSessionTests/testPlayerJoinsACallWithoutTouchingTheCallsSession",
+          "ConcurrentManagedAudioSessionTests/testPlaybackDoesNotStopARecording",
+          "ConcurrentManagedAudioSessionTests/testMixingRecordingDoesNotBouncePlayback",
+          "ConcurrentManagedAudioSessionTests/testMixableSoundDoesNotDisplaceAnyone",
+          "ConcurrentManagedAudioSessionTests/testANewForegroundPlayerSuspendsThePreviousOneUntilItGoes",
+          "ConcurrentManagedAudioSessionTests/testARecorderWaitsBehindACall",
+          "ConcurrentManagedAudioSessionTests/testASecondCallWaitsForTheFirstHolderToGo",
+          "ConcurrentManagedAudioSessionTests/testACallSuspendsPlaybackAndRecording",
+          "ConcurrentManagedAudioSessionTests/testPauseMusicWhileRecordingStillPausesInAppPlayback",
+          "ConcurrentManagedAudioSessionTests/testInterruptionDeactivatesEveryoneButTheCall",
+          "ConcurrentManagedAudioSessionTests/testRelaxingAfterTheRecorderLeavesHappensInPlaceAndReappliesTheRoute",
+          "ConcurrentManagedAudioSessionTests/testMixableSetupBouncesOnlyWhenItIsAlone",
+          "ConcurrentManagedAudioSessionTests/testTighteningMixabilityReassertsActivation",
+          "ConcurrentManagedAudioSessionTests/testSessionIsReleasedWithNotifyOthersWhenTheLastHolderGoes",
+          "ConcurrentManagedAudioSessionTests/testSessionKeepsItsGraceAfterARecorderLeftBeforeTheLastPlayer",
+          "ConcurrentManagedAudioSessionTests/testPlaybackIsReportedActiveUnderCallKit",
+          "ConcurrentManagedAudioSessionTests/testNobodyWritesTheSessionWhileCallKitOwnsIt",
+          "ConcurrentManagedAudioSessionTests/testMediaWaitsUntilCallKitActivatesTheCallsSession",
+          "ConcurrentManagedAudioSessionTests/testMediaWaitsUntilACallWithoutCallKitHasSetUpItsSession",
+          "ConcurrentManagedAudioSessionTests/testConfigurationIsRewrittenAfterACallKitCall",
+          "ConcurrentManagedAudioSessionTests/testSessionIsReleasedAfterACallKitCallThatNeverWroteIt",
+          "ConcurrentManagedAudioSessionTests/testOptedInPlayerIsRestartedNotDeactivatedWhenCallKitCallEnds",
+          "ConcurrentManagedAudioSessionTests/testRestartWaitsForTheCallsHolderWhenCallKitDeactivatesFirst",
+          "ConcurrentManagedAudioSessionTests/testNextCallSuspendsAPlayerWaitingForItsRestart",
+          "ConcurrentManagedAudioSessionTests/testNextCallSuspendsAPlayerRestartedBeforeTheFirstCallsHolderWent",
+          "ConcurrentManagedAudioSessionTests/testANewerForegroundPlayerSuspendsAPlayerWaitingForItsRestart",
+          "ConcurrentManagedAudioSessionTests/testRestartWhoseActivationFailsPausesThePlayer",
+          "ConcurrentManagedAudioSessionTests/testInterruptionCancelsAPendingRestart",
+          "ConcurrentManagedAudioSessionTests/testReleasedPlayerIsNotRestarted",
+          "ConcurrentManagedAudioSessionTests/testSessionIsNotReleasedWhileCallKitStillOwnsIt",
+          "ConcurrentManagedAudioSessionTests/testMediaServicesResetUnderCallKitDoesNotRewriteTheCallsSession",
+          "ConcurrentManagedAudioSessionTests/testVoiceRecorderRecordsDuringACall",
+          "ConcurrentManagedAudioSessionTests/testVideoMessageRecorderStillWaitsBehindACall",
+          "ConcurrentManagedAudioSessionTests/testRecordingDuringCallSignal",
+          "ConcurrentManagedAudioSessionTests/testRecordingDuringCallTurnsFalseWhenTheCallEnds",
+          "ConcurrentManagedAudioSessionTests/testOnlyTheConcurrentSessionAdmitsVoiceMessagesDuringCalls",
+          "ConcurrentManagedAudioSessionTests/testStackSessionNeverReportsRecordingDuringCall",
+          "ConcurrentManagedAudioSessionTests/testRouteOwnerIsTheCallsOutputModeNotThePlayers"
+        ]
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/ManagedAudioSessionHolderPolicyTests.swift",
+        "sha256": "27b618f2b9394bbd72aa0f050a927fe9f74b7622f3d77a81d3fd45a90ea67ccd",
+        "methods": [
+          "ManagedAudioSessionHolderPolicyTests/testMixingRecordingTemporarilyDisplacesPlayback",
+          "ManagedAudioSessionHolderPolicyTests/testMixingRecordingNeverDisplacesAnActiveCall"
+        ]
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/ManagedAudioSessionTypeTests.swift",
+        "sha256": "ed6c716961642509bf8215324ce0cd7d76fda908a77cca7a7a44b9bd8f1b3edf",
+        "methods": [
+          "ManagedAudioSessionTypeTests/testVoiceMessageRecordingPausesOtherAudioWhenToggleIsOn",
+          "ManagedAudioSessionTypeTests/testVoiceMessageRecordingMixesWithOtherAudioWhenToggleIsOff",
+          "ManagedAudioSessionTypeTests/testVoiceMessageRecordingKeepsSpeakerForToneRegardlessOfToggle"
+        ]
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/RecordingAudioSessionBackend.swift",
+        "sha256": "7bd9586150cf23f94d35092794e7075cbdf4f1d54d3c958c79cf1f6a11d418a2",
+        "methods": []
+      },
+      {
+        "path": "submodules/TelegramAudio/Tests/SynchronousDeactivationTests.swift",
+        "sha256": "36a5538abea8b8d49592189ac56efab4eaba196f407d422a2562b99d64740ecb",
+        "methods": [
+          "SynchronousDeactivationTests/testConcurrentSession",
+          "SynchronousDeactivationTests/testStackSession"
+        ]
+      }
+    ],
+    "method_count": 78
+  },
+  "//submodules/ItemListUI:SettingsRowLayoutTests": {
+    "build_sha256": "082b47435b1a061f8cfd696499e19f4d2ee4d2480cee880c24bbfc3633f55fcc",
+    "files": [
+      {
+        "path": "submodules/ItemListUI/Tests/ButtonAccessibilityTests.swift",
+        "sha256": "99f485bbea19113e95f8c48c069a37d70676ff47b0fba02e8141090cffaf5a04",
+        "methods": [
+          "ButtonAccessibilityTests/testAdaptiveHeightFitsTextAndKeepsTheConfiguredMinimum",
+          "ButtonAccessibilityTests/testLabelsAndDisabledActionsFollowTheCurrentState"
+        ]
+      },
+      {
+        "path": "submodules/ItemListUI/Tests/ChoiceRowLayoutTests.swift",
+        "sha256": "f5967c128cd3fce6d48d77885ac53f842a87689503585d1c57781fb412a9dbeb",
+        "methods": [
+          "ChoiceRowLayoutTests/testLongActionWrapsWithinBothSafeInsets",
+          "ChoiceRowLayoutTests/testDisabledActionBlocksVoiceOverAndLongPressAfterReuse",
+          "ChoiceRowLayoutTests/testChoiceWrapsAndAnnouncesSubtitleAndSelection",
+          "ChoiceRowLayoutTests/testDisabledChoiceCannotActivateThroughVoiceOver"
+        ]
+      },
+      {
+        "path": "submodules/ItemListUI/Tests/InputRowLayoutTests.swift",
+        "sha256": "0cea221655c74f0d049e12c469b0fa32c479203eced6a5ed15ac041e96d85896",
+        "methods": [
+          "InputRowLayoutTests/testLargeLabelsStackAndSuffixesDoNotCoverTheField",
+          "InputRowLayoutTests/testUsernamePrefixStaysBesideTheFieldAndFontsUpdateOnReuse",
+          "InputRowLayoutTests/testClearReflectsActualTextAndCannotEditADisabledRow",
+          "InputRowLayoutTests/testProcessedPasteUsesUTF16ForReplacementAndCaret"
+        ]
+      },
+      {
+        "path": "submodules/ItemListUI/Tests/SettingsRowLayoutTests.swift",
+        "sha256": "d1d41a0ea1bba5847d596e121c14a060f379138eaa6618e91043bef75a988f42",
+        "methods": [
+          "SettingsRowLayoutTests/testRegularRowsKeepTheirTrailingValue",
+          "SettingsRowLayoutTests/testLargeTextKeepsTitlesAndValuesOnSeparateLines",
+          "SettingsRowLayoutTests/testLargeTextDoesNotMoveBadgesUnderTheTitle",
+          "SettingsRowLayoutTests/testMaximumAccessibilityTextKeepsFullTitlesAndValuesReachable"
+        ]
+      }
+    ],
+    "method_count": 14
   }
 }

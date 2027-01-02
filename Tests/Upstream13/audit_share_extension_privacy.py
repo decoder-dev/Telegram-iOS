@@ -144,9 +144,9 @@ class SharePrivacyWiring(unittest.TestCase):
         self.assertIn('storyGeneration(metadataPath: rootPath + "/accounts-metadata") == epoch',story)
         self.assertIn('storyGeneration(metadataPath: rootPath + "/accounts-metadata") == epoch',ext)
         revoke = load("submodules/Postbox/Sources/SharePresentationBoundary.swift").split("public static func invalidate() {",1)[1].split("public final class Observation",1)[0]
-        self.assertEqual(revoke.count("notify_post(notification)"),2)
-        self.assertLess(revoke.index("notify_post(notification)"),revoke.index("removeItem"))
-        self.assertLess(revoke.index("removeItem"),revoke.rindex("notify_post(notification)"))
+        self.assertEqual(revoke.count("PBShareNotifyPost(notification)"),2)
+        self.assertLess(revoke.index("PBShareNotifyPost(notification)"),revoke.index("removeItem"))
+        self.assertLess(revoke.index("removeItem"),revoke.rindex("PBShareNotifyPost(notification)"))
         self.assertIn("root.proceedWithExternalShareStory(owner: context",story)
         self.assertIn("shareArchiveCandidateIds(transaction: tx",story)
         receiver = load("submodules/TelegramUI/Sources/TelegramRootController.swift")

@@ -154,7 +154,11 @@ enum ArchivePasswordKeychain {
     static var cooldown: Double = 0
     static var failures = 0
     static func remainingCooldown(peerId: Int64) -> Double { cooldown }
-    static func matchesPassword(_ value: String, peerId: Int64) -> Bool { value == stored || value == backup }
+    static var matchCalls = 0
+    static func matchesPassword(_ value: String, peerId: Int64) -> Bool {
+        matchCalls += 1
+        return value == stored || value == backup
+    }
     static func clearFailureState(peerId: Int64) { failures = 0 }
     static func recordFailure(peerId: Int64) { failures += 1 }
     static func failureCount(peerId: Int64) -> Int { failures }

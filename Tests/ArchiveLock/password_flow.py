@@ -126,6 +126,35 @@ precondition(!ArchivePasswordKeychain.matchesPassword("password", peerId: 1))
 precondition(presented.isEmpty && activePasswordPrompts.isEmpty)
 print("Owner reset: rejected/stale authentication, cancellation, persistence failure/retry and replacement: passed")
 
+// Admission is asynchronous and must precede any Keychain checker (which
+// can restore a backup verifier). Stale/cancelled results do not get a retry.
+var admissionCallbacks: [(Bool) -> Void] = []
+var admittedSuccesses = 0
+var admittedCancels = 0
+func beginAdmissionScreen() -> ArchiveUnlockScreen {
+    presentArchivePasswordAlert(context: context, title: "Unlock", message: nil, confirmTitle: "Unlock", verifyPassword: true,
+        onSuccess: { admittedSuccesses += 1 }, onCancel: { admittedCancels += 1 }, fullScreenSubject: .archive,
+        passwordVerificationAdmission: { answer in admissionCallbacks.append(answer) })
+    return presentedScreens.last!
+}
+let initialMatchCount = ArchivePasswordKeychain.matchCalls
+let rejectedScreen = beginAdmissionScreen()
+rejectedScreen.submit?("new-password"); rejectedScreen.submit?("new-password")
+precondition(admissionCallbacks.count == 1 && ArchivePasswordKeychain.matchCalls == initialMatchCount, "No duplicate or premature credential check")
+admissionCallbacks.removeFirst()(false)
+precondition(rejectedScreen.closed && admittedCancels == 1 && admittedSuccesses == 0)
+precondition(ArchivePasswordKeychain.matchCalls == initialMatchCount && activePasswordPrompts.isEmpty)
+let cancelledScreen = beginAdmissionScreen()
+cancelledScreen.submit?("new-password"); cancelledScreen.userClosed()
+admissionCallbacks.removeFirst()(true)
+precondition(admittedCancels == 2 && admittedSuccesses == 0 && ArchivePasswordKeychain.matchCalls == initialMatchCount)
+let admittedScreen = beginAdmissionScreen()
+admittedScreen.submit?("new-password")
+admissionCallbacks.removeFirst()(true)
+precondition(admittedScreen.closed && admittedSuccesses == 1 && ArchivePasswordKeychain.matchCalls == initialMatchCount + 1)
+precondition(activePasswordPrompts.isEmpty && presentedScreens.isEmpty)
+print("Async credential admission: duplicate, stale and cancelled proof rejected before Keychain: passed")
+
 // Full-screen unlock (scenes 27, 53): one screen across wrong attempts, the Keychain limit before every attempt,
 // exactly one terminal result, and the single-flight entry released on every way out.
 ArchivePasswordKeychain.failures = 0

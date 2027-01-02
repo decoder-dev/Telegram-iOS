@@ -1,5 +1,5 @@
 import Foundation
-import Darwin
+import PostboxShareNotify
 
 /// No account, chat, lock state or credential is encoded in the wake-up. It can ONLY revoke
 /// a presentation; an externally posted/duplicated event can never authorize one. Also check
@@ -46,7 +46,7 @@ public enum PostboxSharePresentationBoundary {
     public static func invalidate() {
         // Revoke old live producers before deleting their generation. A newly opened
         // observer in this gap is fenced again after the deletion.
-        _ = notify_post(notification)
+        PBShareNotifyPost(notification)
         rootLock.lock(); let roots = metadataRoots; rootLock.unlock()
         for root in roots {
             let file = epochFile(root)
@@ -56,7 +56,7 @@ public enum PostboxSharePresentationBoundary {
                 catch { try? FileManager.default.removeItem(at: file) }
             }
         }
-        _ = notify_post(notification)
+        PBShareNotifyPost(notification)
     }
 
     public final class Observation {
@@ -66,16 +66,22 @@ public enum PostboxSharePresentationBoundary {
         private var invalid = false
 
         public init?(onInvalidation: @escaping () -> Void) {
-            guard notify_register_check(notification, &checkToken) == NOTIFY_STATUS_OK else { return nil }
+            guard PBShareNotifyRegisterCheck(notification, &checkToken) else { return nil }
             var first: Int32 = 0
-            guard notify_check(checkToken, &first) == NOTIFY_STATUS_OK else { return nil }
-            guard notify_register_dispatch(notification, &callbackToken, DispatchQueue.main, { [weak self] _ in
+            guard PBShareNotifyCheck(checkToken, &first) else {
+                cancelRegistrations()
+                return nil
+            }
+            guard PBShareNotifyRegisterMainQueue(notification, &callbackToken, { [weak self] in
                 guard let self else { return }
                 self.lock.lock()
                 self.invalid = true
                 self.lock.unlock()
                 onInvalidation()
-            }) == NOTIFY_STATUS_OK else { return nil }
+            }) else {
+                cancelRegistrations()
+                return nil
+            }
         }
 
         public func revokeLocally() {
@@ -89,13 +95,17 @@ public enum PostboxSharePresentationBoundary {
             defer { lock.unlock() }
             guard !invalid else { return false }
             var changed: Int32 = 0
-            if notify_check(checkToken, &changed) != NOTIFY_STATUS_OK || changed != 0 { invalid = true }
+            if !PBShareNotifyCheck(checkToken, &changed) || changed != 0 { invalid = true }
             return !invalid
         }
 
+        private func cancelRegistrations() {
+            if checkToken != -1 { PBShareNotifyCancel(checkToken); checkToken = -1 }
+            if callbackToken != -1 { PBShareNotifyCancel(callbackToken); callbackToken = -1 }
+        }
+
         deinit {
-            if checkToken != -1 { _ = notify_cancel(checkToken) }
-            if callbackToken != -1 { _ = notify_cancel(callbackToken) }
+            cancelRegistrations()
         }
     }
 }

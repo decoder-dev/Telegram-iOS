@@ -104,4 +104,17 @@ final class CallVideoAudioOutputTests: XCTestCase {
         let decision = self.decide(outputs: [self.carPlay], inputs: [self.carPlay], available: [self.iPhoneMic, self.carPlay])
         XCTAssertEqual(decision, .externalRoute)
     }
+
+    func testDiagnosticRouteRedactsNamesAndIdentifiers() {
+        let privatePort = AudioSessionRoutePort(portType: .bluetoothHFP, uid: "private-device-id", name: "Private Person's AirPods")
+        let route = audioSessionOutputs(route: AudioSessionRoute(outputs: [privatePort], inputs: [privatePort], availableInputs: [self.iPhoneMic, privatePort]), hasLoudspeaker: true)
+        XCTAssertEqual(route.current.callLogDescription, "port(bluetooth)")
+        let diagnostics = route.available.map(\.callLogDescription).joined(separator: ", ")
+        XCTAssertTrue(diagnostics.contains("port(bluetooth)"))
+        XCTAssertFalse(diagnostics.contains("Private Person"))
+        XCTAssertFalse(diagnostics.contains("private-device-id"))
+        XCTAssertEqual(AudioSessionOutput.builtin.callLogDescription, "builtin")
+        XCTAssertEqual(AudioSessionOutput.speaker.callLogDescription, "speaker")
+        XCTAssertEqual(AudioSessionOutput.headphones.callLogDescription, "headphones")
+    }
 }

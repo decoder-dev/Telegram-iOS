@@ -17,7 +17,7 @@ import time
 
 from round_native_evidence import ROOT, BAZEL_SHA, FLAGS, HEX40, require, sha256, expected_command, json_text
 from run_round_native import capture, preflight, run, copy_evidence, dump, make_archive, MAX_EVIDENCE
-from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, verify_receipts, observed_simulator, native_target, SHARE_ITEMS, SHARE_SCREEN, SHARE_GROUPING_CORE, SHARE_BATCHES_CORE
+from full_quality_unit_receipts import TARGETS, CLASS_FILTERS, source_inventory, verify_receipts, observed_simulator, native_target, SHARE_ITEMS, SHARE_SCREEN, SHARE_GROUPING_CORE, SHARE_BATCHES_CORE, COMPONENT_FLOW, GLASS_BACKGROUND, STORY_FOOTER, AUDIO, ITEM_LIST_LAYOUT
 
 MANIFEST = ROOT / "build-system/qa/full_quality_unit_inventory.json"
 WORKFLOW = ".github/workflows/banana136-full-quality-arm64.yml"
@@ -33,6 +33,11 @@ LANES = {
     "sharescreen": SHARE_SCREEN,
     "sharecore-grouping": SHARE_GROUPING_CORE,
     "sharecore-batches": SHARE_BATCHES_CORE,
+    "component-accessibility": COMPONENT_FLOW,
+    "glass-accessibility": GLASS_BACKGROUND,
+    "story-footer": STORY_FOOTER,
+    "audio": AUDIO,
+    "item-list-layout": ITEM_LIST_LAYOUT,
 }
 require(len(LANES) == len(TARGETS) and set(LANES.values()) == set(TARGETS), "uncatalogued supplemental scope")
 

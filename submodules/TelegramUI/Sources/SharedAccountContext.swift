@@ -1431,7 +1431,13 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
                     )
                     |> map { preference -> Int64? in
-                        return (preference?.get(ChatArchiveSettings.self) ?? .default).isPasswordConfigured ? id.int64 : nil
+                        // An existing mapping with unreadable or pending owner
+                        // policy stays hidden; credential recovery is not an unlock.
+                        if let preference {
+                            guard let policy = preference.get(ChatArchiveSettings.self) else { return id.int64 }
+                            return policy.isPasswordConfigured || policy.pendingCredentialRevision != nil || policy.passwordVerifier != nil || policy.legacyLockPasswordHash != nil || !policy.individuallyLockedPeers.isEmpty ? id.int64 : nil
+                        }
+                        return nil
                     }
                     |> distinctUntilChanged
                 })
@@ -1451,7 +1457,7 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                 guard let self, unlocked, let primary = self.activeAccountsValue?.primary else {
                     return
                 }
-                if ArchiveLockSession.shared.isUnlocked(accountPeerId: primary.account.peerId) {
+                if ArchiveLockSession.shared.isUnlocked(accountId: primary.account.id.int64, accountPeerId: primary.account.peerId) {
                     HiddenAccountsSession.shared.unlockAccounts(ownerAccountId: primary.account.id.int64)
                 }
             }))
@@ -2490,15 +2496,15 @@ public final class SharedAccountContextImpl: SharedAccountContext, ExternalShare
                 self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
                 return
             }
-            guard state.revealedOwnerId == ownerId || ArchiveLockSession.shared.isUnlocked(accountPeerId: owner.account.peerId), let primary = self.activeAccountsValue?.primary else {
+            guard state.revealedOwnerId == ownerId || ArchiveLockSession.shared.isUnlocked(accountId: owner.account.id.int64, accountPeerId: owner.account.peerId), let primary = self.activeAccountsValue?.primary else {
                 Logger.shared.log("HiddenAccounts", "ignoring a switch to a locked hidden account")
                 return
             }
             ensureHiddenAccountUnlocked(context: primary, owner: owner, completion: { [weak self] success in
-                guard let self, success else {
+                guard let self, success, self.activeAccountsValue?.primary?.account.id == primary.account.id,
+                      HiddenAccountsSession.shared.unlock(accountId: id.int64, ownerAccountId: ownerId) else {
                     return
                 }
-                HiddenAccountsSession.shared.unlock(accountId: id.int64)
                 self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
             })
         }))

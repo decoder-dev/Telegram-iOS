@@ -1241,8 +1241,8 @@ private func resolveFontSize(settings: PresentationThemeSettings, systemFontSize
         fontSize = PresentationFontSize(systemFontSize: pointSize)
         listsFontSize = fontSize
     } else {
-        fontSize = settings.fontSize
-        listsFontSize = settings.listsFontSize
+        fontSize = settings.fontSize.manualSelection
+        listsFontSize = settings.listsFontSize.manualSelection
     }
     return (fontSize, listsFontSize)
 }

@@ -52,4 +52,38 @@ final class BananaSettingsBackupImportTests: XCTestCase {
             XCTAssertEqual(error as? BananaSettingsBackupIO.Failure, .tooLarge)
         }
     }
+
+    func testLocalAppearanceBackupUsesOnlyCanonicalKeyAndCountsOneChoice() throws {
+        let current = ForkExtrasSettings.defaultSettings
+        XCTAssertTrue(current.disableCustomBackgrounds)
+        let legacy = BananaSettingsBackup.apply(["disableCustomBackgrounds": false], to: current)
+        XCTAssertTrue(legacy.disableCustomBackgrounds)
+        XCTAssertEqual(BananaSettingsBackup.changeCount(from: current, to: legacy), 0)
+        let requested: [String: Any] = ["disableCustomBackgrounds": true, "localChatAppearanceV1": false]
+        let preview = BananaSettingsBackup.apply(requested, to: current)
+        XCTAssertFalse(preview.disableCustomBackgrounds)
+        XCTAssertEqual(BananaSettingsBackup.changeCount(from: current, to: preview), 1)
+        XCTAssertEqual(BananaSettingsBackup.protectiveChangeCount(from: current, to: preview), 1)
+        let exported = try XCTUnwrap(BananaSettingsBackup.exportData(preview))
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+        let encoded = try XCTUnwrap(file["settings"] as? [String: Any])
+        XCTAssertNil(encoded["disableCustomBackgrounds"])
+        XCTAssertEqual(encoded["localChatAppearanceV1"] as? Bool, false)
+        let reimported = try XCTUnwrap(BananaSettingsBackup.importedValues(from: exported))
+        XCTAssertFalse(BananaSettingsBackup.apply(reimported, to: current).disableCustomBackgrounds)
+    }
+
+    func testLocalAppearanceCannotBeChangedByOrdinaryImport() {
+        let current = ForkExtrasSettings.defaultSettings
+        let values: [String: Any] = ["localChatAppearanceV1": false]
+        XCTAssertTrue(BananaSettingsBackup.apply(values, to: current, includingProtective: false).disableCustomBackgrounds)
+        let preview = BananaSettingsBackup.apply(values, to: current)
+        let confirmed = BananaSettingsBackup.valuesForConfirmedPreview(values, from: current, to: preview)
+        XCTAssertFalse(BananaSettingsBackup.apply(confirmed, to: current, includingProtective: true).disableCustomBackgrounds)
+        var baseline = current
+        baseline.updateCheckAutomatically = false
+        let malformed = BananaSettingsBackup.apply(["localChatAppearanceV1": false, "updateCheckAutomatically": "invalid"], to: baseline)
+        XCTAssertFalse(malformed.disableCustomBackgrounds)
+        XCTAssertFalse(malformed.updateCheckAutomatically)
+    }
 }
