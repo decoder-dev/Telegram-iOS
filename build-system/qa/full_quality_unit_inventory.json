@@ -1658,5 +1658,70 @@
       }
     ],
     "method_count": 14
+  },
+  "//submodules/Display:DisplayPrivacyTests": {
+    "build_sha256": "1844b972ae5c9fed9eca63d2293c75dff6a39ca4cfc091945848a4430cd8c2c1",
+    "files": [
+      {
+        "path": "submodules/Display/Tests/AccessibilityCollectorTests.swift",
+        "sha256": "39418ab819ebb6fd0124d916a06e4f45c9ac4f5317c68e3672e9693502af786e",
+        "methods": [
+          "AccessibilityCollectorTests/testNodeOverrideIsForwarded",
+          "AccessibilityCollectorTests/testHiddenAndTransparentSubnodesExcluded",
+          "AccessibilityCollectorTests/testOffscreenPagerPageIsExcluded",
+          "AccessibilityCollectorTests/testListViewExposesVisibleRowsPlusOneLoadedRowPerEdge",
+          "AccessibilityCollectorTests/testProtectedRosterRetiresDepartingArtifactsThroughListViewProtocol",
+          "AccessibilityCollectorTests/testFocusingEdgeRowScrollsItIntoView",
+          "AccessibilityCollectorTests/testVoiceOverSwipeReadsThroughWholeList",
+          "AccessibilityCollectorTests/testVoiceOverSwipeReadsThroughWholeListWithInsets",
+          "AccessibilityCollectorTests/testAccessibilityFocusScrollPosition",
+          "AccessibilityCollectorTests/testLayerBackedLabelledNodeBecomesElement",
+          "AccessibilityCollectorTests/testCacheInvalidatesNextRunLoopTurn",
+          "AccessibilityCollectorTests/testOptOutKeepsViewElements",
+          "AccessibilityCollectorTests/testListViewAccessibilityScrollStillForwarded",
+          "AccessibilityCollectorTests/testPlainUIViewChildrenKept",
+          "AccessibilityCollectorTests/testExplicitlySetElementsAreReturned",
+          "AccessibilityCollectorTests/testListRowReadsFromBelowItsTopInset"
+        ]
+      },
+      {
+        "path": "submodules/Display/Tests/AccessibilityTextLinksTests.swift",
+        "sha256": "2b60953ef1ffe55a76971cad22f61fc8a23f63b6846877a6775b7e54d16f4fc9",
+        "methods": [
+          "AccessibilityTextLinksTests/testAdjacentRunsWithOneValueAreOneLink",
+          "AccessibilityTextLinksTests/testDisplayedTextDropsAttachments",
+          "AccessibilityTextLinksTests/testAreaWithLinksIsALinkWithActions",
+          "AccessibilityTextLinksTests/testAreaWithoutHandlerIsStaticText",
+          "AccessibilityTextLinksTests/testReapplyingTheSameTextKeepsActionsAndUsesTheLatestHandler"
+        ]
+      },
+      {
+        "path": "submodules/Display/Tests/CollectionIndexAccessibilityTests.swift",
+        "sha256": "b7e96bed13423bd7a19c814d724cbd18f91f1edd674c97fb74e53c64b7c40cbc",
+        "methods": [
+          "CollectionIndexAccessibilityTests/testIndexIsOneAdjustableElementShowingTheFirstSection",
+          "CollectionIndexAccessibilityTests/testIncrementAndDecrementSelectSections",
+          "CollectionIndexAccessibilityTests/testEmptyIndexIsNoElement"
+        ]
+      },
+      {
+        "path": "submodules/Display/Tests/TextLinkAccessibilityTests.swift",
+        "sha256": "ab0fc5db87b4c10c68ecc5a9e1a097427bc32925174ea4dadeb48a6a5669861d",
+        "methods": [
+          "TextLinkAccessibilityTests/testLinksAreTheTappableWords",
+          "TextLinkAccessibilityTests/testActivationFollowsTheFirstLink",
+          "TextLinkAccessibilityTests/testTextWithoutLinksHasNone"
+        ]
+      },
+      {
+        "path": "submodules/Display/Tests/WindowTouchReleaseStateTests.swift",
+        "sha256": "1c0c0a1155f9cd3230bdf4b6b9725ededee184e64340ce4ceedabb1efb3dfd49",
+        "methods": [
+          "WindowTouchReleaseStateTests/testARecognizingRecognizerIsCancelledAndReset",
+          "WindowTouchReleaseStateTests/testTheWindowsOwnRecognizersAreLeftAlone"
+        ]
+      }
+    ],
+    "method_count": 29
   }
 }

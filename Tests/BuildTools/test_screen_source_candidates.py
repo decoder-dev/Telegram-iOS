@@ -17,7 +17,7 @@ class ScreenSourceCandidateTests(unittest.TestCase):
             "  @MainActor  final class DetailController: Base {}": "DetailController",
             "@a  @b\t\tstruct SettingsSheet<T>: View {}": "SettingsSheet",
             "private struct ProfileOverlay {": "ProfileOverlay",
-            "@MainActor final class DetailController: Base {}": None,
+            "@MainActor final class DetailController: Base {}": "DetailController",
             "class NotAScreenValue {}": None,
             "// class FakeScreen {}": None,
         }
@@ -26,16 +26,21 @@ class ScreenSourceCandidateTests(unittest.TestCase):
                 match = pattern.match(source)
                 self.assertEqual(match[1] if match else None, expected)
 
-    def test_factory_grammar_unchanged(self):
-        match = PATTERNS["FACTORY"].match("public static func makeChatScreen(")
-        self.assertEqual(match[1], "makeChatScreen")
+    def test_factory_grammar(self):
+        pattern = PATTERNS["FACTORY"]
+        for source in ("public static func makeChatScreen(",
+                       "@MainActor public func makeChatScreen(",
+                       "nonisolated func makeChatScreen("):
+            with self.subTest(source=source):
+                self.assertEqual(pattern.match(source)[1], "makeChatScreen")
 
     def test_repeated_attributes_reject_without_backtracking(self):
         # A separate process ensures a regressed regex cannot hang the suite.
         script = (
             "import runpy, sys; "
-            "pattern = runpy.run_path(sys.argv[1])['TYPE']; "
-            "assert pattern.match('@0   ' * 5000 + 'not a declaration') is None"
+            "patterns = runpy.run_path(sys.argv[1]); "
+            "text = '@0   ' * 5000 + 'not a declaration'; "
+            "assert all(patterns[key].match(text) is None for key in ('TYPE', 'FACTORY'))"
         )
         result = subprocess.run(
             [sys.executable, "-c", script, str(SCRIPT)],

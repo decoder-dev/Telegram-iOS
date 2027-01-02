@@ -15,7 +15,7 @@ jobs:
       max-parallel: 3
       matrix:
         # Core lanes are separate exact XCTest classes, never a whole-Core claim.
-        lane: [appearance, calls, voip, settings, composer, intents, proxycore, shareitems, sharescreen, sharecore-grouping, sharecore-batches, component-accessibility, glass-accessibility, story-footer, audio, item-list-layout]
+        lane: [appearance, calls, voip, settings, composer, intents, proxycore, shareitems, sharescreen, sharecore-grouping, sharecore-batches, component-accessibility, glass-accessibility, story-footer, audio, item-list-layout, display-privacy]
     env:
       BANANA_NATIVE_RUNNER_LABEL: macos-26
       BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}

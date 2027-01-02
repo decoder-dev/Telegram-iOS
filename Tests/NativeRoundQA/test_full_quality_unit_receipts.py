@@ -181,7 +181,7 @@ ios_unit_test(
 
     def test_three_added_whole_targets_pin_exact_runner_and_recursive_sources(self):
         for target, runner in gate.ADDITIONAL_RUNNERS.items():
-            if target in (gate.AUDIO, gate.ITEM_LIST_LAYOUT):  # checked separately with actual source rules
+            if target in (gate.AUDIO, gate.ITEM_LIST_LAYOUT, gate.DISPLAY_PRIVACY):  # checked separately with actual source rules
                 continue
             with self.subTest(target=target), patch.dict(gate.TARGETS, {target: gate.TARGETS[target]}, clear=True):
                 base = self.d / target.removeprefix("//").split(":")[0]
@@ -298,15 +298,44 @@ ios_unit_test(
             with self.assertRaises(ValueError):
                 gate.source_inventory(self.d)
 
+    def test_display_privacy_requires_exact_app_host_and_fresh_runner(self):
+        target = gate.DISPLAY_PRIVACY
+        base = self.d / "submodules/Display"
+        (base / "Tests").mkdir(parents=True)
+        (base / "Tests/Accessibility.swift").write_text("class AccessibilityTests: XCTestCase {\n    func testProtectedRows() {}\n}\n")
+        (base / "Tests/Other.swift").write_text("class OtherTests: XCTestCase {\n    func testNotSelected() {}\n}\n")
+        declaration = (
+            'swift_library(\n    name = "DisplayAccessibilityTestsLib",\n    testonly = True,\n'
+            '    srcs = ["Tests/Accessibility.swift"],\n)\n'
+            'ios_test_runner(\n    name = "DisplayPrivacyTestRunner",\n    device_type = "iPhone 17",\n    os_version = "26.5",\n)\n'
+            'ios_unit_test(\n    name = "DisplayPrivacyTests",\n    runner = ":DisplayPrivacyTestRunner",\n'
+            '    test_host = ":DisplayAccessibilityTestHost",\n    deps = [":DisplayAccessibilityTestsLib"],\n)\n'
+        )
+        with patch.dict(gate.TARGETS, {target: gate.TARGETS[target]}, clear=True):
+            build = base / "BUILD"
+            build.write_text(declaration)
+            actual = gate.source_inventory(self.d)[target]
+            self.assertEqual(actual["method_count"], 1)
+            self.assertEqual(actual["files"][0]["methods"], ["AccessibilityTests/testProtectedRows"])
+            for invalid in (
+                declaration.replace('test_host = ":DisplayAccessibilityTestHost"', 'test_host = ":WrongHost"'),
+                declaration.replace('    test_host = ":DisplayAccessibilityTestHost",\n', ''),
+                declaration.replace('    test_host =', '    env = {"REUSE_GLOBAL_SIMULATOR": "1"},\n    test_host ='),
+                declaration.replace('    device_type =', '    pre_action = ":Other",\n    device_type ='),
+            ):
+                build.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    gate.source_inventory(self.d)
+
     def test_shared_core_file_two_exact_classes_and_inherited_case_guard(self):
         from run_full_quality_unit import LANES
         original_keys=("appearance","calls","voip","settings","composer","intents","proxycore")
         self.assertEqual(tuple(LANES)[:7],original_keys)
         self.assertEqual(tuple(LANES)[7:], (
             "shareitems", "sharescreen", "sharecore-grouping", "sharecore-batches",
-            "component-accessibility", "glass-accessibility", "story-footer", "audio", "item-list-layout",
+            "component-accessibility", "glass-accessibility", "story-footer", "audio", "item-list-layout", "display-privacy",
         ))
-        self.assertEqual(len(LANES),16)
+        self.assertEqual(len(LANES),17)
         base=self.d/"submodules/TelegramCore";tests=base/"Tests";(tests/"StateSync").mkdir(parents=True)
         build=base/"BUILD"
         build.write_text('''swift_library(

@@ -375,4 +375,25 @@ legacy_diff = read("submodules/ChatListUI/Sources/Node/ChatListViewTransition.sw
 assert "privacyReplacement" in legacy_diff and "options.remove(.AnimateAlpha)" in legacy_diff and "options.insert(.Synchronous)" in legacy_diff
 listview = read("submodules/Display/Source/ListView.swift")
 assert "privacyCrossfadeSnapshots.add(snapshotView)" in listview and "purgePrivacyCrossfadeSnapshots()" in listview
+# Protected roster callers use the ListView existential, not ListViewImpl.
+# Require the real privacy method in the protocol, not a cast or a no-op default.
+list_protocol = read("submodules/Display/Source/ListViewProtocol.swift")
+requirement, defaults = list_protocol.split("public extension ListView {", 1)
+assert re.search(r"(?m)^    func retireArchiveCandidateArtifacts\(\)\s*$", requirement)
+assert "func retireArchiveCandidateArtifacts" not in defaults
+retire_body = listview.split("public func retireArchiveCandidateArtifacts() {", 1)[1].split("private final var itemHeaderNodes:", 1)[0]
+assert "self.purgePrivacyCrossfadeSnapshots()" in retire_body
+for marker in ("row.isHidden = true", "row.accessibilityElementsHidden = true",
+               "row.extractedBackgroundNode?.isHidden = true", "row.extractedBackgroundNode?.accessibilityElementsHidden = true",
+               "header.isHidden = true", "header.accessibilityElementsHidden = true"):
+    assert marker in retire_body, marker
+for path in ("submodules/ContactListUI/Sources/ContactListNode.swift",
+             "submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift",
+             "submodules/CallListUI/Sources/CallListControllerNode.swift"):
+    source = read(path)
+    retire = source.index("if strongSelf.archiveContent.isHidden { strongSelf.listNode.retireArchiveCandidateArtifacts() }")
+    assert retire < source.index("strongSelf.archiveGate.didPaint(transition.receipt)", retire), path
+recent = read("submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift")
+assert "gate.didPaint(receipt, beforeUncover: {\n            if self.listView.isHidden { self.listView.retireArchiveCandidateArtifacts() }" in recent
+print("Protected list protocol and four receipt retirement paths: passed")
 print("Initial enrollment presentation fence and exact durable render receipt: passed")

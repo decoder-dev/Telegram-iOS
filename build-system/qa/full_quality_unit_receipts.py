@@ -25,6 +25,7 @@ GLASS_BACKGROUND = "//submodules/TelegramUI/Components/GlassBackgroundComponent:
 STORY_FOOTER = "//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests"
 AUDIO = "//submodules/TelegramAudio:TelegramAudioTests"
 ITEM_LIST_LAYOUT = "//submodules/ItemListUI:SettingsRowLayoutTests"
+DISPLAY_PRIVACY = "//submodules/Display:DisplayPrivacyTests"
 CLASS_FILTERS = {PROXY_CORE: "ProxySettingsTests",
                  SHARE_GROUPING_CORE:"StandaloneSendGroupingTests",
                  SHARE_BATCHES_CORE:"StandaloneSendBatchesTests"}
@@ -50,6 +51,7 @@ TARGETS = {
     STORY_FOOTER: ("TelegramUI/Components/Stories/StoryFooterPanelComponent", "StoryFooterPanelComponentTestsLib"),
     AUDIO: ("TelegramAudio", "TelegramAudioTestsLib"),
     ITEM_LIST_LAYOUT: ("ItemListUI", "SettingsRowLayoutTestsLib"),
+    DISPLAY_PRIVACY: ("Display", "DisplayAccessibilityTestsLib"),
 }
 ADDITIONAL_RUNNERS = {
     COMPONENT_FLOW: "ComponentFlowTestRunner",
@@ -57,6 +59,7 @@ ADDITIONAL_RUNNERS = {
     STORY_FOOTER: "StoryFooterPanelComponentTestRunner",
     AUDIO: "TelegramAudioTestRunner",
     ITEM_LIST_LAYOUT: "SettingsRowLayoutTestRunner",
+    DISPLAY_PRIVACY: "DisplayPrivacyTestRunner",
 }
 # The pinned XCTest sources use top-level classes and four-space test methods.
 # Fail closed on a different shape instead of assigning a method to a stale class.
@@ -173,6 +176,14 @@ def source_inventory(root):
             runner = re.search(r'(?ms)^ios_test_runner\(\s*name\s*=\s*"'+re.escape(runner_name)+r'"(.*?)^\)', text)
             require(runner is not None and re.search(r'(?m)^\s*device_type\s*=\s*"iPhone 17"\s*,\s*$', runner[1]) and
                     re.search(r'(?m)^\s*os_version\s*=\s*"26\.5"\s*,\s*$', runner[1]), "selected runner pin changed")
+        if target == DISPLAY_PRIVACY:
+            # This suite needs UIKit's real app host, but the strict receipt
+            # verifier also requires one fresh simulator's creation/disposal.
+            # Do not silently substitute the interactive reused simulator.
+            require(re.search(r'(?m)^\s*test_host\s*=\s*":DisplayAccessibilityTestHost"\s*,\s*$', native[1]) is not None
+                    and re.search(r'(?m)^\s*env\s*=', native[1]) is None
+                    and re.search(r'(?m)^\s*pre_action\s*=', runner[1]) is None,
+                    "Display privacy suite must use the exact host and fresh simulator")
         deps = re.search(r'(?ms)^\s*deps\s*=\s*\[(.*?)\]\s*,\s*$', native[1])
         require(deps is not None and re.fullmatch(r'\s*":' + re.escape(lib) + r'"\s*,?\s*', deps[1]) is not None,
                 "native target does not use the frozen exact test library")
