@@ -852,10 +852,11 @@ private final class GiftSetupScreenComponent: Component {
                                 break
                         }
                         
-                        if let errorText, self.checkoutContextActive, self.checkoutScreenVisible, let controller = self.environment?.controller() {
+                        if let errorText, selectionLease?.isCurrent != false, self.checkoutContextActive, self.checkoutScreenVisible, let controller = self.environment?.controller() {
                             component.context.engine.accountData.addAppLogEvent(type: "premium_gift.promo_screen_fail")
                             
                             let alertController = textAlertController(context: component.context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                            guard selectionLease?.ownPresented(alertController) != false else { return }
                             controller.present(alertController, in: .window(.root))
                         }
                     }, completed: { [weak self] in
@@ -885,6 +886,8 @@ private final class GiftSetupScreenComponent: Component {
         
         private func presentGiftCheckoutError(_ error: SendBotPaymentFormError, component: GiftSetupScreenComponent, presentationData: PresentationData) {
             guard let controller = self.environment?.controller(), self.checkoutContextActive, self.checkoutScreenVisible else { return }
+            let selectionLease = DeviceContactPresentationLease.owning(controller)
+            guard selectionLease?.isCurrent != false else { return }
             let context = component.context
             let errorText: String
             switch error {
@@ -896,6 +899,7 @@ private final class GiftSetupScreenComponent: Component {
                         elevatedLayout: true,
                         action: { _ in return false }
                     )
+                    guard selectionLease?.ownPresented(undoController) != false else { return }
                     controller.present(undoController, in: .current)
                     return
                 }
@@ -909,13 +913,16 @@ private final class GiftSetupScreenComponent: Component {
             default:
                 errorText = presentationData.strings.Gift_Send_ErrorUnknown
             }
-            controller.present(textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})], parseMarkdown: true), in: .window(.root))
+            let alert = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})], parseMarkdown: true)
+            guard selectionLease?.ownPresented(alert) != false else { return }
+            controller.present(alert, in: .window(.root))
         }
 
         private func showUnconfirmedPayment(component: GiftSetupScreenComponent, presentationData: PresentationData) {
             guard self.checkoutContextActive, self.checkoutScreenVisible, let controller = self.environment?.controller() else { return }
             let language = presentationData.strings.baseLanguageCode
             let alert = textAlertController(context: component.context, title: BananaGiftCheckoutCopy.unconfirmedTitle(language), text: BananaGiftCheckoutCopy.unconfirmed(language), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+            guard DeviceContactPresentationLease.owning(controller)?.ownPresented(alert) != false else { return }
             controller.present(alert, in: .window(.root))
         }
 
@@ -1025,9 +1032,10 @@ private final class GiftSetupScreenComponent: Component {
                     case .externalVerificationRequired:
                         self.checkoutPolicy.finish(id: attemptId, .verificationRequired)
                         self.state?.updated()
-                        if !wasWaitingForResult, self.checkoutContextActive, self.checkoutScreenVisible {
+                        if !wasWaitingForResult, selectionLease?.isCurrent != false, self.checkoutContextActive, self.checkoutScreenVisible, let controller = self.environment?.controller() {
                             let language = presentationData.strings.baseLanguageCode
-                            self.environment?.controller()?.present(textAlertController(context: context, title: BananaGiftCheckoutCopy.verificationTitle(language), text: BananaGiftCheckoutCopy.verification(language), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                            let alert = textAlertController(context: context, title: BananaGiftCheckoutCopy.verificationTitle(language), text: BananaGiftCheckoutCopy.verification(language), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                            if selectionLease?.ownPresented(alert) != false { controller.present(alert, in: .window(.root)) }
                         }
                         starsContext.load(force: true)
                         return
@@ -1039,6 +1047,8 @@ private final class GiftSetupScreenComponent: Component {
                         return
                     }
                     let complete: () -> Void = {
+                        Queue.mainQueue().after(2.5) { starsContext.load(force: true) }
+                        guard selectionLease?.isCurrent != false else { return }
                         if let completion {
                             completion()
                             
@@ -1047,15 +1057,12 @@ private final class GiftSetupScreenComponent: Component {
                             }
                         }
                         
-                        Queue.mainQueue().after(2.5) {
-                            starsContext.load(force: true)
-                        }
                     }
 
                     if peerId.namespace == Namespaces.Peer.CloudChannel, case let .starGift(starGift, _) = component.subject {
                         var controllers = navigationController.viewControllers
                         controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
-                        navigationController.setViewControllers(controllers, animated: true)
+                        navigationController.setViewControllers(controllers, animated: selectionLease == nil)
                         
                         let tooltipController = UndoOverlayController(
                             presentationData: presentationData,
@@ -1070,16 +1077,23 @@ private final class GiftSetupScreenComponent: Component {
                             ),
                             action: { _ in return true }
                         )
-                        (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
-                        
-                        navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                        if selectionLease?.ownPresented(tooltipController) != false {
+                            (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
+                        }
+                        // Pure decoration is tracked with the same scoped child.
+                        let confetti = ConfettiView(frame: navigationController.view.bounds)
+                        if selectionLease?.track(confetti, hide: { $0.isHidden = true }, close: { $0.removeFromSuperview() }) != false {
+                            navigationController.view.addSubview(confetti)
+                        }
                     } else if peerId.namespace == Namespaces.Peer.CloudUser {
                         let navigateToChat = { [weak self] in
-                            guard let self, self.isCurrentVisibleCheckout(component: component) else { return }
+                            guard let self, selectionLease?.isCurrent != false, self.isCurrentVisibleCheckout(component: component) else { starsContext.load(force: true); return }
                             var controllers = navigationController.viewControllers
                             controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) && !($0 is PeerInfoScreen) && !($0 is ContactSelectionController) }
                             var foundController = false
-                            for controller in controllers.reversed() {
+                            // The selected-contact grant must own any fresh destination.
+                            // Do not adopt or mutate a preexisting unrelated route.
+                            for controller in controllers.reversed() where selectionLease == nil {
                                 if let chatController = controller as? ChatController, case .peer(id: component.peerId) = chatController.chatLocation {
                                     chatController.hintPlayNextOutgoingGift()
                                     foundController = true
@@ -1088,13 +1102,18 @@ private final class GiftSetupScreenComponent: Component {
                             }
                             if !foundController {
                                 let chatController = component.context.sharedContext.makeChatController(context: component.context, chatLocation: .peer(id: component.peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                                guard selectionLease?.ownPushed(chatController, navigation: navigationController) != false else { starsContext.load(force: true); return }
                                 chatController.hintPlayNextOutgoingGift()
                                 controllers.append(chatController)
                             }
-                            navigationController.setViewControllers(controllers, animated: true)
+                            guard selectionLease?.isCurrent != false else { starsContext.load(force: true); return }
+                            navigationController.setViewControllers(controllers, animated: selectionLease == nil)
+                            let expectedDestination = controllers.last
                             
                             if case let .starGift(starGift, _) = component.subject, let perUserLimit = starGift.perUserLimit {
                                 Queue.mainQueue().after(0.5) {
+                                    guard selectionLease?.isCurrent != false else { return }
+                                    if selectionLease != nil, navigationController.viewControllers.last !== expectedDestination { return }
                                     let remains = max(0, perUserLimit.remains - 1)
                                     let text: String
                                     if remains == 0 {
@@ -1116,6 +1135,7 @@ private final class GiftSetupScreenComponent: Component {
                                         position: .top,
                                         action: { _ in return true }
                                     )
+                                    guard selectionLease?.ownPresented(tooltipController) != false else { return }
                                     (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
                                 }
                             }

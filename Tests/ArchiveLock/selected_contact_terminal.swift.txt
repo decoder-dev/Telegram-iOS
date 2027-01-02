@@ -227,7 +227,7 @@ print("PASS \(checks) exact StoreKit queue/once/cache/retirement synthetic cases
 var rpcChecks=0
 // Every production RPC leaf uses this actual helper. Delay synthetic Postbox
 // separately per leaf and revoke before the main subscription.
-for label in ["secret-chat","stars-payment","add-contact","import-contact"] {
+for label in ["secret-chat","stars-payment","add-contact","import-contact","prepaid-transfer","paid-transfer"] {
     var allowed=true, effects=0
     let latch=DispatchSemaphore(value:0)
     let got=Atomic<Int?>(value:nil)

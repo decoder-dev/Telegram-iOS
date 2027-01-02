@@ -1833,7 +1833,7 @@ func _internal_dropStarGiftOriginalDetails(account: Account, reference: StarGift
     }
 }
 
-func _internal_transferStarGift(account: Account, prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
+func _internal_transferStarGift(account: Account, prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id, admission: (() -> Bool)? = nil) -> Signal<Never, TransferStarGiftError> {
     return account.postbox.transaction { transaction -> (Api.InputPeer, Api.InputSavedStarGift)? in
         guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer), let starGift = reference.apiStarGiftReference(transaction: transaction) else {
             return nil
@@ -1843,10 +1843,11 @@ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: Star
     |> castError(TransferStarGiftError.self)
     |> mapToSignal { inputPeerAndStarGift -> Signal<Never, TransferStarGiftError> in
         guard let (inputPeer, starGift) = inputPeerAndStarGift else {
-            return .complete()
+            return admission == nil ? .complete() : .fail(.generic)
         }
         if prepaid {
-            return account.network.request(Api.functions.payments.transferStarGift(stargift: starGift, toId: inputPeer))
+            return callHistoryAuthorizedEffect(admission: admission, denied: Signal<Never, TransferStarGiftError>.fail(.generic)) {
+                return account.network.request(Api.functions.payments.transferStarGift(stargift: starGift, toId: inputPeer))
             |> mapError { error -> TransferStarGiftError in
                 if error.errorDescription == "USER_DISALLOWED_STARGIFTS" {
                     return .disallowedStarGift
@@ -1858,6 +1859,7 @@ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: Star
                 return .complete()
             }
             |> ignoreValues
+            }
         } else {
             let source: BotPaymentInvoiceSource = .starGiftTransfer(reference: reference, toPeerId: peerId)
             return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: nil)
@@ -1872,13 +1874,13 @@ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: Star
             }
             |> mapToSignal { paymentForm in
                 if let paymentForm {
-                    return _internal_sendStarsPaymentForm(account: account, formId: paymentForm.id, source: source)
+                    return _internal_sendStarsPaymentForm(account: account, formId: paymentForm.id, source: source, admission: admission)
                     |> mapError { _ -> TransferStarGiftError in
                         return .generic
                     }
                     |> ignoreValues
                 } else {
-                    return _internal_transferStarGift(account: account, prepaid: true, reference: reference, peerId: peerId)
+                    return _internal_transferStarGift(account: account, prepaid: true, reference: reference, peerId: peerId, admission: admission)
                 }
             }
         }

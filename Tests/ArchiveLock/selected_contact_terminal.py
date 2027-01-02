@@ -21,6 +21,7 @@ for path, func, rpc in [
     ("Payments/Stars.swift","func _internal_sendStarsPaymentForm(","payments.sendStarsForm"),
     ("Contacts/ImportContact.swift","func _internal_importContact(","contacts.importContacts"),
     ("Contacts/ImportContact.swift","func _internal_addContactInteractively(","contacts.addContact"),
+    ("Payments/StarGifts.swift","func _internal_transferStarGift(","payments.transferStarGift"),
 ]:
     source=read(core+"TelegramEngine/"+path)
     source=source[source.index(func):]
@@ -30,6 +31,13 @@ assert "createSecretChat(peerId: peer.id, admission: { lease.isCurrent })" in co
 gift=read(ui+"Components/Gifts/GiftSetupScreen/Sources/GiftSetupScreen.swift")
 assert "buyProduct(storeProduct, quantity: quantity, purpose: purpose, terminalAdmission:" in gift
 order(gift,"var admissionDenied = false","admissionDenied = true","sendStarsPaymentForm(formId: inputData.form.id, source: source, admission: admission)","case _ where admissionDenied:")
+transfer=read(core+"TelegramEngine/Payments/StarGifts.swift")
+transfer=part(transfer,"func _internal_transferStarGift(","func _internal_upgradeStarGift(")
+assert "_internal_sendStarsPaymentForm(account: account, formId: paymentForm.id, source: source, admission: admission)" in transfer
+assert "_internal_transferStarGift(account: account, prepaid: true, reference: reference, peerId: peerId, admission: admission)" in transfer
+options=read(ui+"Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift")
+assert options.count("transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id, admission: lease.map") == 2
+order(gift,"let complete: () -> Void = {","guard selectionLease?.isCurrent != false","for controller in controllers.reversed() where selectionLease == nil","selectionLease?.ownPushed(chatController","navigationController.setViewControllers(controllers, animated: selectionLease == nil)","let expectedDestination","selectionLease?.isCurrent != false","selectionLease?.ownPresented(tooltipController)")
 selfgift=read(ui+"Components/Gifts/GiftSetupScreen/Sources/GiftSelfPurchase.swift")
 assert "sendStarsPaymentForm(formId: inputData.form.id, source: source, admission: selectionLease.map" in selfgift
 auction=read(ui+"Components/Gifts/GiftViewScreen/Sources/GiftAuctionBidScreen.swift")

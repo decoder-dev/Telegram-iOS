@@ -969,7 +969,7 @@ final class GiftOptionsScreenComponent: Component {
                             |> take(1)
                             |> deliverOnMainQueue).start(next: {
                                 guard lease?.isCurrent != false else { return }
-                                let _ = (context.engine.payments.transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id)
+                                let _ = (context.engine.payments.transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id, admission: lease.map { selected in { selected.isCurrent } })
                                 |> deliverOnMainQueue).start(error: { error in
                                     errorImpl?(error)
                                 }, completed: {
@@ -977,7 +977,7 @@ final class GiftOptionsScreenComponent: Component {
                                 })
                             })
                         } else {
-                            let _ = (context.engine.payments.transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id)
+                            let _ = (context.engine.payments.transferStarGift(prepaid: gift.transferStars == 0, reference: reference, peerId: peer.id, admission: lease.map { selected in { selected.isCurrent } })
                             |> deliverOnMainQueue).start(error: { error in
                                 errorImpl?(error)
                             }, completed: {
@@ -1063,10 +1063,11 @@ final class GiftOptionsScreenComponent: Component {
                                 }
                             } else {
                                 let navigateToChat = {
+                                    guard lease?.isCurrent != false else { return }
                                     var controllers = navigationController.viewControllers
                                     controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) && !($0 is PeerInfoScreen) && !($0 is ContactSelectionController) }
                                     var foundController = false
-                                    for controller in controllers.reversed() {
+                                    for controller in controllers.reversed() where lease == nil {
                                         if let chatController = controller as? ChatController, case .peer(id: component.peerId) = chatController.chatLocation {
                                             chatController.hintPlayNextOutgoingGift()
                                             foundController = true
