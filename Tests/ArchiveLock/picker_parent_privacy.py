@@ -138,6 +138,23 @@ recentitem=src('submodules/ChatListUI/Sources/ChatListRecentPeersListItem.swift'
 recentnode=src('submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift')
 assert 'entries.append(.topPeers([], presentationData.theme, presentationData.strings))' in search
 assert 'case .topPeers: return false' in search
+assert 'protectPickerRecents: true' in n and 'protectPickerRecents: protectPickerRecents' in container
+assert 'pickerContext: item.protectPickerRecents ? item.context : nil' in recentitem
+assert 'pickerGate.setCovered = { [weak self] covered in self?.setPickerCovered(covered) }' in recentnode
+assert 'pickerGate.decisions(for: projection.candidates, contentStamp: stamp)' in recentnode
+assert 'raw.prefix(50)' in recentnode
+assert 'peer.id == peerView.peerId' in recentnode and 'seen.insert($0.id).inserted' in recentnode
+assert 'PickerRecentSource.accepts($0, picker: pickerSource != nil)' in recentnode
+assert 'combineLatest(queue: pickerSource == nil ? .mainQueue() : nil' in recentnode
+raw_stage=region(recentnode,'let selectedRecent =','let previous:')
+assert raw_stage.index('pickerSource.recordRoster(peers)') < raw_stage.index('combineLatest(queue:')
+assert raw_stage.index('pickerSource.recordMembers(represented, roster: roster)') < raw_stage.index('stateManager.postbox.combinedView(keys:')
+assert 'guard let self, let stamp, stamp.isCurrent else { return .complete() }' in recentnode
+assert 'self.pickerInputStamp = stamp' in recentnode and '!stamp.isCurrent else { return }' in recentnode
+assert 'self.pickerGate?.beginReplacement()' in recentnode
+assert 'self.finishPickerTransition(receipt)' in recentnode
+assert 'pickerGate?.permits(id)' in recentnode
+assert recentnode.count('hasPickerPaintedPeer(peer.id, expectedIds: peerSelectionPrivacyCandidateIds(peer))') == 2
 assert 'requestOpenPeerFromSearch' not in n and 'requestOpenPeer:' not in n
 confirm=method(n,'    private func confirmPaintedRecipients')
 assert 'gate.confirmedAction(receipt, peers: ids)' in confirm and 'self.peerIntent == intent' in confirm and 'self.tabRevision == tab' in confirm
@@ -145,8 +162,10 @@ assert search.index('self?.recordPickerInput') < search.index('|> debounceOnMain
 assert 'transition.pickerProducedRevision = foundItems?.3' in search and 'strongSelf.pickerProducedRevision = transition.pickerProducedRevision' in search
 row_fixture=r"""
 import Foundation
-enum EnginePeer {typealias Id=Int;case user(Int),secretChat(Secret);var id:Int {switch self{case let .user(i):return i;case let .secretChat(s):return s.id}}}
+enum EnginePeer {typealias Id=Int;case user(Int),secretChat(Secret),channel(Channel);var id:Int {switch self{case let .user(i):return i;case let .secretChat(s):return s.id;case let .channel(c):return c.id}}}
 struct Secret {let id:Int,regularPeerId:Int}
+struct Channel {let id:Int,isMonoForum:Bool,linkedMonoforumId:Int?}
+ROWPEERIDS
 struct RowPeer{var peerId:Int, chatOrMonoforumMainPeer:EnginePeer?, peers:[Int:EnginePeer]}
 enum Index {case forum(Int,Int,Int64,Int,Int), other}
 struct Thread {var threadPeer:EnginePeer?}
@@ -157,12 +176,31 @@ var selectedPeer:EnginePeer{switch self {case let .channelDirectMessages(_,p),le
 enum Entry{case PeerEntry(Row),ContactEntry(Contact),TopPeer(Int,Top), other}
 struct View{var filteredEntries:[Entry]}
 class Cell{var index:Int?;var isHidden:Bool;init(index:Int?,isHidden:Bool=false){self.index=index;self.isHidden=isHidden}}
-class Cells{var showing:[Cell]=[],isHidden=false;func visibleItemNodes()->[Cell]{showing}}
+class Cells{
+    var showing:[Cell]=[],isHidden=false,accessibilityElementsHidden=false,isUserInteractionEnabled=true
+    var retired=0;func retireArchiveCandidateArtifacts(){precondition(isHidden);retired+=1}
+    func visibleItemNodes()->[Cell]{showing}
+}
+enum BoolSignal {case single(Bool)}
+class Ready {var count=0;func set(_ _:BoolSignal){count+=1}}
+class ArchiveCandidateListGate {
+    struct Receipt:Equatable {let id:Int}
+    var allowed=Set<Int>(),accepted:Int?,setCovered:((Bool)->Void)?
+    func permits(_ id:Int)->Bool{accepted != nil && allowed.contains(id)}
+    func didPaint(_ receipt:Receipt,beforeUncover:()->Void)->Bool{
+        guard accepted==receipt.id else{return false}
+        beforeUncover();setCovered?(false);return true
+    }
+}
 struct PeerItem {let peer:EnginePeer}
 class HorizontalPeerItemNode:Cell {var item:PeerItem?}
 class ChatListSearchRecentPeersNode {
 var isHidden=false;var listView=Cells()
+var pickerGate:ArchiveCandidateListGate?,didSetReady=false
+let ready=Ready()
 RECENTNODE
+RECENTCOVER
+RECENTFINISH
 }
 class ChatListRecentPeersListItemNode:Cell {var peersNode:ChatListSearchRecentPeersNode?
 RECENTITEM
@@ -221,13 +259,35 @@ otherCell.index=1;otherCell.isHidden=true;precondition(outer.pickerPaintedRow(43
 otherCell.isHidden=false;inner.listView.isHidden=true;precondition(outer.pickerPaintedRow(43,threadId:nil)==nil,"hidden carousel list")
 inner.listView.isHidden=false;carousel.isHidden=true;precondition(outer.pickerPaintedRow(43,threadId:nil)==nil,"hidden outer")
 carousel.isHidden=false;outer.searchQueryValue="not empty";precondition(outer.pickerPaintedRow(43,threadId:nil)==nil,"query has no top recents")
+outer.searchQueryValue=nil;inner.listView.isHidden=false;otherCell.isHidden=false
+let liveGate=ArchiveCandidateListGate();liveGate.accepted=1;liveGate.allowed=[43];inner.pickerGate=liveGate
+liveGate.setCovered={covered in inner.setPickerCovered(covered)}
+precondition(inner.hasPickerPaintedPeer(43),"actual cell permitted until invalidation")
+let saved=ArchiveCandidateListGate.Receipt(id:1)
+liveGate.accepted=nil;liveGate.setCovered?(true)
+precondition(inner.listView.isHidden && inner.listView.accessibilityElementsHidden && !inner.listView.isUserInteractionEnabled && inner.didSetReady)
+precondition(!carousel.hasPickerPaintedPeer(43) && outer.pickerPaintedRow(43,threadId:nil)==nil)
+inner.finishPickerTransition(saved);precondition(inner.listView.isHidden && inner.listView.retired==0,"stale completion cannot uncover")
+liveGate.accepted=2;liveGate.allowed=[]
+inner.finishPickerTransition(.init(id:2))
+precondition(!inner.listView.isHidden && !inner.listView.accessibilityElementsHidden && inner.listView.isUserInteractionEnabled && inner.listView.retired==1)
+precondition(!inner.hasPickerPaintedPeer(43),"freshly painted receipt denies removed alias even if synthetic old cell remains")
+let oldAlias=EnginePeer.channel(.init(id:43,isMonoForum:true,linkedMonoforumId:44))
+let newAlias=EnginePeer.channel(.init(id:43,isMonoForum:true,linkedMonoforumId:45))
+liveGate.allowed=[43,45];otherCell.item=PeerItem(peer:newAlias)
+precondition(inner.hasPickerPaintedPeer(43) && inner.hasPickerPaintedPeer(43,expectedIds:peerSelectionPrivacyCandidateIds(newAlias)))
+precondition(!inner.hasPickerPaintedPeer(43,expectedIds:peerSelectionPrivacyCandidateIds(oldAlias)),"old same-ID callback may not route a recently replaced alias")
+
 print("PASS: actual chat/search painted selectors, reverse visible indexes, represented aliases, forum, source/pane/query/scope/paint replacement")
 """
 for marker,body in [
+    ('ROWPEERIDS',method(peer_options,'public func peerSelectionPrivacyCandidateIds(').replace('public func','func')),
     ('ROW',method(chat,'    public func pickerPaintedRow(').replace('public func','func')),
     ('PICK',method(container,'    public func pickerPaintedRow(').replace('public func','func')),
     ('HASROW',method(search,'    func hasPickerRow(')),('RECORD',method(search,'    private func recordPickerInput(')),
     ('RECENTNODE',method(recentnode,'    public func hasPickerPaintedPeer(').replace('public func','func')),
+    ('RECENTCOVER',method(recentnode,'    private func setPickerCovered(')),
+    ('RECENTFINISH',method(recentnode,'    private func finishPickerTransition(')),
     ('RECENTITEM',method(recentitem,'    func hasPickerPaintedPeer(')),
     ('SEARCHINPUT',region(search,'private struct PickerSearchInput:','public struct ChatListSearchOptions').replace('private struct','struct'))]:
     row_fixture=row_fixture.replace('\n'+marker+'\n','\n'+body+'\n')
@@ -265,6 +325,7 @@ struct Secret:Equatable { let id:Int,regularPeerId:Int }
 struct Channel:Equatable { let id:Int,isMonoForum:Bool,linkedMonoforumId:Int? }
 enum EnginePeer:Equatable {typealias Id=Int;case user(Int),secretChat(Secret),channel(Channel);var id:Int{switch self{case let .user(id):return id;case let .secretChat(s):return s.id;case let .channel(c):return c.id}}}
 PEERIDS
+RECENTPROJECTION
 COMMUNITYPROJECTION
 final class Atomic<T> {
     private let lock=NSLock();private var value:T
@@ -366,6 +427,13 @@ REFRESH
 FINISH
 VALID
 }
+let recentPayload=[EnginePeer.user(9),.secretChat(Secret(id:2,regularPeerId:20)),.channel(Channel(id:3,isMonoForum:true,linkedMonoforumId:30))]
+let recentProjection=PickerRecentProjection(recentPayload)
+precondition(recentProjection.candidates==[9,2,20,3,30])
+precondition(recentProjection.visible(recentPayload,hidden:[20,30])==[.user(9)])
+var swapped=recentPayload;swapped[2] = .channel(Channel(id:3,isMonoForum:true,linkedMonoforumId:31))
+precondition(recentProjection.visible(swapped,hidden:[]).map(\.id)==[9,2])
+precondition(recentProjection.visible([.user(9)],hidden:[])==[],"incomplete projection denies")
 let component=CommunityViewScreenComponent(), options=component.selectionOptions!
 let p=Picker();p.currentLinkedPeerIds=[1,2,3,4,5]
 p.peers=[1:.user(1),2:.secretChat(Secret(id:2,regularPeerId:20)),3:.channel(Channel(id:3,isMonoForum:true,linkedMonoforumId:30)),4:.user(5),9:.user(9)]
@@ -443,6 +511,7 @@ print("PASS: actual community projection/producer stamps, held main queue alias 
 """
 for marker,body in [
     ('PEERIDS',method(peer_options,'public func peerSelectionPrivacyCandidateIds(').replace('public func','func')),
+    ('RECENTPROJECTION',region(recentnode,'private struct PickerRecentProjection:', '/// Raw top-peer and hydrated peer-view producers').replace('private struct','struct')),
     ('COMMUNITYPROJECTION',region(community,'private struct CommunityPickerProjection:', '/// Owns precisely the subscriptions').replace('private struct','struct')),
     ('ROSTERSOURCE',region(community,'private final class CommunityPickerRosterSource {','private final class CommunityViewScreenComponent:').replace('private final class','final class')),
     ('COVER',method(community,'        private func coverPickerRoster(')),
@@ -476,6 +545,9 @@ final class DeviceContactPresentationLease {
 }
 ALIASBODY
 SOURCEEPOCH
+RECENTPROJECTIONBODY
+enum RecentPeers {case peers([EnginePeer]), disabled}
+RECENTSOURCEBODY
 PROJECTIONBODY
 ROSTERSOURCEBODY
 func link(_ id:Int,_ visible:Bool=true)->CommunityPickerRosterSource.LinkIdentity{
@@ -557,11 +629,57 @@ let finalDisposal:Atomic<Int>
 check(lifetime?.isCurrent==true && finalDisposal.with{$0}==0,"transferred closure retains both subscriptions")
 lifetime=nil
 check(finalDisposal.with{$0}==2,"both subscriptions released exactly once")
+// The carousel has two independent raw producer stages. A raw roster
+// replacement must immediately revoke its existing hydrated receipt, even
+// before a new unread view or main delivery can complete.
+let carousel=PickerRecentSource()
+let original:[EnginePeer]=[.channel(.init(id:11,isMonoForum:true,linkedMonoforumId:12))]
+let replacement:[EnginePeer]=[.channel(.init(id:11,isMonoForum:true,linkedMonoforumId:13))]
+let initialRoster=carousel.recordRoster(original)
+let initialPaint=carousel.recordMembers(original,roster:initialRoster)!
+check(PickerRecentSource.accepts(.disabled,picker:true) && !PickerRecentSource.accepts(.disabled,picker:false),"disabled only reaches picker projection")
+check(PickerRecentSource.accepts(.peers(original),picker:true) && PickerRecentSource.accepts(.peers(original),picker:false),"ordinary enabled source preserved")
+check(carousel.recordRoster(original)==initialRoster && carousel.recordMembers(original,roster:initialRoster)==initialPaint,"equal identity retains both source epochs")
+var recentChanges=0
+carousel.invalidated={precondition(Thread.isMainThread);recentChanges+=1}
+let memberHeld=DispatchSemaphore(value:0), hydrated=Atomic<ArchiveCandidateSourceEpoch.Stamp?>(value:nil)
+DispatchQueue.global().async{
+    _=hydrated.swap(carousel.recordMembers(replacement,roster:initialRoster))
+    memberHeld.signal()
+}
+precondition(memberHeld.wait(timeout:.now()+2) == .success)
+let newPaint=hydrated.with{$0!}
+check(!initialPaint.isCurrent && newPaint.isCurrent && recentChanges==0,"hydrated alias change revokes old paint before actual main queue")
+mainUntil{recentChanges==1}
+let rawHeld=DispatchSemaphore(value:0), revisedRoster=Atomic<ArchiveCandidateSourceEpoch.Stamp?>(value:nil)
+DispatchQueue.global().async{
+    _=revisedRoster.swap(carousel.recordRoster(replacement))
+    rawHeld.signal()
+}
+precondition(rawHeld.wait(timeout:.now()+2) == .success)
+let newRoster=revisedRoster.with{$0!}
+check(!newPaint.isCurrent && !initialRoster.isCurrent && newRoster.isCurrent && recentChanges==1,"raw alias changes revoke old hydrated result before main")
+check(carousel.recordMembers(original,roster:initialRoster)==nil,"late canceled producer cannot mint fresh projection")
+mainUntil{recentChanges==2}
+let committed=carousel.recordMembers(replacement,roster:newRoster)!
+check(committed.isCurrent && carousel.recordRoster(replacement)==newRoster,"fresh actual roster and hydration recover")
+let disabledHeld=DispatchSemaphore(value:0)
+DispatchQueue.global().async{
+    if PickerRecentSource.accepts(.disabled,picker:true){ _=carousel.recordMembers([],roster:carousel.recordRoster([])) }
+    disabledHeld.signal()
+}
+precondition(disabledHeld.wait(timeout:.now()+2) == .success)
+check(!committed.isCurrent && !newRoster.isCurrent,"disabled top-peer source revokes mounted roster before main")
+let revivedRoster=carousel.recordRoster(replacement)
+let revivedPaint=carousel.recordMembers(replacement,roster:revivedRoster)!
+check(revivedRoster != newRoster && revivedPaint.isCurrent && !committed.isCurrent,"empty-to-enabled ABA never restores old receipt")
 print("PASS \(assertions) actual concurrent producer/stamp/owned-subscription checks using real SwiftSignalKit; synthetic peer/UI models")
 """
 for marker,body in [
     ('ALIASBODY',method(peer_options,'public func peerSelectionPrivacyCandidateIds(').replace('public func','func')),
     ('SOURCEEPOCH',region(prefs,'public final class ArchiveCandidateSourceEpoch {', 'public struct ArchiveCandidateCardEvidence:')),
+    ('RECENTPROJECTIONBODY',region(recentnode,'private struct PickerRecentProjection:', '/// Raw top-peer and hydrated peer-view producers').replace('private struct','struct')),
+    ('RECENTSOURCEBODY',region(recentnode,'private final class PickerRecentSource {','private struct ChatListSearchRecentNodeTransition {').replace('private final class','final class')),
     ('PROJECTIONBODY',region(community,'private struct CommunityPickerProjection:', '/// Owns precisely the subscriptions').replace('private struct','struct')),
     ('ROSTERSOURCEBODY',region(community,'private final class CommunityPickerRosterSource {','private final class CommunityViewScreenComponent:').replace('private final class','final class'))
 ]:

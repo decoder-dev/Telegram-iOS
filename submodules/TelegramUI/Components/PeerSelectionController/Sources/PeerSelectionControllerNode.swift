@@ -1628,6 +1628,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     location: chatListLocation,
                     folder: nil,
                     displaySearchFilters: false,
+                    protectPickerRecents: true,
                     hasDownloads: false,
                     openPeer: { [weak self] peer, chatPeer, threadId, _ in
                         guard let strongSelf = self, let origin = issuingSearch, strongSelf.searchDisplayController?.contentNode === origin,

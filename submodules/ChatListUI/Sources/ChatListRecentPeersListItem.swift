@@ -18,16 +18,18 @@ class ChatListRecentPeersListItem: ListViewItem {
     let strings: PresentationStrings
     let context: AccountContext
     let peers: [EnginePeer]
+    let protectPickerRecents: Bool
     let peerSelected: (EnginePeer) -> Void
     let peerContextAction: (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void
     
     let header: ListViewItemHeader?
     
-    init(theme: PresentationTheme, strings: PresentationStrings, context: AccountContext, peers: [EnginePeer], peerSelected: @escaping (EnginePeer) -> Void, peerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, context: AccountContext, peers: [EnginePeer], protectPickerRecents: Bool = false, peerSelected: @escaping (EnginePeer) -> Void, peerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void) {
         self.theme = theme
         self.strings = strings
         self.context = context
         self.peers = peers
+        self.protectPickerRecents = protectPickerRecents
         self.peerSelected = peerSelected
         self.peerContextAction = peerContextAction
         self.header = nil
@@ -143,7 +145,8 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
                             },
                             isPeerSelected: { _ in
                                 return false
-                            }
+                            },
+                            pickerContext: item.protectPickerRecents ? item.context : nil
                         )
                         strongSelf.ready.set(peersNode.isReady)
                         strongSelf.peersNode = peersNode
