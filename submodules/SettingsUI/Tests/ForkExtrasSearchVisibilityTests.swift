@@ -18,7 +18,7 @@ final class ForkExtrasSearchVisibilityTests: XCTestCase {
         XCTAssertEqual(ids.count, rows.count)
         XCTAssertTrue(rows.allSatisfy { !$0.title.isEmpty })
         XCTAssertTrue(Set<Int32>([134, 2441, 2447, 2461, 1716, 2703]).isSubset(of: ids))
-        XCTAssertTrue(Set<Int32>([135, 136, 2300, 2301, 2442, 2443, 2444, 2445, 2462, 2463, 2464, 2465, 2466]).isDisjoint(with: ids))
+        XCTAssertTrue(Set<Int32>([135, 136, 2300, 2301, 2442, 2443, 2444, 2445, 2462, 2463, 2464, 2465, 2466, 2467]).isDisjoint(with: ids))
         XCTAssertTrue(rows.contains { $0.id == 1716 && $0.focus == .appearance })
         XCTAssertTrue(rows.contains { $0.id == 2703 && $0.focus == .chatList })
     }
@@ -45,9 +45,9 @@ final class ForkExtrasSearchVisibilityTests: XCTestCase {
         settings.equalizerEnabled = true
         settings.regexMessageFiltersEnabled = true
         let rows = self.rows(settings)
-        XCTAssertEqual(Set(rows.map { $0.id }).subtracting(baseline), [135, 2462, 2463, 2464, 2465, 2466])
+        XCTAssertEqual(Set(rows.map { $0.id }).subtracting(baseline), [135, 2462, 2463, 2464, 2465, 2466, 2467])
         XCTAssertTrue(rows.contains { $0.id == 135 && $0.focus == .ninja })
-        XCTAssertTrue(rows.filter { (2462...2466).contains($0.id) }.allSatisfy { $0.focus == .voiceAndRound })
+        XCTAssertTrue(rows.filter { (2462...2467).contains($0.id) }.allSatisfy { $0.focus == .voiceAndRound })
         XCTAssertEqual(self.ids(settings).subtracting(self.ids(settings, isPad: true)), [63])
         XCTAssertTrue(self.ids(settings, isPad: true).subtracting(self.ids(settings)).isEmpty)
     }
@@ -74,6 +74,7 @@ final class ForkExtrasSearchVisibilityTests: XCTestCase {
         XCTAssertEqual(disabled.visibleTarget(for: 2442, isPad: false), 2441)
         XCTAssertEqual(disabled.visibleTarget(for: 2444, isPad: false), 2441)
         XCTAssertEqual(disabled.visibleTarget(for: 2465, isPad: false), 2461)
+        XCTAssertEqual(disabled.visibleTarget(for: 2467, isPad: false), 2461)
         XCTAssertEqual(disabled.visibleTarget(for: 135, isPad: false), 134)
         XCTAssertNil(disabled.visibleTarget(for: 63, isPad: true))
         XCTAssertEqual(disabled.visibleTarget(for: 1716, isPad: false), 1716)
@@ -84,7 +85,7 @@ final class ForkExtrasSearchVisibilityTests: XCTestCase {
         settings.equalizerEnabled = true
         settings.regexMessageFiltersEnabled = true
         let enabled = ForkExtrasSearchVisibility(settings: settings)
-        let visibleIds: [Int32] = [135, 2442, 2443, 2444, 2445, 2462, 2463, 2464, 2465, 2466]
+        let visibleIds: [Int32] = [135, 2442, 2443, 2444, 2445, 2462, 2463, 2464, 2465, 2466, 2467]
         for id in visibleIds {
             XCTAssertEqual(enabled.visibleTarget(for: id, isPad: false), id)
         }

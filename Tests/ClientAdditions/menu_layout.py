@@ -168,14 +168,14 @@ for russian in [false,true] {
   let baseline=searchableIDs(settings)
   precondition(baseline.contains(63) == !isPad)
   precondition(baseline.contains(1716) && baseline.contains(2703))
-  precondition(baseline.isDisjoint(with: Set<Int32>([135,136,2300,2301,2442,2443,2444,2445,2452,2462,2463,2464,2465,2466])))
+  precondition(baseline.isDisjoint(with: Set<Int32>([135,136,2300,2301,2442,2443,2444,2445,2452,2462,2463,2464,2465,2466,2467])))
   settings.voiceChangerInCallsEnabled=true
   precondition(searchableIDs(settings).subtracting(baseline) == Set<Int32>([2442]))
   settings.voiceChangerPreset=5
   settings.equalizerEnabled=true
   settings.regexMessageFiltersEnabled=true
   let enabled=searchableIDs(settings)
-  precondition(enabled.subtracting(baseline)==Set<Int32>([135,2442,2443,2444,2445,2462,2463,2464,2465,2466]))
+  precondition(enabled.subtracting(baseline)==Set<Int32>([135,2442,2443,2444,2445,2462,2463,2464,2465,2466,2467]))
   let visibility=ForkExtrasSearchVisibility(settings: settings)
   settings.regexMessageFilterPatterns=["sensitive-synthetic-pattern"]
   settings.translationBackend = .deepl
@@ -189,6 +189,7 @@ for russian in [false,true] {
   precondition(searchableIDs(settings)==baseline)
   precondition(disabled.visibleTarget(for:2444,isPad:isPad)==2441)
   precondition(disabled.visibleTarget(for:2465,isPad:isPad)==2461)
+  precondition(disabled.visibleTarget(for:2467,isPad:isPad)==2461)
   precondition(disabled.visibleTarget(for:135,isPad:isPad)==134)
  }
 }

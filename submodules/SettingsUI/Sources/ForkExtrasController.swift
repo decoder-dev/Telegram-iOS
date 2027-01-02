@@ -1959,7 +1959,7 @@ public struct ForkExtrasSearchVisibility: Equatable {
             return 2441
         case 2443...2445 where !self.customVoice:
             return (self.voiceMessages || self.voiceCalls) ? 2442 : 2441
-        case 2462...2466 where !self.equalizer:
+        case 2462...2467 where !self.equalizer:
             return 2461
         case 135, 136:
             return self.regex ? id : 134
