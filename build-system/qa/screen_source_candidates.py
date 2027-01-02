@@ -15,8 +15,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+# Match the previous attribute grammar with one whitespace repetition. Two
+# adjacent unbounded whitespace repetitions made invalid lines backtrack
+# exponentially for repeated attributes (CodeQL py/redos).
 TYPE = re.compile(
-    r"^\s*(?:(?:@\w+\s+|public|private|internal|open|fileprivate|final|nonisolated)\s+)*"
+    r"^\s*(?:@\w+\s{2,}|(?:public|private|internal|open|fileprivate|final|nonisolated)\s+)*"
     r"(?:class|struct)\s+([A-Za-z_]\w*(?:Screen|Controller|ControllerImpl|ViewController|Sheet|ActionSheet|Popup|Overlay))"
     r"(?:\s*<[^>]*>)?\s*[:{]"
 )
