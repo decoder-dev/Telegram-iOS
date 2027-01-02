@@ -277,6 +277,7 @@ public func coloredThemeIndex(reference: PresentationThemeReference, accentColor
 }
 
 public enum PresentationFontSize: Int32, CaseIterable {
+    // The seven original values are the persisted, manual Text Size choices. Never renumber them.
     case extraSmall = 0
     case small = 1
     case regular = 2
@@ -284,6 +285,40 @@ public enum PresentationFontSize: Int32, CaseIterable {
     case extraLarge = 4
     case extraLargeX2 = 5
     case medium = 6
+
+    // System-only Dynamic Type values. These describe the current presentation, not a new saved slider position.
+    case systemExtraExtraLarge = 7
+    case accessibilityMedium = 8
+    case accessibilityLarge = 9
+    case accessibilityExtraLarge = 10
+    case accessibilityExtraExtraLarge = 11
+    case accessibilityExtraExtraExtraLarge = 12
+
+    public static let manualSizes: [PresentationFontSize] = [.extraSmall, .small, .medium, .regular, .large, .extraLarge, .extraLargeX2]
+
+    public var isSystemOnly: Bool {
+        return !Self.manualSizes.contains(self)
+    }
+
+    /// Defensive: if a transient system category reaches a manual setting, keep the old slider's nearest choice.
+    public var manualSelection: PresentationFontSize {
+        switch self {
+        case .systemExtraExtraLarge:
+            return .large
+        case .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge:
+            return .extraLargeX2
+        default:
+            return self
+        }
+    }
+
+    /// Older installations recognised only 0...6 in settings. Keep unknown raw values invalid on decode.
+    public init?(manualRawValue: Int32) {
+        guard let value = Self(rawValue: manualRawValue), !value.isSystemOnly else {
+            return nil
+        }
+        self = value
+    }
 }
 
 public enum AutomaticThemeSwitchTimeBasedSetting: Codable, Equatable {
@@ -751,8 +786,8 @@ public struct PresentationThemeSettings: Codable {
         self.themeSpecificAccentColors = themeSpecificAccentColors
         self.themeSpecificChatWallpapers = themeSpecificChatWallpapers
         self.useSystemFont = useSystemFont
-        self.fontSize = fontSize
-        self.listsFontSize = listsFontSize
+        self.fontSize = fontSize.manualSelection
+        self.listsFontSize = listsFontSize.manualSelection
         self.chatBubbleSettings = chatBubbleSettings
         self.automaticThemeSwitchSetting = automaticThemeSwitchSetting
         self.largeEmoji = largeEmoji
@@ -802,9 +837,9 @@ public struct PresentationThemeSettings: Codable {
         
         self.useSystemFont = try container.decodeIfPresent(Int32.self, forKey: "useSystemFont").map { $0 != 0 } ?? Self.defaultUseSystemFont
 
-        let fontSize = PresentationFontSize(rawValue: try container.decodeIfPresent(Int32.self, forKey: "f") ?? PresentationFontSize.regular.rawValue) ?? .regular
+        let fontSize = PresentationFontSize(manualRawValue: try container.decodeIfPresent(Int32.self, forKey: "f") ?? PresentationFontSize.regular.rawValue) ?? .regular
         self.fontSize = fontSize
-        self.listsFontSize = PresentationFontSize(rawValue: try container.decodeIfPresent(Int32.self, forKey: "lf") ?? PresentationFontSize.regular.rawValue) ?? fontSize
+        self.listsFontSize = PresentationFontSize(manualRawValue: try container.decodeIfPresent(Int32.self, forKey: "lf") ?? PresentationFontSize.regular.rawValue) ?? fontSize
 
         self.chatBubbleSettings = try container.decodeIfPresent(PresentationChatBubbleSettings.self, forKey: "chatBubbleSettings") ?? PresentationChatBubbleSettings.default
         self.automaticThemeSwitchSetting = try container.decodeIfPresent(AutomaticThemeSwitchSetting.self, forKey: "automaticThemeSwitchSetting") ?? AutomaticThemeSwitchSetting(force: false, trigger: .system, theme: .builtin(.night))
@@ -840,8 +875,8 @@ public struct PresentationThemeSettings: Codable {
         try container.encode(mappedThemeSpecificChatWallpapers, forKey: "themeSpecificChatWallpapers")
 
         try container.encode((self.useSystemFont ? 1 : 0) as Int32, forKey: "useSystemFont")
-        try container.encode(self.fontSize.rawValue, forKey: "f")
-        try container.encode(self.listsFontSize.rawValue, forKey: "lf")
+        try container.encode(self.fontSize.manualSelection.rawValue, forKey: "f")
+        try container.encode(self.listsFontSize.manualSelection.rawValue, forKey: "lf")
         try container.encode(self.chatBubbleSettings, forKey: "chatBubbleSettings")
         try container.encode(self.automaticThemeSwitchSetting, forKey: "automaticThemeSwitchSetting")
         try container.encode(self.largeEmoji, forKey: "largeEmoji")

@@ -127,6 +127,7 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
                         peersNode.updateThemeAndStrings(theme: item.theme, strings: item.strings)
                     } else {
                         peersNode = ChatListSearchRecentPeersNode(
+                            accountId: item.context.account.id.int64,
                             accountPeerId: item.context.account.peerId,
                             stateManager: item.context.account.stateManager,
                             energyUsageSettings: item.context.sharedContext.energyUsageSettings,

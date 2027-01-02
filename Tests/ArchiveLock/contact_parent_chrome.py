@@ -41,8 +41,18 @@ assert "guard lease.ownPushed(card, navigation: navigation)" in controller
 assert "guard current() else { return }\n                    UIPasteboard.general.string = value" in vcard
 for binding in ["ownPresented(contextMenuController)", "ownPushed(value, navigation:", "ownPresented(value)", "deviceContactPresentationLease: lease", "ownPushed(contactsController,", "ownPresented(screen)", "ownPresented(composer)"]:
     assert binding in vcard, binding
-for binding in ["ownPushed(countryController", "ownPushed(infoController", "ownPushed(scanController", "ownPresented(composer)", "guard self.deviceContactPresentationLease?.isCurrent != false"]:
+for binding in ["ownPushed(countryController", "ownPushed(infoController", "ownPushed(scanController", "ownPresented(composer)"]:
     assert binding in new_contact, binding
+# The deferred write uses the captured lease, not an unchecked replacement
+# property. Pin immediate admission, the independent phone-write grant, and
+# the checks that suppress completion after revocation.
+completion = new_contact.split("fileprivate func complete(result:", 1)[1]
+assert completion.index("let selectionLease = self.deviceContactPresentationLease") < completion.index("guard selectionLease?.isCurrent != false else { return }") < completion.index("let sourceValid = selectionLease?.captureSourceValidation()") < completion.index("let admission: (() -> Bool)? = selectionLease.map { lease in { lease.isCurrent } }") < completion.index("self.context.engine.contacts.addContactInteractively(")
+assert "guard !result.syncContactToPhone || selectionLease == nil || sourceValid != nil else { return }" in completion
+assert completion.count("admission: admission") >= 2
+assert "if self?.deviceContactPresentationLease?.isCurrent != false, !result.syncContactToPhone" in completion
+assert "if let self, self.deviceContactPresentationLease?.isCurrent != false, let contactIdAndData" in completion
+assert "createContactWithData(composedContactData, stillAllowed: $0)" in completion
 scoped_url = vcard[vcard.index('    openUrlImpl = '):vcard.index('    displayCopyContextMenuImpl = ')]
 assert scoped_url.index('ownPresented(prompt)') < scoped_url.index('return\n        }\n        context.sharedContext.openExternalUrl') and 'lease.ownPresented(safari)' in scoped_url
 nav = src("submodules/TelegramUI/Sources/NavigateToChatController.swift")

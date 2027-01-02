@@ -132,6 +132,21 @@ final class ArchiveSessionTests: XCTestCase {
         session.relock()
         XCTAssertNotEqual(generations.last, beforeLockedRelock, "Already-locked relock must invalidate pending callbacks too")
         XCTAssertEqual(generations.last, session.authorizationGeneration)
+
+        let prompt = session.legacyPromptGeneration(accountId: 9212, accountPeerId: peer)!
+        let strict = session.authorizationGeneration
+        session.relock(keepLegacyForegroundPrompt: true)
+        XCTAssertNotEqual(session.authorizationGeneration, strict)
+        XCTAssertEqual(session.legacyPromptGeneration(accountId: 9212, accountPeerId: peer), prompt)
+        XCTAssertTrue(session.unlockAfterLegacyPrompt(accountId: 9212, accountPeerId: peer, generation: prompt), "Same-login foreground AutoFill may complete")
+        session.relock()
+        XCTAssertFalse(session.unlockAfterLegacyPrompt(accountId: 9212, accountPeerId: peer, generation: prompt), "Real background/Lock Now must revoke even legacy prompts")
+        let retained = session.legacyPromptGeneration(accountId: 9212, accountPeerId: peer)!
+        session.bindPasswordProtection(accountId: 9214, accountPeerId: peer, isPasswordConfigured: .single(true))
+        XCTAssertNil(session.legacyPromptGeneration(accountId: 9212, accountPeerId: peer))
+        XCTAssertFalse(session.unlockAfterLegacyPrompt(accountId: 9214, accountPeerId: peer, generation: retained))
+        session.bindPasswordProtection(accountId: 9212, accountPeerId: peer, isPasswordConfigured: .single(true))
+        XCTAssertFalse(session.unlockAfterLegacyPrompt(accountId: 9212, accountPeerId: peer, generation: retained), "Returning to A cannot revive its earlier prompt")
     }
 
     func testAtoBtoADoesNotCarryTheUnlockOfAnIdenticalPeerId() {
@@ -161,18 +176,32 @@ final class ArchiveSessionTests: XCTestCase {
     func testIndividualChatRelocksWithoutRequiringArchiveProtection() {
         let session = ArchiveLockSession.shared
         let peer = EnginePeer.Id(6001)
-        session.bindPasswordProtection(accountId: 6001, isPasswordConfigured: .single(false))
-        session.bindLockedPeerIds(accountId: 6001, lockedPeerIds: .single([peer]))
+        let accountPeer = EnginePeer.Id(6010)
+        let policy = ValuePipe<Set<EnginePeer.Id>?>()
+        session.bindPasswordProtection(accountId: 6001, accountPeerId: accountPeer, isPasswordConfigured: .single(false))
+        session.bindSavedMessagesLock(accountId: 6001, isLocked: .single(false))
+        session.bindLockedPeerPolicy(accountId: 6001, lockedPeerIds: policy.signal())
         XCTAssertFalse(session.isPasswordConfigured)
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6001, accountPeerId: accountPeer), "Folder protection off is not proof of resolved individual-peer policy")
+        policy.putNext([peer])
         XCTAssertTrue(session.isLockActive)
-        XCTAssertTrue(session.isLockedArchivedPeer(peer))
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6001, accountPeerId: accountPeer))
+        XCTAssertFalse(session.isLockedArchivedPeer(EnginePeer.Id(6002), accountId: 6001, accountPeerId: accountPeer))
         session.unlock()
-        XCTAssertFalse(session.isLockedArchivedPeer(peer))
+        XCTAssertFalse(session.isLockedArchivedPeer(peer, accountId: 6001, accountPeerId: accountPeer))
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6002, accountPeerId: accountPeer), "An unlocked record must never unmask a retained different record of the same peer")
+        policy.putNext(nil)
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6001, accountPeerId: accountPeer), "Pending/unreadable policy cannot inherit an open session")
         session.relock()
-        XCTAssertTrue(session.isLockedArchivedPeer(peer))
-        session.bindPasswordProtection(accountId: 6002, isPasswordConfigured: .single(false))
+        policy.putNext([peer])
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6001, accountPeerId: accountPeer))
+        session.bindPasswordProtection(accountId: 6002, accountPeerId: accountPeer, isPasswordConfigured: .single(false))
+        XCTAssertTrue(session.isLockedArchivedPeer(peer, accountId: 6002, accountPeerId: accountPeer), "New record must wait for its own membership")
+        session.bindSavedMessagesLock(accountId: 6002, isLocked: .single(false))
+        session.bindLockedPeerIds(accountId: 6002, lockedPeerIds: .single([]))
         XCTAssertFalse(session.isLockActive)
-        XCTAssertFalse(session.isLockedArchivedPeer(peer))
+        XCTAssertFalse(session.isLockedArchivedPeer(peer, accountId: 6002, accountPeerId: accountPeer))
+        XCTAssertFalse(session.isLockedArchivedPeer(accountPeer, accountId: 6002, accountPeerId: accountPeer), "Ordinary Saved Messages restored after independent cache resolves")
     }
     func testPresentationFenceIsSynchronousAndScopedToExactLogin() {
         let session = ArchiveLockSession.shared
@@ -190,10 +219,13 @@ final class ArchiveSessionTests: XCTestCase {
         let d = ArchiveProtectionPresentationFence.state(accountId: 81010, accountPeerId: peer).startStrict(next: { state = $0 })
         defer { a.dispose(); b.dispose(); c.dispose(); d.dispose() }
         XCTAssertNil(actual)
+        let invalidationStart = SharePresentationBoundary.invalidationCount
         XCTAssertNil(ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: other, generation: generation))
         XCTAssertNil(ArchiveProtectionPresentationFence.begin(accountId: 81020, accountPeerId: peer, generation: generation))
+        XCTAssertEqual(SharePresentationBoundary.invalidationCount, invalidationStart, "Unadmitted fence is a no-op")
         guard let first = ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: generation),
               let second = ArchiveProtectionPresentationFence.begin(accountId: 81010, accountPeerId: peer, generation: generation) else { return XCTFail("Missing valid fence") }
+        XCTAssertEqual(SharePresentationBoundary.invalidationCount, invalidationStart + 2, "Every accepted fence synchronously revokes external presentation")
         XCTAssertEqual(actual, second.revision, "Must already be covered synchronously")
         XCTAssertNotEqual(first.revision, second.revision)
         XCTAssertNil(wrongPeer)
@@ -202,8 +234,10 @@ final class ArchiveSessionTests: XCTestCase {
         ArchiveProtectionPresentationFence.rollbackFailedWrite(first)
         XCTAssertEqual(actual, second.revision, "Old failure cannot erase newer accepted protection")
         ArchiveProtectionPresentationFence.markDurablyCommitted(first)
+        XCTAssertEqual(SharePresentationBoundary.invalidationCount, invalidationStart + 2, "Obsolete ticket cannot mutate the current fence")
         XCTAssertNil(state?.presentedRevision(stored: second.revision), "An old receipt cannot release the latest fence")
         ArchiveProtectionPresentationFence.markDurablyCommitted(second)
+        XCTAssertEqual(SharePresentationBoundary.invalidationCount, invalidationStart + 3, "Durable current commit revokes again")
         XCTAssertEqual(state?.presentedRevision(stored: second.revision), second.revision)
         XCTAssertNil(state?.presentedRevision(stored: first.revision))
         ArchiveProtectionPresentationFence.rollbackFailedWrite(second)

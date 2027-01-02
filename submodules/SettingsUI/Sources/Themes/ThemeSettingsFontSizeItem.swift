@@ -13,43 +13,14 @@ import ComponentFlow
 import SliderComponent
 
 private func fontSizeSliderValue(_ fontSize: PresentationFontSize) -> Int {
-    switch fontSize {
-    case .extraSmall:
-        return 0
-    case .small:
-        return 1
-    case .medium:
-        return 2
-    case .regular:
-        return 3
-    case .large:
-        return 4
-    case .extraLarge:
-        return 5
-    case .extraLargeX2:
-        return 6
-    }
+    return PresentationFontSize.manualSizes.firstIndex(of: fontSize.manualSelection) ?? 3
 }
 
 private func fontSizeForSliderValue(_ value: Int) -> PresentationFontSize {
-    switch value {
-    case 0:
-        return .extraSmall
-    case 1:
-        return .small
-    case 2:
-        return .medium
-    case 3:
-        return .regular
-    case 4:
-        return .large
-    case 5:
-        return .extraLarge
-    case 6:
-        return .extraLargeX2
-    default:
+    guard PresentationFontSize.manualSizes.indices.contains(value) else {
         return .regular
     }
+    return PresentationFontSize.manualSizes[value]
 }
 
 class ThemeSettingsFontSizeItem: ListViewItem, ItemListItem {
@@ -272,7 +243,7 @@ class ThemeSettingsFontSizeItemNode: ListViewItemNode, ItemListItemNode {
                         component: AnyComponent(
                             SliderComponent(
                                 content: .discrete(.init(
-                                    valueCount: 7,
+                                    valueCount: PresentationFontSize.manualSizes.count,
                                     value: fontSizeSliderValue(item.fontSize),
                                     markPositions: true,
                                     valueUpdated: { [weak self] value in

@@ -215,7 +215,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                     |> deliverOnMainQueue).startStandalone(next: { peer in
                         guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId),
-                              !ArchiveLockSession.shared.isLockedArchivedPeer(peerId), let peer,
+                              !ArchiveLockSession.shared.isLockedArchivedPeer(peerId, accountId: context.account.id.int64, accountPeerId: context.account.peerId), let peer,
                               !recentOnly || bananaFocusPeerIsEligible(peer),
                               let navigationController = navigationControllerImpl?() else {
                             return
@@ -267,7 +267,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                             choices?.dismissAnimated()
                             let peerId = EnginePeer.Id(bookmark.peerId)
                             BananaBookmarkReminders.schedule(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity, delay: delay, russian: russian, stillEligible: {
-                                guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId), !ArchiveLockSession.shared.isLockedArchivedPeer(peerId),
+                                guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId), !ArchiveLockSession.shared.isLockedArchivedPeer(peerId, accountId: context.account.id.int64, accountPeerId: context.account.peerId),
                                       let current = ForkMessageBookmarks.find(accountPeerId: accountPeerId, peerId: bookmark.peerId, messageNamespace: bookmark.messageNamespace, messageId: bookmark.messageId) else { return false }
                                 return current.readingState == .later
                             }, completion: { ok in

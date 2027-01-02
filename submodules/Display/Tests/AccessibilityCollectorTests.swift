@@ -238,6 +238,45 @@ final class AccessibilityCollectorTests: XCTestCase {
         XCTAssertEqual(self.labels(of: listView.view), self.visibleAndEdgeRowLabels(listView))
     }
 
+    /// All four protected roster entry points hold an existential ListView. Its required privacy
+    /// operation must dispatch to the real backend and retire only departing visual/AX artifacts.
+    func testProtectedRosterRetiresDepartingArtifactsThroughListViewProtocol() {
+        let backend = self.makeListView(rowCount: 1)
+        guard let current = self.rowNode(backend, label: "row 0") else {
+            XCTFail("current roster row is not loaded")
+            return
+        }
+        let departing = ListViewItemNode(layerBacked: false)
+        departing.frame = CGRect(x: 0.0, y: 76.0, width: 400.0, height: 76.0)
+        departing.isAccessibilityElement = true
+        departing.accessibilityLabel = "departed protected row"
+        let oldHeader = ListViewItemHeaderNode()
+        oldHeader.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 20.0)
+        oldHeader.isAccessibilityElement = true
+        oldHeader.accessibilityLabel = "departed protected header"
+        backend.addSubnode(departing)
+        backend.addSubnode(oldHeader)
+        XCTAssertNil(departing.index)
+        XCTAssertFalse(current.isHidden)
+        XCTAssertFalse(current.accessibilityElementsHidden)
+
+        let list: any ListView = backend
+        list.isHidden = true
+        list.retireArchiveCandidateArtifacts()
+        XCTAssertTrue(departing.isHidden)
+        XCTAssertTrue(departing.accessibilityElementsHidden)
+        XCTAssertTrue(oldHeader.isHidden)
+        XCTAssertTrue(oldHeader.accessibilityElementsHidden)
+        XCTAssertFalse(current.isHidden)
+        XCTAssertFalse(current.accessibilityElementsHidden)
+        XCTAssertEqual(current.index, 0)
+        XCTAssertTrue(departing.supernode === backend, "the list owns animation cleanup")
+        XCTAssertTrue(oldHeader.supernode === backend)
+        list.isHidden = false
+        self.spinRunLoop()
+        XCTAssertEqual(self.labels(of: backend.view), ["row 0"])
+    }
+
     /// Focusing the exposed row below the bottom edge scrolls it into view (`ensureItemNodeVisibleForAccessibilityFocus`), and the row after
     /// it becomes the new edge row in the tree.
     func testFocusingEdgeRowScrollsItIntoView() {

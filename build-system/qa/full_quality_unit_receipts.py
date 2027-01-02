@@ -20,6 +20,12 @@ SHARE_GROUPING_CORE = PROXY_CORE + "#StandaloneSendGroupingTests"
 SHARE_BATCHES_CORE = PROXY_CORE + "#StandaloneSendBatchesTests"
 SHARE_ITEMS = "//submodules/ShareItems:ShareItemsTests"
 SHARE_SCREEN = "//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests"
+COMPONENT_FLOW = "//submodules/ComponentFlow:ComponentFlowTests"
+GLASS_BACKGROUND = "//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests"
+STORY_FOOTER = "//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests"
+AUDIO = "//submodules/TelegramAudio:TelegramAudioTests"
+ITEM_LIST_LAYOUT = "//submodules/ItemListUI:SettingsRowLayoutTests"
+DISPLAY_PRIVACY = "//submodules/Display:DisplayPrivacyTests"
 CLASS_FILTERS = {PROXY_CORE: "ProxySettingsTests",
                  SHARE_GROUPING_CORE:"StandaloneSendGroupingTests",
                  SHARE_BATCHES_CORE:"StandaloneSendBatchesTests"}
@@ -40,6 +46,20 @@ TARGETS = {
     SHARE_SCREEN: ("TelegramUI/Components/ShareScreen", "ShareScreenTestsLib"),
     SHARE_GROUPING_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
     SHARE_BATCHES_CORE: ("TelegramCore", "TelegramCoreTestsLib"),
+    COMPONENT_FLOW: ("ComponentFlow", "ComponentFlowTestsLib"),
+    GLASS_BACKGROUND: ("TelegramUI/Components/GlassBackgroundComponent", "GlassBackgroundComponentTestsLib"),
+    STORY_FOOTER: ("TelegramUI/Components/Stories/StoryFooterPanelComponent", "StoryFooterPanelComponentTestsLib"),
+    AUDIO: ("TelegramAudio", "TelegramAudioTestsLib"),
+    ITEM_LIST_LAYOUT: ("ItemListUI", "SettingsRowLayoutTestsLib"),
+    DISPLAY_PRIVACY: ("Display", "DisplayAccessibilityTestsLib"),
+}
+ADDITIONAL_RUNNERS = {
+    COMPONENT_FLOW: "ComponentFlowTestRunner",
+    GLASS_BACKGROUND: "GlassBackgroundComponentTestRunner",
+    STORY_FOOTER: "StoryFooterPanelComponentTestRunner",
+    AUDIO: "TelegramAudioTestRunner",
+    ITEM_LIST_LAYOUT: "SettingsRowLayoutTestRunner",
+    DISPLAY_PRIVACY: "DisplayPrivacyTestRunner",
 }
 # The pinned XCTest sources use top-level classes and four-space test methods.
 # Fail closed on a different shape instead of assigning a method to a stale class.
@@ -120,6 +140,16 @@ def source_inventory(root):
                         if other not in files:
                             require(watched.search(other.read_text()) is None, "Core send class/base extended outside frozen sources")
                     core_send_sources_checked = True
+        elif target == AUDIO:
+            # The native audio library explicitly excludes the separate macOS
+            # policy suite. Reject any other exclusion or glob instead of
+            # silently claiming the host-only XCTest methods ran on iOS.
+            require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1 and
+                    re.search(r'(?m)^\s*srcs\s*=\s*glob\(\s*\[\s*"Tests/\*\*/\*\.swift"\s*,?\s*\]\s*,\s*'
+                              r'exclude\s*=\s*\[\s*"Tests/Policy/\*\*"\s*,?\s*\]\s*\)\s*,\s*$', body),
+                    "changed audio native/host boundary; audit before repinning")
+            files = sorted(path for path in (base / "Tests").rglob("*.swift")
+                           if not path.is_relative_to(base / "Tests/Policy"))
         else:
             require(len(re.findall(r"(?m)^\s*srcs\s*=", body)) == 1, "unexpected test srcs count")
             src = re.search(r'(?ms)^\s*srcs\s*=\s*(glob\(\s*)?\[(.*?)\]\s*(\))?\s*,\s*$', body)
@@ -139,13 +169,21 @@ def source_inventory(root):
         require(native is not None, "missing exact native target")
         runner_name = ("TelegramCoreTestRunner" if target in CORE_SELECTIONS else
                        "ShareItemsTestRunner" if target == SHARE_ITEMS else
-                       "ShareScreenTestRunner" if target == SHARE_SCREEN else None)
+                       "ShareScreenTestRunner" if target == SHARE_SCREEN else ADDITIONAL_RUNNERS.get(target))
         if runner_name:
             require(re.search(r'(?m)^\s*runner\s*=\s*":'+re.escape(runner_name)+r'"\s*,\s*$', native[1]),
                     "unexpected selected test runner")
             runner = re.search(r'(?ms)^ios_test_runner\(\s*name\s*=\s*"'+re.escape(runner_name)+r'"(.*?)^\)', text)
             require(runner is not None and re.search(r'(?m)^\s*device_type\s*=\s*"iPhone 17"\s*,\s*$', runner[1]) and
                     re.search(r'(?m)^\s*os_version\s*=\s*"26\.5"\s*,\s*$', runner[1]), "selected runner pin changed")
+        if target == DISPLAY_PRIVACY:
+            # This suite needs UIKit's real app host, but the strict receipt
+            # verifier also requires one fresh simulator's creation/disposal.
+            # Do not silently substitute the interactive reused simulator.
+            require(re.search(r'(?m)^\s*test_host\s*=\s*":DisplayAccessibilityTestHost"\s*,\s*$', native[1]) is not None
+                    and re.search(r'(?m)^\s*env\s*=', native[1]) is None
+                    and re.search(r'(?m)^\s*pre_action\s*=', runner[1]) is None,
+                    "Display privacy suite must use the exact host and fresh simulator")
         deps = re.search(r'(?ms)^\s*deps\s*=\s*\[(.*?)\]\s*,\s*$', native[1])
         require(deps is not None and re.fullmatch(r'\s*":' + re.escape(lib) + r'"\s*,?\s*', deps[1]) is not None,
                 "native target does not use the frozen exact test library")

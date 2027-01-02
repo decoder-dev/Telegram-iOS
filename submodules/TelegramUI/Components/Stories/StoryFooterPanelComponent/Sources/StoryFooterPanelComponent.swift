@@ -15,8 +15,14 @@ import AnimatedCountLabelNode
 import MessageInputActionButtonComponent
 
 // Every counter of the footer (views, reactions, reposts) reads in the same compact form, "151.1K" or "1.2M".
-func storyFooterCountSegment(_ count: Int) -> AnimatedCountLabelView.Segment {
-    return .number(count, NSAttributedString(string: countString(Int64(count)), font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+func storyFooterCountSegment(_ count: Int, fontSize: CGFloat = 17.0) -> AnimatedCountLabelView.Segment {
+    return .number(count, NSAttributedString(string: countString(Int64(count)), font: Font.with(size: floor(fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white))
+}
+
+// A channel displays an eye icon and its count, not the textual suffix used by personal stories.
+// That distinction must not hide a visible count (and the viewers-list action) from VoiceOver.
+func storyFooterShowsViewStats(displayViews: Bool, isPending: Bool, isChannel: Bool, hasViewLabel: Bool) -> Bool {
+    return displayViews && !isPending && (isChannel || hasViewLabel)
 }
 
 public final class StoryFooterPanelComponent: Component {
@@ -128,6 +134,9 @@ public final class StoryFooterPanelComponent: Component {
             return false
         }
         if lhs.canViewChannelStats != rhs.canViewChannelStats {
+            return false
+        }
+        if lhs.canShare != rhs.canShare {
             return false
         }
         if lhs.externalViews != rhs.externalViews {
@@ -430,7 +439,7 @@ public final class StoryFooterPanelComponent: Component {
             
             var regularSegments: [AnimatedCountLabelView.Segment] = []
             if viewCount != 0 {
-                regularSegments.append(.number(viewCount, NSAttributedString(string: countString(Int64(viewCount)), font: Font.with(size: floor(component.fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white)))
+                regularSegments.append(storyFooterCountSegment(viewCount, fontSize: component.fontSize))
             }
             
             let viewPart: String
@@ -498,7 +507,7 @@ public final class StoryFooterPanelComponent: Component {
                 let reactionStatsLayout = reactionStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: floor(component.fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(reactionCount, fontSize: component.fontSize)
                     ],
                     reducedLetterSpacing: true,
                     transition: (isFirstTime || reactionsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
@@ -552,7 +561,7 @@ public final class StoryFooterPanelComponent: Component {
                 let repostStatsLayout = repostStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(forwardCount, NSAttributedString(string: "\(forwardCount)", font: Font.with(size: floor(component.fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(forwardCount, fontSize: component.fontSize)
                     ],
                     reducedLetterSpacing: true,
                     transition: (isFirstTime || repostTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
@@ -740,7 +749,7 @@ public final class StoryFooterPanelComponent: Component {
                 let reactionStatsLayout = likeStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: floor(component.fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(reactionCount, fontSize: component.fontSize)
                     ],
                     transition: (isFirstTime || likeStatsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
                 )
@@ -847,7 +856,7 @@ public final class StoryFooterPanelComponent: Component {
                     let forwardStatsLayout = forwardStatsText.update(
                         size: CGSize(width: availableSize.width, height: size.height),
                         segments: [
-                            .number(forwardCount, NSAttributedString(string: "\(forwardCount)", font: Font.with(size: floor(component.fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white))
+                            storyFooterCountSegment(forwardCount, fontSize: component.fontSize)
                         ],
                         transition: (isFirstTime || likeStatsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
                     )
@@ -890,7 +899,7 @@ public final class StoryFooterPanelComponent: Component {
                                 guard let self, let component = self.component else {
                                     return
                                 }
-                                guard case .up = action else {
+                                guard case .up = action, component.canShare else {
                                     return
                                 }
                                 component.repostAction()
@@ -947,7 +956,7 @@ public final class StoryFooterPanelComponent: Component {
                                 guard let self, let component = self.component else {
                                     return
                                 }
-                                guard case .up = action else {
+                                guard case .up = action, component.canShare else {
                                     return
                                 }
                                 component.forwardAction()
@@ -1018,9 +1027,11 @@ public final class StoryFooterPanelComponent: Component {
             let isPending = component.storyItem.isPending
             // VoiceOver: the views line as one button, in the words it shows ("No views", "3 views"); it opens the
             // viewers list only where the tap does.
-            if viewPart.isEmpty || isPending {
+            if !storyFooterShowsViewStats(displayViews: component.displayViews, isPending: isPending, isChannel: component.isChannel, hasViewLabel: !viewPart.isEmpty) {
                 self.viewStatsButton.isAccessibilityElement = false
                 self.viewStatsButton.accessibilityElementsHidden = true
+                self.viewStatsButton.accessibilityLabel = nil
+                self.viewStatsButton.accessibilityValue = nil
             } else {
                 self.viewStatsButton.accessibilityElementsHidden = false
                 self.viewStatsButton.isAccessibilityElement = true
@@ -1034,7 +1045,7 @@ public final class StoryFooterPanelComponent: Component {
                     accessibilityValue.append("\(component.strings.Story_ViewList_TitleReactions): \(reactionCount)")
                 }
                 self.viewStatsButton.accessibilityValue = accessibilityValue.isEmpty ? nil : accessibilityValue.joined(separator: ", ")
-                self.viewStatsButton.accessibilityTraits = displayViewLists ? .button : .staticText
+                self.viewStatsButton.accessibilityTraits = displayViewLists && component.expandFraction == 0.0 ? .button : .staticText
             }
             self.viewsIconView.isHidden = isPending
             self.viewStatsCountText.isHidden = isPending

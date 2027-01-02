@@ -111,7 +111,7 @@ class MessageBookmarksTests(unittest.TestCase):
         screen = read('submodules/SettingsUI/Sources/ForkMessageBookmarksController.swift')
         self.assertIn('public func forkMessageBookmarksController(context: AccountContext, initialReading: ForkMessageBookmark.ReadingState? = nil, recentOnly: Bool = false) -> ViewController', screen)
         self.assertIn('guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId)', screen)
-        self.assertIn('!ArchiveLockSession.shared.isLockedArchivedPeer(peerId)', screen)
+        self.assertIn('!ArchiveLockSession.shared.isLockedArchivedPeer(peerId, accountId: context.account.id.int64, accountPeerId: context.account.peerId)', screen)
         self.assertIn('subject: .message(id: .id(messageId)', screen)
         self.assertIn('ForkMessageBookmarks.remove(', screen)
 

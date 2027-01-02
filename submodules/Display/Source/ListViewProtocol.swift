@@ -89,6 +89,11 @@ public protocol ListView: ASDisplayNode {
     func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode, focusedFrame: CGRect?)
 
     func clearHighlightAnimated(_ animated: Bool)
+
+    /// Retire departing row/header/crossfade artifacts while a protected list is covered.
+    /// A conforming backend must implement this before its current receipt may uncover content;
+    /// intentionally no default no-op implementation.
+    func retireArchiveCandidateArtifacts()
 }
 
 // MARK: - Default Parameter Values

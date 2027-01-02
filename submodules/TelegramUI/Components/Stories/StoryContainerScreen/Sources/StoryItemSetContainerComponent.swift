@@ -1967,7 +1967,10 @@ public final class StoryItemSetContainerComponent: Component {
                         } else if component.slice.effectivePeer.id != component.context.account.peerId, !component.slice.item.storyItem.isPending, case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
                             displayFooterViews = false
                         }
-                        if component.slice.item.storyItem.isForwardingDisabled {
+                        // The footer is built for each visible story, including its neighbours during a swipe.
+                        // The action closures address the central story, so neither the rendered item nor the
+                        // central story may grant sharing for a protected counterpart during the transition.
+                        if item.storyItem.isForwardingDisabled || component.slice.item.storyItem.isForwardingDisabled {
                             canShare = false
                         }
                         
@@ -2089,13 +2092,13 @@ public final class StoryItemSetContainerComponent: Component {
                                         self.performLikeAction()
                                     },
                                     forwardAction: { [weak self] in
-                                        guard let self else {
+                                        guard let self, self.component?.slice.item.id == item.id else {
                                             return
                                         }
                                         self.sendMessageContext.performShareAction(view: self)
                                     },
                                     repostAction: { [weak self] in
-                                        guard let self else {
+                                        guard let self, self.component?.slice.item.id == item.id else {
                                             return
                                         }
                                         self.openStoryEditing(repost: true)

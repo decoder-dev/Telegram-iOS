@@ -5,7 +5,9 @@ import AVFoundation
 // The route and output-mode code is shared by both, so they route identically.
 
 func describeAudioPort(_ port: AVAudioSessionPortDescription) -> String {
-    return "\(port.portName) [\(port.portType.rawValue)]"
+    // Bluetooth and external accessories can carry a person's name. Keep the
+    // system's route category but never include the port name or device UID.
+    return port.portType.rawValue
 }
 
 /// Everything needed to tell "the app pinned this input" apart from "the system chose this input".
@@ -20,7 +22,7 @@ func audioInputStateDescription() -> String {
 /// The output side of the session: whether a call is still in voiceChat, where its sound goes and the hardware
 /// volume (bug #205: a group call too loud on wired headphones at the lowest hardware volume).
 public func audioSessionOutputStateDescription(category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions, outputs: [AudioSessionRoutePort], outputVolume: Float) -> String {
-    let outputsDescription = outputs.map({ "\($0.name) [\($0.portType.rawValue)]" }).joined(separator: ", ")
+    let outputsDescription = outputs.map(\.portType.rawValue).joined(separator: ", ")
     return "category=\(category.rawValue) mode=\(mode.rawValue) options=\(options.rawValue) route.outputs=[\(outputsDescription)] outputVolume=\(String(format: "%.3f", outputVolume))"
 }
 

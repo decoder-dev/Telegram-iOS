@@ -95,10 +95,10 @@ extension PeerInfoScreenNode {
                     return
                 }
                 ensureHiddenAccountUnlocked(context: self.context, owner: owner, completion: { [weak self] success in
-                    guard let self, success else {
+                    guard let self, success,
+                          HiddenAccountsSession.shared.unlock(accountId: id.int64, ownerAccountId: ownerId) else {
                         return
                     }
-                    HiddenAccountsSession.shared.unlock(accountId: id.int64)
                     self.logoutAccount(id: id)
                 })
             })

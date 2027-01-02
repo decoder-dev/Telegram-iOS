@@ -296,8 +296,9 @@ precondition(boundary?.width == 65535)
         self.assertIn('previousItem?.id != component.item.id', story)
         menu = read('submodules/SettingsUI/Sources/ForkExtrasController.swift')
         self.assertIn('arguments.openCategory(.appearance)', menu)
-        # The island block opens the Appearance screen; later blocks (glass bubbles) follow it.
-        self.assertIn('(.appearance, [[1618, 1531, 1532, 1553, 1619]', menu)
+        # Appearance now puts the local-only theme choice first, then the
+        # island block, and then the remaining appearance block.
+        self.assertIn('(.appearance, [[1716, 2719], [1618, 1531, 1532, 1553, 1619], [1597]])', menu)
         links = read('submodules/SettingsUI/Sources/BananaSettingsLinks.swift')
         self.assertIn('case "island": focus = .appearance', links)
         self.assertIn('case "appearance", "chatlist": focus = .chatList', links)

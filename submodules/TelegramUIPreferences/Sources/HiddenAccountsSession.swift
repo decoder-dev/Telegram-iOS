@@ -216,6 +216,19 @@ public final class HiddenAccountsSession {
         }
     }
 
+    /// The password was checked for this owner, not for whoever may now
+    /// own that hidden account. A stale completion cannot grant access.
+    @discardableResult
+    public func unlock(accountId: Int64, ownerAccountId: Int64) -> Bool {
+        var accepted = false
+        self.update { state in
+            guard state.isResolved, state.owners[accountId] == ownerAccountId else { return }
+            state.unlockedAccountIds.insert(accountId)
+            accepted = true
+        }
+        return accepted
+    }
+
     /// The owner's Archive password was entered (its Archive was opened): everything it hides is open too.
     public func unlockAccounts(ownerAccountId: Int64) {
         self.update { state in

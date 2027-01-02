@@ -17,7 +17,7 @@ class HiddenAccountCalls(unittest.TestCase):
         callkit = read('submodules/TelegramCallsUI/Sources/CallKitIntegration.swift')
         start = callkit[callkit.index('    func startCall(context: AccountContext, peerId: EnginePeer.Id, phoneNumber: String?, localContactId: String?'):]
         start = start[:start.index('    func answerCall(uuid: UUID)')]
-        self.assertIn('if HiddenAccountsSession.shared.state.owners[context.account.id.int64] == nil {\n            self.donateIntent(', start)
+        self.assertIn('if authorization?.historyAdmission?() != false, HiddenAccountsSession.shared.state.owners[context.account.id.int64] == nil {\n            self.donateIntent(', start)
         self.assertIn('interaction.groupIdentifier = startCallIntentGroupIdentifier(accountId: accountId)', callkit)
         self.assertIn('providerConfiguration.includesCallsInRecents = includesCallsInRecents', callkit)
         self.assertIn('self.provider.configuration = CallKitProviderDelegate.providerConfiguration(includesCallsInRecents: !value)', callkit)
@@ -48,8 +48,19 @@ class ConfiguredWidget(unittest.TestCase):
     def test_hidden_accounts_are_left_out(self):
         widget = read('Telegram/WidgetKitWidget/TodayViewController.swift')
         self.assertIn('import TelegramUIPreferences', widget)
-        self.assertIn('combineLatest(friendsByAccount.filter { !hiddenAccounts.isHidden($0.0) }.map { $0.1 })', widget)
+        # Configured widget contents are filtered against fresh persisted
+        # account state both before and after the asynchronous Postbox read.
+        initial = widget.index('let visibleAccounts = widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(friendsByAccount.map { $0.0 }))')
+        read_peers = widget.index('combineLatest(friendsByAccount.filter { visibleAccounts.contains($0.0) }.map { $0.1 })', initial)
+        recheck = widget.index('widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(allPeers.flatMap { $0.map { $0.accountId } }))', read_peers)
+        filtered = widget.index('allPeers.map { peers in peers.filter { currentVisible.contains($0.accountId) } }', recheck)
+        self.assertLess(filtered, widget.index('orderedPeers.append(peer)', filtered))
         self.assertNotIn('let _ = combineLatest(friendsByAccount).start(', widget)
+        policy = read('submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift')
+        helper = policy.split('public func storedVisibleAccountIdsForExtension(', 1)[1].split('public func widgetVisibleAccountIds(', 1)[0]
+        self.assertIn('entry.strictInt64ArrayFields(named: ["hidden", "owners"], maximumCount: 4096)', helper)
+        self.assertIn('guard hidden.count == hiddenIds.count, hidden.isDisjoint(with: owners) else { return [] }', helper)
+        self.assertIn('return candidates.subtracting(hidden)', helper)
         build = read('Telegram/BUILD')
         lib = build[build.index('    name = "WidgetExtensionLib",'):]
         lib = lib[:lib.index('\n)\n')]

@@ -128,6 +128,8 @@ public func fetchedMediaResource(
 
 enum RevalidateMediaReferenceError: Error {
     case generic
+    // A successfully retrieved source message no longer contains the requested resource.
+    case resourceMissing
 }
 
 public func stickerPackFileReference(_ file: TelegramMediaFile) -> FileMediaReference {
@@ -456,6 +458,7 @@ final class MediaReferenceRevalidationContext {
     private let queue: Queue
     private let impl: QueueLocalObject<MediaReferenceRevalidationContextImpl>
     let fetchFileReferenceCache = FetchV2FileReferenceCache()
+    let photoReferenceRetry = FetchV2PhotoReferenceRetry()
     
     init() {
         self.queue = Queue()
@@ -923,9 +926,12 @@ func revalidateMediaResourceReference(accountPeerId: PeerId, postbox: Postbox, n
     switch updatedReference {
         case let .media(media, _):
             switch media {
-                case let .message(message, previousMedia):
-                    return revalidationContext.message(accountPeerId: accountPeerId, postbox: postbox, network: network, background: info.preferBackgroundReferenceRevalidation, message: message)
+                case let .message(messageReference, previousMedia):
+                    return revalidationContext.message(accountPeerId: accountPeerId, postbox: postbox, network: network, background: info.preferBackgroundReferenceRevalidation, message: messageReference)
                     |> mapToSignal { message -> Signal<RevalidatedMediaResource, RevalidateMediaReferenceError> in
+                        guard let expectedId = messageReference.id, message.id == expectedId else {
+                            return .fail(.generic)
+                        }
                         for media in message.media {
                             if let updatedResource = findUpdatedMediaResource(media: media, previousMedia: previousMedia, resource: resource) {
                                 return .single(RevalidatedMediaResource(updatedResource: updatedResource, updatedReference: nil))
@@ -943,7 +949,7 @@ func revalidateMediaResourceReference(accountPeerId: PeerId, postbox: Postbox, n
                                 }
                             }
                         }
-                        return .fail(.generic)
+                        return .fail(.resourceMissing)
                     }
                 case let .stickerPack(stickerPack, media):
                     return revalidationContext.stickerPack(postbox: postbox, network: network, background: info.preferBackgroundReferenceRevalidation, stickerPack: stickerPack)

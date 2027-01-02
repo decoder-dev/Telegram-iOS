@@ -14,6 +14,7 @@ enum BananaSettingsBackup {
     ///   arm "Erase All Data" without the confirmation the Duress Passcode page asks for;
     /// - enhancedPowerSaving and its snapshot: they describe this device's saved animation settings;
     /// - sessionKeychainBackup: an old switch that was about this device's Keychain;
+    /// - disableCustomBackgrounds: a legacy encoding alias; only localChatAppearanceV1 represents the explicit choice;
     /// - anything named like an API key, token or password (the translators' keys, say): those are the user's secrets.
     /// Passcodes and hidden accounts are not Extras settings at all, so they are never in the file.
     private static let excludedKeys: Set<String> = [
@@ -25,6 +26,7 @@ enum BananaSettingsBackup {
         "enhancedPowerSaving",
         "enhancedPowerSavingSnapshot",
         "sessionKeychainBackup",
+        "disableCustomBackgrounds",
     ]
 
     static func isExcluded(_ key: String) -> Bool {
@@ -36,7 +38,7 @@ enum BananaSettingsBackup {
     }
 
     /// Switches that protect the user: the Security page, the lock, link confirmations, screenshot protection, streamer
-    /// mode and Ghost Mode. A file from someone else can quietly turn them off among a hundred other changes, so an
+    /// mode, Ghost Mode and using only the user's local appearance. A file from someone else can quietly turn them off among a hundred other changes, so an
     /// import that changes any of them says so and offers to leave them as they are.
     private static let protectiveKeys: Set<String> = [
         "instantPasscodeLock",
@@ -47,6 +49,7 @@ enum BananaSettingsBackup {
         "allowSecretScreenshots",
         "allowProtectedScreenshots",
         "streamerMode",
+        "localChatAppearanceV1",
     ]
 
     static func isProtective(_ key: String) -> Bool {
@@ -100,7 +103,20 @@ enum BananaSettingsBackup {
             return current
         }
         let known = Set(object.keys)
-        for (key, value) in values where known.contains(key) && (includingProtective || !isProtective(key)) {
+        let accepted = values.filter { key, _ in
+            known.contains(key) && !isExcluded(key) && (includingProtective || !isProtective(key))
+        }
+        // Normal backups contain hundreds of keys. Decode them together first, rather than serializing
+        // and decoding the entire preferences record again for each valid value. Hand-edited files
+        // still use the tolerant per-key path so one malformed setting cannot drop the rest.
+        var merged = object
+        for (key, value) in accepted {
+            merged[key] = value
+        }
+        if let updated = settings(from: merged) {
+            return updated
+        }
+        for (key, value) in accepted {
             var candidate = object
             candidate[key] = value
             if settings(from: candidate) != nil {
@@ -132,7 +148,7 @@ enum BananaSettingsBackup {
             return []
         }
         return Set(lhs.keys).union(rhs.keys).filter { key in
-            return (lhs[key] as? NSObject) != (rhs[key] as? NSObject)
+            return !isExcluded(key) && (lhs[key] as? NSObject) != (rhs[key] as? NSObject)
         }
     }
 }

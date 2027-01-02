@@ -63,6 +63,19 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     private let termsDisposable = MetaDisposable()
     
     private let hapticFeedback = HapticFeedback()
+
+    private var didRequestInitialPasskey = false
+    private var passkeyRequestGeneration: UInt64 = 0
+    private var passkeyAuthorization: (controller: ASAuthorizationController, account: UnauthorizedAccount)?
+    private weak var passkeyPresentationWindow: UIWindow?
+
+    private var qrLoginTitle: String {
+        switch String(self.presentationData.strings.baseLanguageCode.lowercased().prefix(2)) {
+        case "zh": return "扫码登录"
+        case "ru", "uk", "be": return "QR-вход"
+        default: return "QR Login"
+        }
+    }
     
     public init(sharedContext: SharedAccountContext, account: UnauthorizedAccount?, countriesConfiguration: CountriesConfiguration? = nil, apiId: Int32, apiHash: String, isTestingEnvironment: Bool, otherAccountPhoneNumbers: ((String, AccountRecordId, Bool)?, [(String, AccountRecordId, Bool)]), network: Network, presentationData: PresentationData, openUrl: @escaping (String) -> Void, back: @escaping () -> Void) {
         self.sharedContext = sharedContext
@@ -86,7 +99,8 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
         self.attemptNavigation = { _ in
             return false
         }
-        self.navigationBar?.backPressed = {
+        self.navigationBar?.backPressed = { [weak self] in
+            self?.invalidatePasskeyRequest()
             back()
         }
         
@@ -95,8 +109,7 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
         }
         
         if self.account != nil {
-            let qrTitle = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "扫码登录" : "QR Login"
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: qrTitle, style: .plain, target: self, action: #selector(self.qrLoginPressed))
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.qrLoginTitle, style: .plain, target: self, action: #selector(self.qrLoginPressed))
         }
         
         if let countriesConfiguration {
@@ -113,10 +126,18 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     }
     
     @objc private func cancelPressed() {
+        self.invalidatePasskeyRequest()
         self.back()
+    }
+
+    private func invalidatePasskeyRequest() {
+        self.passkeyRequestGeneration &+= 1
+        self.passkeyAuthorization = nil
     }
     
     @objc private func qrLoginPressed() {
+        guard !self.inProgress else { return }
+        self.invalidatePasskeyRequest()
         self.view.endEditing(true)
         self.controllerNode.toggleQrLogin()
     }
@@ -126,16 +147,15 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
             return
         }
         
-        if layout.size.width < 360.0 {
-            if self.inProgress {
-                let item = UIBarButtonItem(customDisplayNode: ProgressNavigationButtonNode(color: self.presentationData.theme.rootController.navigationBar.accentTextColor))
-                self.navigationItem.rightBarButtonItem = item
-            } else {
-                self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Next, style: .done, target: self, action: #selector(self.nextPressed))
-            }
+        if layout.size.width < 360.0 && self.inProgress {
+            let item = UIBarButtonItem(customDisplayNode: ProgressNavigationButtonNode(color: self.presentationData.theme.rootController.navigationBar.accentTextColor))
+            self.navigationItem.rightBarButtonItem = item
         } else if self.account != nil {
-            let qrTitle = self.presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "扫码登录" : "QR Login"
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: qrTitle, style: .plain, target: self, action: #selector(self.qrLoginPressed))
+            let item = UIBarButtonItem(title: self.qrLoginTitle, style: .plain, target: self, action: #selector(self.qrLoginPressed))
+            item.isEnabled = !self.inProgress
+            self.navigationItem.rightBarButtonItem = item
+        } else if layout.size.width < 360.0 {
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Next, style: .done, target: self, action: #selector(self.nextPressed))
         }
     }
     
@@ -215,13 +235,15 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
             self.controllerNode.updateCountryCode()
         }
         
-        self.loadAndPresentPasskey(force: false)
     }
     
     private func loadAndPresentPasskey(force: Bool) {
         if #available(iOS 16.0, *) {
+            guard self.passkeyAuthorization == nil else { return }
+            self.passkeyRequestGeneration &+= 1
+            let generation = self.passkeyRequestGeneration
             Task { @MainActor [weak self] in
-                guard let self, let account = self.account else {
+                guard let account = self?.account, let apiId = self?.apiId, let apiHash = self?.apiHash else {
                     return
                 }
                 
@@ -235,7 +257,12 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
                 }
                 
                 let engine = TelegramEngineUnauthorized(account: account)
-                let passkeyDataString = await engine.auth.requestPasskeyLoginData(apiId: self.apiId, apiHash: self.apiHash).get()
+                let passkeyDataString = await engine.auth.requestPasskeyLoginData(apiId: apiId, apiHash: apiHash).get()
+                guard let self, self.passkeyRequestGeneration == generation, self.account === account, self.viewIfLoaded?.window != nil,
+                      self.navigationController?.topViewController === self, !self.inProgress,
+                      !self.controllerNode.isQrLoginVisible, self.confirmationController == nil else {
+                    return
+                }
                 guard let passkeyDataString, let passkeyData = passkeyDataString.data(using: .utf8) else {
                     return
                 }
@@ -260,6 +287,8 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
                 let authController = ASAuthorizationController(authorizationRequests: [platformKeyRequest])
                 authController.delegate = self
                 authController.presentationContextProvider = self
+                self.passkeyAuthorization = (authController, account)
+                self.passkeyPresentationWindow = self.viewIfLoaded?.window
                 if force {
                     authController.performRequests()
                 } else {
@@ -271,7 +300,13 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     
     public func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
         Task { @MainActor [weak self] in
-            guard let self, let account = self.account else {
+            guard let self, let attempt = self.passkeyAuthorization, attempt.controller === controller else {
+                return
+            }
+            self.passkeyAuthorization = nil
+            guard let account = self.account, attempt.account === account, self.viewIfLoaded?.window != nil,
+                  self.navigationController?.topViewController === self, !self.inProgress,
+                  !self.controllerNode.isQrLoginVisible, self.confirmationController == nil else {
                 return
             }
             
@@ -319,6 +354,9 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     }
 
     public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: any Error) {
+        guard let attempt = self.passkeyAuthorization, attempt.controller === controller else { return }
+        self.passkeyAuthorization = nil
+        guard self.account === attempt.account, self.viewIfLoaded?.window != nil, self.navigationController?.topViewController === self else { return }
         if (error as NSError).domain == "com.apple.AuthenticationServices.AuthorizationError" && (error as NSError).code == 1001 {
             self.controllerNode.updateDisplayPasskeyLoginOption()
             if let validLayout = self.validLayout {
@@ -328,10 +366,9 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     }
     
     public func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        guard let windowScene = self.view.window?.windowScene else {
-            preconditionFailure()
-        }
-        return ASPresentationAnchor(windowScene: windowScene)
+        // A dismissed/stale request must not crash just because the original
+        // view has left its window; the exact-controller callback gate rejects it.
+        return self.passkeyPresentationWindow ?? self.viewIfLoaded?.window ?? ASPresentationAnchor(frame: .zero)
     }
     
     public func updateCountryCode() {
@@ -361,10 +398,15 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
         if !self.animatingIn {
             self.controllerNode.activateInput()
         }
+        if !self.didRequestInitialPasskey {
+            self.didRequestInitialPasskey = true
+            self.loadAndPresentPasskey(force: false)
+        }
     }
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.controllerNode.hideQrLogin()
         
         if let confirmationController = self.confirmationController {
             confirmationController.transitionOut()
@@ -397,12 +439,15 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     }
     
     @objc func nextPressed() {
-        guard self.confirmationController == nil else {
+        guard !self.inProgress, !self.controllerNode.isQrLoginVisible, self.confirmationController == nil else {
             return
         }
         let (_, _, number) = self.controllerNode.codeAndNumber
         if !number.isEmpty {
-            let logInNumber = cleanPhoneNumber(self.controllerNode.currentNumber, removePlus: true)
+            self.invalidatePasskeyRequest()
+            let confirmedNumber = self.controllerNode.currentNumber
+            let confirmedSyncContacts = self.controllerNode.syncContacts
+            let logInNumber = cleanPhoneNumber(confirmedNumber, removePlus: true)
             var existing: (String, AccountRecordId)?
             for (number, id, isTestingEnvironment) in self.otherAccountPhoneNumbers.1 {
                 if isTestingEnvironment == self.isTestingEnvironment && cleanPhoneNumber(number, removePlus: true) == logInNumber {
@@ -427,7 +472,7 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
                     let confirmationController = PhoneConfirmationController(theme: self.presentationData.theme, strings: self.presentationData.strings, listsFontSize: self.presentationData.listsFontSize.baseDisplaySize, code: code, number: formattedNumber, sourceController: self)
                     confirmationController.proceed = { [weak self] in
                         if let strongSelf = self {
-                            strongSelf.loginWithNumber?(strongSelf.controllerNode.currentNumber, strongSelf.controllerNode.syncContacts)
+                            strongSelf.loginWithNumber?(confirmedNumber, confirmedSyncContacts)
                         }
                     }
                     (self.navigationController as? NavigationController)?.presentOverlay(controller: confirmationController, inGlobal: true, blockInteraction: true)
@@ -437,7 +482,7 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
                     actions.append(TextAlertAction(type: .genericAction, title: self.presentationData.strings.Login_Edit, action: {}))
                     actions.append(TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Login_Yes, action: { [weak self] in
                         if let strongSelf = self {
-                            strongSelf.loginWithNumber?(strongSelf.controllerNode.currentNumber, strongSelf.controllerNode.syncContacts)
+                            strongSelf.loginWithNumber?(confirmedNumber, confirmedSyncContacts)
                         }
                     }))
                     self.present(textAlertController(sharedContext: self.sharedContext, title: logInNumber, text: self.presentationData.strings.Login_PhoneNumberConfirmation, actions: actions), in: .window(.root))

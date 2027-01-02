@@ -86,6 +86,7 @@ private final class WalletPeerSelectionTopPeersItemNode: ListViewItemNode {
                 } else {
                     let accountPeerId = item.context.account.peerId
                     peersNode = ChatListSearchRecentPeersNode(
+                        accountId: item.context.account.id.int64,
                         accountPeerId: accountPeerId,
                         stateManager: item.context.account.stateManager,
                         energyUsageSettings: item.context.sharedContext.energyUsageSettings,

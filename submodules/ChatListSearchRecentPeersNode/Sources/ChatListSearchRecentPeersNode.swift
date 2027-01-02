@@ -270,6 +270,7 @@ public final class ChatListSearchRecentPeersNode: ASDisplayNode {
     }
     
     public init(
+        accountId: Int64,
         accountPeerId: EnginePeer.Id,
         stateManager: AccountStateManager,
         energyUsageSettings: EnergyUsageSettings,
@@ -346,7 +347,7 @@ public final class ChatListSearchRecentPeersNode: ASDisplayNode {
                 return .single(([], nil))
             case let .peers(peers):
                 return stateManager.postbox.transaction { transaction -> [EnginePeer] in
-                    return peers.filter { !$0.isDeleted && (peerFilter?(EnginePeer($0)) ?? true) && !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }.map { EnginePeer($0) }
+                    return peers.filter { !$0.isDeleted && (peerFilter?(EnginePeer($0)) ?? true) && !archiveSearchShouldHide(transaction: transaction, peerId: $0.id, accountId: accountId) }.map { EnginePeer($0) }
                 }
                 |> map { ($0, nil as Stamp?) }
             }

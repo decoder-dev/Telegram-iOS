@@ -45,6 +45,17 @@ struct GroupCallEngineSelection: Equatable {
         return false
     }
 
+    /// An invalid server-provided bitrate must leave the engine default in place.
+    /// Reject negative/non-finite values and bound conversion to avoid a Swift
+    /// Int32 trap (including the downstream kilobit-to-bit conversion).
+    static func outgoingAudioBitrateKbit(_ value: Any?) -> Int32? {
+        guard !(value is Bool), let value = value as? Double, value.isFinite, value >= 1.0,
+              value <= Double(Int32.max / 1000) else {
+            return nil
+        }
+        return Int32(value)
+    }
+
     /// Whether a share's connection may send its top layer in AV1: the in-app capture only (a ReplayKit share keeps
     /// its old encoding).
     func shareAllowsAv1Sending(capturesInApp: Bool) -> Bool {

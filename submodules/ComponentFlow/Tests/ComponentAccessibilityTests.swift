@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import Display
 import ComponentFlow
 import MultilineTextComponent
@@ -199,6 +200,71 @@ final class ComponentAccessibilityTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         XCTAssertFalse(make(isEnabled: false).accessibilityActivate())
         XCTAssertEqual(calls, 1)
+    }
+
+    func testGlassBarButtonDisablesEveryActivationPathAndRestoresOnReuse() {
+        let host = ComponentView<Empty>()
+        let size = CGSize(width: 44.0, height: 44.0)
+        var calls = 0
+        func update(enabled: Bool, visible: Bool) -> GlassBarButtonComponent.View {
+            let _ = host.update(transition: .immediate, component: AnyComponent(GlassBarButtonComponent(
+                size: size,
+                backgroundColor: nil,
+                isDark: false,
+                state: .glass,
+                isEnabled: enabled,
+                isVisible: visible,
+                component: AnyComponentWithIdentity(id: 0, component: AnyComponent(LabelComponent(text: "Inner"))),
+                action: { _ in calls += 1 },
+                accessibility: ComponentAccessibility(label: "Done")
+            )), environment: {}, containerSize: size)
+            let view = host.view as! GlassBarButtonComponent.View
+            view.frame = CGRect(origin: .zero, size: size)
+            return view
+        }
+
+        // Invoke the actual targets: a programmatic recognizer end exercises the same target as a native glass tap,
+        // but does not claim to reproduce physical touch delivery on a simulator.
+        func pressAndTap(_ view: GlassBarButtonComponent.View) {
+            let press = NSSelectorFromString("pressed")
+            let tap = NSSelectorFromString("onTapGesture:")
+            XCTAssertTrue(view.responds(to: press))
+            XCTAssertTrue(view.responds(to: tap))
+            let _ = view.perform(press)
+            let recognizer = UITapGestureRecognizer(target: nil, action: nil)
+            recognizer.state = .ended
+            XCTAssertEqual(recognizer.state, .ended)
+            let _ = view.perform(tap, with: recognizer)
+        }
+
+        let view = update(enabled: true, visible: true)
+        XCTAssertTrue(view.accessibilityActivate())
+        pressAndTap(view)
+        XCTAssertEqual(calls, 3)
+
+        XCTAssertTrue(update(enabled: false, visible: true) === view)
+        XCTAssertTrue(view.isAccessibilityElement)
+        XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled))
+        XCTAssertFalse(view.accessibilityActivate())
+        pressAndTap(view)
+        XCTAssertEqual(calls, 3)
+
+        XCTAssertTrue(update(enabled: true, visible: false) === view)
+        XCTAssertFalse(view.isAccessibilityElement)
+        XCTAssertTrue(view.accessibilityElementsHidden)
+        XCTAssertFalse(view.accessibilityActivate())
+        XCTAssertNil(view.hitTest(CGPoint(x: 22.0, y: 22.0), with: nil))
+        pressAndTap(view)
+        XCTAssertEqual(calls, 3)
+
+        XCTAssertTrue(update(enabled: true, visible: true) === view)
+        XCTAssertTrue(view.isAccessibilityElement)
+        XCTAssertFalse(view.accessibilityElementsHidden)
+        XCTAssertEqual(view.accessibilityLabel, "Done")
+        XCTAssertFalse(view.accessibilityTraits.contains(.notEnabled))
+        XCTAssertTrue(view.accessibilityActivate())
+        pressAndTap(view)
+        XCTAssertEqual(calls, 6)
     }
     
     func testButtonWithoutLabelReadsItsText() {

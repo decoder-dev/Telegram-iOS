@@ -1,3 +1,4 @@
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
 load("@build_bazel_rules_apple//apple:ios.bzl", "ios_unit_test")
 load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
@@ -73,6 +74,18 @@ package_group(
     ],
 )
 
+# Explicit import of the public <notify.h> C API; the Clang module's name
+# varies between Apple SDKs, so do not depend on Darwin exporting these symbols.
+objc_library(
+    name = "PostboxShareNotify",
+    enable_modules = True,
+    module_name = "PostboxShareNotify",
+    srcs = ["ShareNotify/Sources/PostboxShareNotify.m"],
+    hdrs = ["ShareNotify/PublicHeaders/PostboxShareNotify/PostboxShareNotify.h"],
+    includes = ["ShareNotify/PublicHeaders"],
+    visibility = ["//visibility:private"],
+)
+
 swift_library(
     name = "Postbox",
     module_name = "Postbox",
@@ -83,6 +96,7 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = [
+        ":PostboxShareNotify",
         "//submodules/Crc32:Crc32",
     	"//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
     	"//submodules/sqlcipher:sqlcipher",

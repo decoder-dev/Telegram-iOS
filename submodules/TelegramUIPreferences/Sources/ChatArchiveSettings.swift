@@ -261,6 +261,16 @@ public enum ArchiveProtectionPresentationFence {
         }
     }
 
+    /// Synchronous main-thread credential proof admission; a new write
+    /// reserves a new receipt before reaching Keychain or persisted policy.
+    public static func currentState(accountId: Int64, accountPeerId: EnginePeer.Id) -> State? {
+        guard Thread.isMainThread else { return nil }
+        guard let entry = self.entries[accountId], entry.peerId == accountPeerId else {
+            return State(revision: nil, durable: false, committed: false)
+        }
+        return State(revision: entry.revision, durable: entry.durable, committed: entry.committed)
+    }
+
     public static func state(accountId: Int64, accountPeerId: EnginePeer.Id) -> Signal<State, NoError> {
         return self.revisions.get()
         |> map { entries -> State in
@@ -423,6 +433,10 @@ public final class ArchiveLockSession {
     private var suppressBackgroundRelockCount: Int = 0
     private var collapseGeneration: Int = 0
     private var authorizationGenerationValue: UInt64 = 0
+    // Legacy password AutoFill temporarily resigns active in the foreground.
+    // It may resume in the same login only; a real background, explicit
+    // relock or any account rebind invalidates its prompt even on A→B→A.
+    private var legacyPromptGenerationValue: UInt64 = 0
     private let authorizationGenerationPromise = ValuePromise<UInt64>(0, ignoreRepeated: true)
     private let relockedPipe = ValuePipe<Void>()
     private let revealedPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -473,6 +487,29 @@ public final class ArchiveLockSession {
             return nil
         }
         return self.authorizationGenerationValue
+    }
+
+    /// Legacy-only prompt generation: tolerates a temporary foreground
+    /// resign-active but never grants authority after changing account.
+    public func legacyPromptGeneration(accountId: Int64, accountPeerId: EnginePeer.Id) -> UInt64? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId else { return nil }
+        return self.legacyPromptGenerationValue
+    }
+
+    @discardableResult
+    public func unlockAfterLegacyPrompt(accountId: Int64, accountPeerId: EnginePeer.Id, generation: UInt64) -> Bool {
+        self.lock.lock()
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId,
+              self.legacyPromptGenerationValue == generation else {
+            self.lock.unlock()
+            return false
+        }
+        self.unlocked = true
+        self.lock.unlock()
+        self.unlockedPromise.set(true)
+        return true
     }
 
     /// Atomically accept authentication for a deferred, account-scoped UI action.
@@ -610,7 +647,7 @@ public final class ArchiveLockSession {
         self.updateSavedMessagesListed()
     }
     
-    public func relock() {
+    public func relock(keepLegacyForegroundPrompt: Bool = false) {
         // With no password there is no lock to re-apply, and re-locking has side effects the
         // stock Archive must not get: it pops an open Archive screen and hides the folder row. A Settings × 10 reveal of
         // a locked Saved Messages alone (the Archive itself not locked) is still taken back.
@@ -624,6 +661,7 @@ public final class ArchiveLockSession {
             // protection update reaches the live peer cache.
             self.lock.lock()
             self.authorizationGenerationValue &+= 1
+            if !keepLegacyForegroundPrompt { self.legacyPromptGenerationValue &+= 1 }
             let generation = self.authorizationGenerationValue
             self.suppressBackgroundRelockCount = 0
             self.lock.unlock()
@@ -635,6 +673,7 @@ public final class ArchiveLockSession {
         var collapseGeneration = 0
         self.lock.lock()
         self.authorizationGenerationValue &+= 1
+        if !keepLegacyForegroundPrompt { self.legacyPromptGenerationValue &+= 1 }
         let authorizationGeneration = self.authorizationGenerationValue
         self.suppressBackgroundRelockCount = 0
         if self.unlocked {
@@ -705,6 +744,10 @@ public final class ArchiveLockSession {
         self.passwordDisposable = EmptyDisposable
         self.passwordStateResolved = false
         self.authorizationGenerationValue &+= 1
+        self.legacyPromptGenerationValue &+= 1
+        // The Saved Messages subscription is attached shortly after this
+        // binding; the previous account's visible row must not flash meanwhile.
+        self.savedMessagesLocked = true
         let authorizationGeneration = self.authorizationGenerationValue
         self.suppressBackgroundRelockCount = 0
         // A session authenticated for another account must never authorize this one.
@@ -906,6 +949,21 @@ public final class ArchiveLockSession {
         return self.lockedPeerIds.contains(peerId)
     }
     
+    /// Synchronous presentation guard for a specific login. A retained
+    /// controller must never use another login's unlock or membership cache;
+    /// absence of the Archive folder lock does not prove individual peers safe.
+    public func isLockedArchivedPeer(_ peerId: EnginePeer.Id, accountId: Int64, accountPeerId: EnginePeer.Id) -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.passwordBindingAccountId == accountId, self.passwordBindingAccountPeerId == accountPeerId else { return true }
+        guard self.lockedPeerIdsBindingAccountId == accountId, self.lockedPeerIdsResolved else { return true }
+        if self.unlocked { return false }
+        if peerId == accountPeerId {
+            return self.savedMessagesBindingAccountId != accountId || self.savedMessagesLocked || self.lockedPeerIds.contains(peerId)
+        }
+        return self.lockedPeerIds.contains(peerId)
+    }
+
     /// Tracks whether the bound account's password covers Saved Messages. Same replacement rules as
     /// `bindPasswordProtection`: a new account record replaces the subscription and starts locked.
     public func bindSavedMessagesLock(accountId: Int64, isLocked: Signal<Bool, NoError>) {
@@ -954,6 +1012,10 @@ public final class ArchiveLockSession {
     /// Keep `currentLockedPeerIds` in sync with Postbox. Replaces any previous subscription
     /// when the bound account record changes (same pattern as `bindPasswordProtection`).
     public func bindLockedPeerIds(accountId: Int64, lockedPeerIds: Signal<Set<EnginePeer.Id>, NoError>) {
+        self.bindLockedPeerPolicy(accountId: accountId, lockedPeerIds: lockedPeerIds |> map(Optional.some))
+    }
+
+    public func bindLockedPeerPolicy(accountId: Int64, lockedPeerIds: Signal<Set<EnginePeer.Id>?, NoError>) {
         self.lock.lock()
         if self.lockedPeerIdsBindingAccountId == accountId {
             self.lock.unlock()
@@ -978,8 +1040,8 @@ public final class ArchiveLockSession {
                 self.lock.unlock()
                 return
             }
-            self.lockedPeerIds = value
-            self.lockedPeerIdsResolved = true
+            self.lockedPeerIds = value ?? []
+            self.lockedPeerIdsResolved = value != nil
             self.lock.unlock()
         })
         
@@ -1036,7 +1098,7 @@ public final class ArchiveLockSession {
                     return
                 }
                 self.willRelockHandler?()
-                self.relock()
+                self.relock(keepLegacyForegroundPrompt: inForeground)
                 // Hidden accounts close only on a real background: leaving one switches the whole app to another
                 // account, which Control Center or a call banner over the app must not do.
                 if !inForeground {
@@ -1170,7 +1232,11 @@ public func updateHiddenAccountsSettings(accountManager: AccountManager<Telegram
             }
         }
         transaction.updateSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings, { entry in
-            let current = entry?.get(HiddenAccountsSettings.self) ?? .default
+            let current: HiddenAccountsSettings
+            if let entry {
+                guard let decoded = entry.get(HiddenAccountsSettings.self) else { return entry }
+                current = decoded
+            } else { current = .default }
             let updated = f(current).keepingAccounts(liveAccountIds)
             if updated != current { SharePresentationBoundary.invalidate() }
             return SharedPreferencesEntry(updated)
@@ -1194,8 +1260,17 @@ public func hiddenAccountIsLocked(accountManager: AccountManager<TelegramAccount
 /// is locked. Unlike notifications and calls (`archiveNotificationShouldRedact`, which also run in extensions and while
 /// the app is in the background), these are on screen in front of someone who has just opened the Archive, and hiding
 /// its chats from them there made searching inside an unlocked Archive find nothing.
-public func archiveSearchShouldHide(transaction: Transaction, peerId: EnginePeer.Id) -> Bool {
-    if let accountPeerId = (transaction.getState() as? AuthorizedAccountState)?.peerId, ArchiveLockSession.shared.isUnlocked(accountPeerId: accountPeerId) {
+public func archiveSearchShouldHide(transaction: Transaction, peerId: EnginePeer.Id, accountId: Int64) -> Bool {
+    guard let accountPeerId = (transaction.getState() as? AuthorizedAccountState)?.peerId else { return true }
+    // In-app cross-account share can still show ordinary peers of a secondary
+    // account. Only the exact mounted login earns the open-Archive exception.
+    if ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId) {
+        // An open session must not override an interrupted credential write or
+        // unreadable policy, nor apply to a new login of the same peer.
+        if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
+            guard let policy = entry.get(ChatArchiveSettings.self), policy.pendingCredentialRevision == nil,
+                  policy.isPasswordConfigured || (policy.passwordVerifier == nil && policy.legacyLockPasswordHash == nil && policy.individuallyLockedPeers.isEmpty) else { return true }
+        }
         return false
     }
     return archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)

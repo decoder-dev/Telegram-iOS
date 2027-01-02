@@ -7,7 +7,9 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / 'submodules/ChatListUI/Sources/ArchiveLockHelpers.swift').read_text(encoding='utf-8')
 start = source.index('private var archiveAlertThemeSubscriptionKey:')
-end = source.index('\n/// Block ordinary navigation while the authenticated Keychain write', start)
+# Stop at the next type, not a mutable explanatory comment; the alert
+# implementation is still taken verbatim and exercised against its lifecycle.
+end = source.index('\nprivate final class ArchiveCoveredController', start)
 fixtures = r'''
 import Foundation
 import ObjectiveC

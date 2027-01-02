@@ -1919,13 +1919,10 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     genericCallContext = .broadcastStream(streamPlayer)
                     self.streamPlayerPromise.set(.single(streamPlayer))
                 } else {
-                    var outgoingAudioBitrateKbit: Int32?
                     let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
-                    if let data = appConfiguration.data, let value = data["voice_chat_send_bitrate"] as? Double {
-                        outgoingAudioBitrateKbit = Int32(value)
-                    }
+                    let outgoingAudioBitrateKbit = GroupCallEngineSelection.outgoingAudioBitrateKbit(appConfiguration.data?["voice_chat_send_bitrate"])
                     let (dredSettings, dredLossOverride) = self.resolvedDredSettings()
-                    Logger.shared.log("GroupCall", "Opus DRED: send \(dredSettings.fixedPacketLossPercent > 0 ? "\(dredSettings.fixedPacketLossPercent)%" : "off"), receive \(dredSettings.receiveEnabled ? "on" : "off") (server group_call_dred_loss: \(appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey].flatMap { "\($0)" } ?? "absent"), test override: \(dredLossOverride.flatMap { "\($0)" } ?? "none"), weights: \(self.dredWeights.flatMap { "\($0.count) bytes" } ?? "none"))")
+                    Logger.shared.log("GroupCall", "Opus DRED: send \(dredSettings.fixedPacketLossPercent > 0 ? "\(dredSettings.fixedPacketLossPercent)%" : "off"), receive \(dredSettings.receiveEnabled ? "on" : "off") (test override: \(dredLossOverride.flatMap { "\($0)" } ?? "none"), weights: \(self.dredWeights.flatMap { "\($0.count) bytes" } ?? "none"))")
 
                     let contextAudioSessionActive: Signal<Bool, NoError>
                     if self.sharedAudioContext != nil {
@@ -3732,7 +3729,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     /// volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
     private func applyParticipantVolume(ssrc: UInt32, volume: Double) {
         if self.appliedParticipantVolumes.updateValue(volume, forKey: ssrc) != volume {
-            Logger.shared.log("GroupCall", "participant volume ssrc=\(ssrc) volume=\(volume)")
+            Logger.shared.log("GroupCall", "participant volume applied: volume=\(volume)")
         }
         self.genericCallContext?.setVolume(ssrc: ssrc, volume: volume)
     }
@@ -3748,7 +3745,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
         if sync || volume == 0 {
             // The final value of a slider drag (the drag itself sends one value per step), or a mute for the user only.
-            Logger.shared.log("GroupCall", "participant volume set by the user: peer=\(peerId) volume=\(Double(volume) / 10000.0) ssrcs=\(ssrcs)")
+            // Report the operation and stream count, not the peer identifier or SSRC values.
+            Logger.shared.log("GroupCall", "participant volume set by the user: volume=\(Double(volume) / 10000.0) streams=\(ssrcs.count)")
         }
         if !ssrcs.isEmpty && sync {
             self.participantsContext?.updateMuteState(peerId: peerId, muteState: nil, volume: volume, raiseHand: nil)

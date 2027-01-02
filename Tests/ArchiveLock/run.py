@@ -32,6 +32,13 @@ public enum EnginePeer {
     }
 }
 ''' + session + settings + hidden + coding_key + '''
+// The session fixture has no Postbox or Darwin notify service. Record
+// requests to the production boundary's external invalidation seam; do not
+// claim cross-process revocation is exercised by this state-machine harness.
+enum SharePresentationBoundary {
+    static private(set) var invalidationCount = 0
+    static func invalidate() { invalidationCount += 1 }
+}
 // Hashing is outside this settings serialization test; legacy-hash fixtures bypass this stub.
 func archivePasswordHash(_ value: String) -> String { value }
 // The duress reveal block is kept in the Keychain beside the duress passcode; here it is kept in memory.

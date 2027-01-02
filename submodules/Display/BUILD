@@ -154,3 +154,25 @@ ios_unit_test(
         "//visibility:public",
     ],
 )
+
+# Strict supplemental receipt lane: unlike the interactive accessibility target,
+# use an isolated fresh simulator (no REUSE_GLOBAL_SIMULATOR or pre-action).
+# The same app host is required for UIKit/list accessibility behavior.
+ios_test_runner(
+    name = "DisplayPrivacyTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "DisplayPrivacyTests",
+    minimum_os_version = "15.0",
+    runner = ":DisplayPrivacyTestRunner",
+    test_host = ":DisplayAccessibilityTestHost",
+    deps = [
+        ":DisplayAccessibilityTestsLib",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)

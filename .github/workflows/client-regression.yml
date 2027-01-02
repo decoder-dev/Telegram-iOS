@@ -256,6 +256,8 @@ jobs:
         if: ${{ !cancelled() }}
       - run: python3 Tests/ClientAdditions/quality.py
         if: ${{ !cancelled() }}
+      - run: python3 Tests/ClientAdditions/auth_call_recovery.py
+        if: ${{ !cancelled() }}
       - run: python3 Tests/ClientAdditions/spotlight.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/MessageFilters/run.py

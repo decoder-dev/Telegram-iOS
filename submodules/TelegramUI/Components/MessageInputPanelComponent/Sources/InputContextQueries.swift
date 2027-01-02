@@ -167,7 +167,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
             let inlineBots: Signal<[(EnginePeer, Double)], NoError> = types.contains(.contextBots) ? context.engine.peers.recentlyUsedInlineBots() : .single([])
             let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
             let participants = combineLatest(inlineBots, searchPeerMembers(context: context, peerId: peerId, chatLocation: chatLocation, query: query, scope: .mention))
-            |> map { inlineBots, peers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
+            |> map { inlineBots, peers -> [EnginePeer] in
                 let filteredInlineBots = inlineBots.sorted(by: { $0.1 > $1.1 }).filter { peer, rating in
                     if rating < 0.14 {
                         return false
@@ -200,15 +200,15 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
                 sortedPeers = sortedPeers.filter { peer in
                     return !peer.displayTitle(strings: strings, displayOrder: .firstLast).isEmpty
                 }
-                return { _ in return .mentions(sortedPeers) }
+                return sortedPeers
             }
-            |> mapToSignal { result -> Signal<(ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult?, NoError> in
+            |> mapToSignal { peers -> Signal<(ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult?, NoError> in
                 return context.account.postbox.transaction { transaction -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
-                    return { previous in
-                        guard case let .mentions(peers)? = result(previous) else {
-                            return result(previous)
-                        }
-                        return .mentions(peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) })
+                    let visible = peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id, accountId: context.account.id.int64) }
+                    return { _ in
+                        // The immutable result leaves this transaction; a relock
+                        // between filtering and rendering must still hide it.
+                        return .mentions(visible.filter { !ArchiveLockSession.shared.isLockedArchivedPeer($0.id, accountId: context.account.id.int64, accountPeerId: context.account.peerId) })
                     }
                 }
             }
@@ -222,7 +222,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
                     return context.account.postbox.transaction { transaction -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                         if case let .peers(peers) = recentPeers {
                             let peers = peers.filter { peer in
-                                return peer.addressName != nil && !archiveSearchShouldHide(transaction: transaction, peerId: peer.id)
+                                return peer.addressName != nil && !archiveSearchShouldHide(transaction: transaction, peerId: peer.id, accountId: context.account.id.int64)
                             }.compactMap { EnginePeer($0) }
                             return { _ in return .mentions(peers) }
                         } else {
@@ -237,7 +237,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
                 |> mapToSignal { peersAndPresences -> Signal<(ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult?, NoError> in
                     return context.account.postbox.transaction { transaction -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                         let peers = peersAndPresences.filter { peer in
-                            if archiveSearchShouldHide(transaction: transaction, peerId: peer.peerId) {
+                            if archiveSearchShouldHide(transaction: transaction, peerId: peer.peerId, accountId: context.account.id.int64) {
                                 return false
                             }
                             if let peer = peer.peer, case .user = peer, peer.addressName != nil {

@@ -75,4 +75,25 @@ final class SettingsRowLayoutTests: XCTestCase {
             XCTAssertLessThan(abs(node.labelNode.frame.midY - titleNode.frame.midY), 4.0)
         }
     }
+
+    func testMaximumAccessibilityTextKeepsFullTitlesAndValuesReachable() throws {
+        let size = PresentationFontSize.accessibilityExtraExtraExtraLarge
+        XCTAssertEqual(size.itemListBaseFontSize, 53.0)
+        XCTAssertEqual(size.itemListBaseLabelFontSize, 50.0)
+        let title = "Уведомления и звуки для сообщений и звонков"
+        let value = "Личные чаты, группы и каналы"
+        for width: CGFloat in [320.0, 393.0, 768.0] {
+            for style: ItemListSystemStyle in [.legacy, .glass] {
+                let (_, manualLayout) = self.row(width: width, fontSize: .extraLargeX2, style: style, title: title, value: value)
+                let (node, layout) = self.row(width: width, fontSize: size, style: style, title: title, value: value)
+                let titleNode = try self.titleNode(node, text: title)
+                XCTAssertFalse(try XCTUnwrap(titleNode.cachedLayout).truncated)
+                XCTAssertFalse(try XCTUnwrap(node.labelNode.cachedLayout).truncated)
+                XCTAssertGreaterThanOrEqual(node.labelNode.frame.minY, titleNode.frame.maxY)
+                XCTAssertLessThanOrEqual(node.labelNode.frame.maxY, layout.contentSize.height)
+                XCTAssertLessThanOrEqual(titleNode.frame.maxX, width)
+                XCTAssertGreaterThan(layout.contentSize.height, manualLayout.contentSize.height)
+            }
+        }
+    }
 }

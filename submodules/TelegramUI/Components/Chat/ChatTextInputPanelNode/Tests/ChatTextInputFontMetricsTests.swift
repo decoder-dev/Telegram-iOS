@@ -50,4 +50,16 @@ final class ChatTextInputFontMetricsTests: XCTestCase {
         XCTAssertEqual(chatTextInputFieldMinHeight(for: .regular), 36.0)
         XCTAssertEqual(chatTextInputFieldVerticalInsets(for: .regular), UIEdgeInsets(top: 7.0, left: 0.0, bottom: 8.0, right: 0.0))
     }
+
+    func testAccessibilityCapsuleAdmitsACompleteFirstLine() {
+        let steps: [PresentationFontSize] = [.extraLargeX2, .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge]
+        var previous: CGFloat = 0.0
+        for step in steps {
+            let height = chatTextInputFieldMinHeight(for: step)
+            XCTAssertGreaterThan(height, previous)
+            XCTAssertEqual(chatInputHeightLimit(minimum: height, available: height / 2.0, lineHeight: ceil(Font.regular(step.baseDisplaySize).lineHeight)), height)
+            previous = height
+        }
+        XCTAssertEqual(chatTextInputBaseFontSize(for: .accessibilityExtraExtraExtraLarge), 53.0)
+    }
 }

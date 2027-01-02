@@ -20,6 +20,7 @@ fetch_source = 'submodules/TelegramCore/Sources/Network/FetchV2.swift'
 commit = extract(fetch_source, '        private func commitPendingReadyPart(', '\n        }').replace('private func', 'func', 1)
 priority = extract('submodules/Postbox/Sources/MediaBox.swift', 'public enum MediaBoxFetchPriority:', '\n}')
 reference_cache = extract(fetch_source, 'final class FetchV2FileReferenceCache {', '\n}')
+photo_retry = extract(fetch_source, 'final class FetchV2PhotoReferenceRetry {', '\n}')
 part_alignment = extract(fetch_source, 'private let possiblePartLengths:', '\n}')
 range_filter_end = '\n                var maxPendingParts = state.maxPendingParts'
 range_filter = extract(fetch_source, '                var excludedRanges = state.completedRanges', range_filter_end).removesuffix(range_filter_end)
@@ -66,7 +67,10 @@ struct CloudFile: TelegramMediaResource {
     let id: MediaResourceId
     let accessHash: Int64
 }
-''' + reference_cache + '\n'
+struct MessageId: Hashable { let value: Int }
+struct PeerReference: Hashable { let value: Int }
+struct WebpageReference: Hashable { let value: Int }
+''' + reference_cache + '\n' + photo_retry + '\n'
 fixture += part_alignment + '\n' + priority_ranges + '\n' + take_next_part + '\n' + priority + '''
 struct PendingPart {
     let partRange: Range<Int64>
@@ -195,6 +199,70 @@ precondition(fileReferenceCache.replacement(for: MediaResourceId(stringRepresent
 precondition(FetchV2FileReferenceCache().replacement(for: mediaId, originalReference: staleReference) == nil)
 fileReferenceCache.store(resource: updatedFile, reference: Data(), originalReference: staleReference)
 precondition(fileReferenceCache.replacement(for: mediaId, originalReference: staleReference)?.reference == freshReference)
+
+// Device logs showed hundreds of failed stale-reference photo refreshes across
+// independent fetches. Admission has a monotonic, bounded, per-origin lifetime.
+let photoPolicy = FetchV2PhotoReferenceRetry()
+let origin = FetchV2PhotoReferenceRetry.Origin.message(MessageId(value: 1))
+let photo = FetchV2PhotoReferenceRetry.Key(resourceId: "photo-y", origin: origin, accessHash: 1, reference: Data([1]))
+let fresh = FetchV2PhotoReferenceRetry.Key(resourceId: "photo-y", origin: origin, accessHash: 1, reference: Data([2]))
+let otherSource = FetchV2PhotoReferenceRetry.Key(resourceId: "photo-y", origin: .message(MessageId(value: 2)), accessHash: 1, reference: Data([1]))
+let otherSize = FetchV2PhotoReferenceRetry.Key(resourceId: "photo-w", origin: origin, accessHash: 1, reference: Data([1]))
+precondition(photoPolicy.delay(for: photo, now: 100) == 0)
+photoPolicy.failed(photo, resourceMissing: true, now: 100)
+precondition(photoPolicy.delay(for: photo, now: 100) == 15)
+precondition(photoPolicy.delay(for: fresh, now: 100) == 0)
+precondition(photoPolicy.delay(for: otherSource, now: 100) == 0)
+precondition(photoPolicy.delay(for: otherSize, now: 100) == 0)
+let newHash = FetchV2PhotoReferenceRetry.Key(resourceId: "photo-y", origin: origin, accessHash: 2, reference: Data([1]))
+precondition(photoPolicy.delay(for: newHash, now: 100) == 0)
+var budget = FetchV2PhotoReferenceRetry.AttemptBudget()
+precondition(budget.begin(photo))
+precondition(budget.begin(fresh))
+precondition(!budget.begin(photo), "A -> B -> A cannot repeat within a fetch")
+precondition(budget.begin(newHash))
+precondition(!budget.begin(otherSource), "distinct rejected credentials still have a hard cap")
+var unscopedBudget = FetchV2PhotoReferenceRetry.AttemptBudget()
+precondition(unscopedBudget.begin(nil) && unscopedBudget.begin(nil) && unscopedBudget.begin(nil))
+precondition(!unscopedBudget.begin(nil))
+
+precondition(FetchV2PhotoReferenceRetry().delay(for: photo, now: 100) == 0)
+// Concurrent repeated reports do not inflate or extend a live interval.
+for _ in 0..<341 { photoPolicy.failed(photo, resourceMissing: true, now: 101) }
+precondition(photoPolicy.delay(for: photo, now: 101) == 14)
+precondition(photoPolicy.delay(for: photo, now: 115) == 0)
+photoPolicy.failed(photo, resourceMissing: true, now: 115)
+precondition(photoPolicy.delay(for: photo, now: 115) == 30)
+photoPolicy.failed(photo, resourceMissing: true, now: 145)
+precondition(photoPolicy.delay(for: photo, now: 145) == 60)
+photoPolicy.failed(photo, resourceMissing: true, now: 205)
+precondition(photoPolicy.delay(for: photo, now: 205) == 120)
+photoPolicy.failed(photo, resourceMissing: true, now: 325)
+precondition(photoPolicy.delay(for: photo, now: 325) == 120)
+photoPolicy.failed(photo, resourceMissing: true, now: 625)
+precondition(photoPolicy.delay(for: photo, now: 625) == 15)
+photoPolicy.succeeded(photo)
+precondition(photoPolicy.delay(for: photo, now: 625) == 0)
+// Transient/unclassified errors keep a short delay and cannot poison fresh media.
+photoPolicy.failed(photo, resourceMissing: false, now: 700)
+precondition(photoPolicy.delay(for: photo, now: 700) == 2)
+photoPolicy.failed(photo, resourceMissing: false, now: 702)
+precondition(photoPolicy.delay(for: photo, now: 702) == 4)
+photoPolicy.failed(photo, resourceMissing: false, now: 706)
+precondition(photoPolicy.delay(for: photo, now: 706) == 8)
+photoPolicy.failed(photo, resourceMissing: false, now: 714)
+precondition(photoPolicy.delay(for: photo, now: 714) == 8)
+photoPolicy.failed(fresh, resourceMissing: false, now: 715)
+photoPolicy.succeeded(fresh)
+precondition(photoPolicy.delay(for: fresh, now: 715) == 0)
+precondition(photoPolicy.delay(for: photo, now: 715) == 7)
+// Retaining bad-photo keys for days is not an unbounded memory cache.
+for i in 0..<130 {
+    let key = FetchV2PhotoReferenceRetry.Key(resourceId: "other-\\(i)", origin: origin, accessHash: 1, reference: Data([1]))
+    photoPolicy.failed(key, resourceMissing: true, now: 716 + Double(i) / 1000)
+}
+precondition(photoPolicy.delay(for: photo, now: 717) == 0)
+print("Photo reference recovery: repeated failures, origin/account/token isolation, bounded transient/definite retry and recovery passed")
 
 // A full download, playback and an explicit fetch may ask for the same bytes. A high-priority
 // subrange owns those bytes, and alignment must reserve the actual request in every bucket.
@@ -329,6 +397,27 @@ closed.connect(timeout: 12)
 precondition(closed.dials == 0)
 print("WebSocket connect coalescing across candidate gaps and terminal close: passed")
 '''
+# Ensure the tested policy is actually used on the production route, not a detached helper.
+fetch_text = (root / fetch_source).read_text(encoding="utf-8")
+revalidation_text = (root / revalidation_source).read_text(encoding="utf-8")
+for required in (
+        'self.checkedInitialPhotoReference = true',
+        'retry.delay(for: key) > 0',
+        'self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchingState: state))',
+        'state.retryDelay?.dispose()',
+        'state.retryDelay === timer',
+        '$0.priority != .default',
+        'oldPhoto.accessHash == newPhoto.accessHash',
+        '!self.photoRefreshBudget.begin(retryKey)',
+        'origin: origin, accessHash: photo.accessHash',
+        'retry?.failed(retryKey, resourceMissing: missing)',
+        'retry?.succeeded(retryKey)',
+        'photo reference unchanged after refresh'):
+    assert required in fetch_text, required
+assert 'let photoReferenceRetry = FetchV2PhotoReferenceRetry()' in revalidation_text
+assert 'guard let expectedId = messageReference.id, message.id == expectedId' in revalidation_text
+assert 'return .fail(.resourceMissing)' in revalidation_text
+
 with tempfile.TemporaryDirectory(prefix='telegram-recovery-') as tmp:
     file = pathlib.Path(tmp) / 'main.swift'
     handshake = extract('submodules/TelegramCore/Sources/Network/MTWebSocketConnectionInterface.swift',

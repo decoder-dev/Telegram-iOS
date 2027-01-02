@@ -130,7 +130,16 @@ public final class GlassBarButtonComponent: Component {
             self.containerView.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
             
             self.containerView.highligthedChanged = { [weak self] highlighted in
-                guard let self, let component = self.component, component.animateScale else {
+                guard let self else {
+                    return
+                }
+                // This is a decorative 36% enlargement, not a navigation transition. A spring from a
+                // previous highlight must not remain on screen after Reduce Motion is enabled.
+                guard !UIAccessibility.isReduceMotionEnabled else {
+                    self.containerView.layer.removeAnimation(forKey: "transform.scale")
+                    return
+                }
+                guard let component = self.component, component.animateScale, component.isEnabled, component.isVisible else {
                     return
                 }
                 if [.glass, .tintedGlass].contains(component.state) {
@@ -143,6 +152,17 @@ public final class GlassBarButtonComponent: Component {
                     self.containerView.layer.animateSpring(from: CGFloat((self.containerView.layer.presentation()?.value(forKeyPath: "transform.scale.y") as? NSNumber)?.floatValue ?? 1.3636) as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.6)
                 }
             }
+            NotificationCenter.default.addObserver(self, selector: #selector(self.reduceMotionChanged(_:)), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        }
+
+        @objc private func reduceMotionChanged(_ notification: Notification) {
+            if UIAccessibility.isReduceMotionEnabled {
+                self.containerView.layer.removeAnimation(forKey: "transform.scale")
+            }
         }
         
         public required init?(coder: NSCoder) {
@@ -150,30 +170,36 @@ public final class GlassBarButtonComponent: Component {
         }
         
         @objc private func pressed() {
-            guard let component = self.component, let action = component.action else {
-                return
-            }
-            action(self)
+            let _ = self.performAction()
         }
         
-        override public func accessibilityActivate() -> Bool {
-            guard let component = self.component, component.isEnabled, let action = component.action else {
+        // The UIButton, custom glass gesture recognizer and VoiceOver all enter here. Disabled
+        // or invisible controls cannot invoke a stale action via a gesture or accessibility.
+        private func performAction() -> Bool {
+            guard let component = self.component, component.isEnabled, component.isVisible, let action = component.action else {
                 return false
             }
             action(self)
             return true
         }
+
+        override public func accessibilityActivate() -> Bool {
+            guard self.isAccessibilityElement, !self.accessibilityElementsHidden else {
+                return false
+            }
+            return self.performAction()
+        }
         
         @objc private func onTapGesture(_ recognizer: UITapGestureRecognizer) {
             if case .ended = recognizer.state {
-                guard let component = self.component, let action = component.action else {
-                    return
-                }
-                action(self)
+                let _ = self.performAction()
             }
         }
         
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard self.component?.isVisible != false else {
+                return nil
+            }
             guard let result = super.hitTest(point, with: event) else {
                 return nil
             }
@@ -184,10 +210,14 @@ public final class GlassBarButtonComponent: Component {
         }
         
         func update(component: GlassBarButtonComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             let previousComponent = self.component
             self.component = component
             
-            self.containerView.isEnabled = component.isEnabled
+            self.containerView.isEnabled = component.isEnabled && component.isVisible
+            if UIAccessibility.isReduceMotionEnabled || !component.animateScale || !component.isEnabled || !component.isVisible {
+                self.containerView.layer.removeAnimation(forKey: "transform.scale")
+            }
             self.apply(accessibility: component.accessibility, defaultTraits: component.isEnabled ? .button : [.button, .notEnabled])
             if component.accessibility == nil {
                 // An icon-only button showing a standard navigation glyph reads its name ("Close") unless the call
@@ -199,6 +229,10 @@ public final class GlassBarButtonComponent: Component {
                 self.inferredAccessibilityLabel = inferredLabel
             } else {
                 self.inferredAccessibilityLabel = nil
+            }
+            if !component.isVisible {
+                self.isAccessibilityElement = false
+                self.accessibilityElementsHidden = true
             }
             
             var componentView: ComponentView<Empty>
@@ -306,7 +340,7 @@ public final class GlassBarButtonComponent: Component {
                     
                     transition.animateAlpha(view: glassBackgroundView, from: 0.0, to: 1.0)
                 }
-                glassBackgroundView.update(size: containerSize, cornerRadius: cornerRadius, isDark: component.isDark, tintColor: .init(kind: effectiveState == .tintedGlass ? .custom(style: .default, color: backgroundColor.withMultipliedAlpha(effectiveState == .tintedGlass ? 1.0 : 0.7)) : .panel), isInteractive: component.isEnabled, isVisible: component.isVisible, transition: glassBackgroundTransition)
+                glassBackgroundView.update(size: containerSize, cornerRadius: cornerRadius, isDark: component.isDark, tintColor: .init(kind: effectiveState == .tintedGlass ? .custom(style: .default, color: backgroundColor.withMultipliedAlpha(effectiveState == .tintedGlass ? 1.0 : 0.7)) : .panel), isInteractive: component.isEnabled && component.isVisible, isVisible: component.isVisible, transition: glassBackgroundTransition)
                 glassBackgroundTransition.setFrame(view: glassBackgroundView, frame: bounds)
             } else if case .glass = component.state {
                 let glassBackgroundView: GlassBackgroundView
@@ -324,7 +358,7 @@ public final class GlassBarButtonComponent: Component {
                     
                     transition.animateAlpha(view: glassBackgroundView, from: 0.0, to: 1.0)
                 }
-                glassBackgroundView.update(size: containerSize, cornerRadius: cornerRadius, isDark: component.isDark, tintColor: .init(kind: .panel), isInteractive: component.isEnabled, isVisible: component.isVisible, transition: glassBackgroundTransition)
+                glassBackgroundView.update(size: containerSize, cornerRadius: cornerRadius, isDark: component.isDark, tintColor: .init(kind: .panel), isInteractive: component.isEnabled && component.isVisible, isVisible: component.isVisible, transition: glassBackgroundTransition)
                 glassBackgroundTransition.setFrame(view: glassBackgroundView, frame: bounds)
             } else if let glassBackgroundView = self.glassBackgroundView {
                 self.glassBackgroundView = nil

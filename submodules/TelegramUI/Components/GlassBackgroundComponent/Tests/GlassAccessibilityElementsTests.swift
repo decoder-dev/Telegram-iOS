@@ -56,6 +56,66 @@ final class GlassAccessibilityElementsTests: XCTestCase {
         XCTAssertEqual(self.labels(container.accessibilityElements), ["above", "attach", "field", "send"])
     }
 
+    func testContainerUsesRightToLeftOrderWithinRowsOnly() {
+        let container = GlassBackgroundContainerView()
+        container.listsShownContentForAccessibility = true
+        container.semanticContentAttribute = .forceRightToLeft
+        container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 180.0)
+
+        // The tall control overlaps two labels which start at the same leading (right) edge but have different
+        // widths. In an RTL row the leading control is first and stacked labels still read top to bottom.
+        let first = self.makeElement("first", frame: CGRect(x: 90.0, y: 10.0, width: 230.0, height: 20.0))
+        let second = self.makeElement("second", frame: CGRect(x: 190.0, y: 30.0, width: 130.0, height: 20.0))
+        let leading = self.makeElement("leading", frame: CGRect(x: 340.0, y: 10.0, width: 40.0, height: 40.0))
+        let trailing = self.makeElement("trailing", frame: CGRect(x: 10.0, y: 10.0, width: 40.0, height: 40.0))
+        let nextRow = self.makeElement("nextRow", frame: CGRect(x: 340.0, y: 100.0, width: 40.0, height: 40.0))
+        for element in [nextRow, second, trailing, leading, first] {
+            container.contentView.addSubview(element)
+        }
+        XCTAssertEqual(self.labels(container.accessibilityElements), ["leading", "first", "second", "trailing", "nextRow"])
+
+        container.semanticContentAttribute = .forceLeftToRight
+        XCTAssertEqual(self.labels(container.accessibilityElements), ["trailing", "first", "second", "leading", "nextRow"])
+    }
+
+    func testBackgroundUsesEffectiveRightToLeftDirection() {
+        let glass = GlassBackgroundView(frame: CGRect(x: 0.0, y: 0.0, width: 200.0, height: 50.0))
+        glass.listsShownContentForAccessibility = true
+        glass.semanticContentAttribute = .forceRightToLeft
+        glass.contentView.addSubview(self.makeElement("left", frame: CGRect(x: 10.0, y: 5.0, width: 40.0, height: 40.0)))
+        glass.addSubview(self.makeElement("right", frame: CGRect(x: 110.0, y: 5.0, width: 40.0, height: 40.0)))
+        XCTAssertEqual(self.labels(glass.accessibilityElements), ["right", "left"])
+    }
+
+    func testEffectivelyInvisibleGlassDoesNotInterceptTouches() {
+        // The custom implementation is used on older iOS releases. This also makes the target hierarchy
+        // deterministic without a window or an active native effect.
+        let previous = GlassBackgroundView.useCustomGlassImpl
+        GlassBackgroundView.useCustomGlassImpl = true
+        defer { GlassBackgroundView.useCustomGlassImpl = previous }
+
+        let size = CGSize(width: 50.0, height: 50.0)
+        let frame = CGRect(origin: .zero, size: size)
+        let tint = GlassBackgroundView.TintColor(kind: .panel)
+        let glass = GlassBackgroundView(frame: frame)
+        glass.update(size: size, cornerRadius: 25.0, isDark: false, tintColor: tint, transition: .immediate)
+        let container = GlassBackgroundContainerView(frame: frame)
+        container.update(size: size, isDark: false, transition: .immediate)
+        let extractable = GlassContextExtractableContainer(frame: frame)
+        extractable.update(size: size, cornerRadius: 25.0, isDark: false, tintColor: tint, transition: .immediate)
+
+        for (outer, content) in [(glass as UIView, glass.contentView), (container as UIView, container.contentView), (extractable as UIView, extractable.contentView)] {
+            let control = UIButton(frame: frame)
+            content.addSubview(control)
+            let center = CGPoint(x: 25.0, y: 25.0)
+            XCTAssertTrue(outer.hitTest(center, with: nil) === control)
+            outer.alpha = 0.005
+            XCTAssertNil(outer.hitTest(center, with: nil))
+            outer.alpha = 1.0
+            XCTAssertTrue(outer.hitTest(center, with: nil) === control)
+        }
+    }
+
     func testStackedLinesInOneRowReadFromTheTop() {
         let container = GlassBackgroundContainerView()
         container.listsShownContentForAccessibility = true

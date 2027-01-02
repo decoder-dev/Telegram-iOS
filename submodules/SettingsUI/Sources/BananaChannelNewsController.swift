@@ -65,7 +65,7 @@ public func bananaChannelNewsController(context: AccountContext) -> ViewControll
     let open: (EngineMessage.Id) -> Void = { id in
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: id.peerId))
         |> deliverOnMainQueue).startStandalone(next: { peer in
-            guard let peer, let controller = navigation?(), !ArchiveLockSession.shared.isLockedArchivedPeer(id.peerId) else { return }
+            guard let peer, let controller = navigation?(), !ArchiveLockSession.shared.isLockedArchivedPeer(id.peerId, accountId: context.account.id.int64, accountPeerId: context.account.peerId) else { return }
             context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: controller, context: context, chatLocation: .peer(peer), subject: .message(id: .id(id), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), keepStack: .always, useExisting: false))
         })
     }

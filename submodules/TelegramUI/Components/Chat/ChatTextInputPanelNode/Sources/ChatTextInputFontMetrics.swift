@@ -20,10 +20,28 @@ public func chatTextInputBaseFontSize(for fontSize: PresentationFontSize) -> CGF
     return max(chatTextInputMinFontSize, fontSize.baseDisplaySize)
 }
 
+/// A system-only step has no historical manual height. Measure the same one-character, regular-font line as
+/// the empty legacy text view. These are isolated TextKit layouts, cached once rather than created per layout pass.
+private func measuredSystemTextFieldStockHeight(for fontSize: PresentationFontSize) -> CGFloat {
+    let style = NSMutableParagraphStyle()
+    style.baseWritingDirection = .natural
+    let storage = NSTextStorage(string: "A", attributes: [.font: Font.regular(chatTextInputBaseFontSize(for: fontSize)), .paragraphStyle: style])
+    let layout = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: 300.0, height: 1000000.0))
+    storage.addLayoutManager(layout)
+    layout.addTextContainer(container)
+    layout.ensureLayout(for: container)
+    return max(31.0, ceil(layout.usedRect(for: container).height + 10.0))
+}
+
+private let systemTextFieldStockHeights: [PresentationFontSize: CGFloat] = Dictionary(uniqueKeysWithValues: PresentationFontSize.allCases.filter { $0.isSystemOnly }.map {
+    ($0, measuredSystemTextFieldStockHeight(for: $0))
+})
+
 /// The height the text view settles at with the stock insets: one line of the typing font plus 4.5/5.5, never
-/// below the 17pt value of 31. These are the heights the legacy text view measures for the seven steps (14–16pt
-/// measure below 31 and take the floor). Switched on the step, not on a `CGFloat`, so a new step fails to compile
-/// here instead of silently taking 31.
+/// below the 17pt value of 31. Keep the legacy text view's measured heights for the seven manual steps exactly
+/// (14–16pt measure below 31 and take the floor). System-only sizes use the same TextKit line measurement above.
+/// Switched on the step, not on a `CGFloat`, so a new step fails to compile instead of silently taking 31.
 func chatTextInputFieldStockHeight(for fontSize: PresentationFontSize) -> CGFloat {
     switch fontSize {
     case .extraSmall, .small, .medium, .regular:
@@ -34,6 +52,8 @@ func chatTextInputFieldStockHeight(for fontSize: PresentationFontSize) -> CGFloa
         return 38.0
     case .extraLargeX2:
         return 42.0
+    case .systemExtraExtraLarge, .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge:
+        return systemTextFieldStockHeights[fontSize] ?? measuredSystemTextFieldStockHeight(for: fontSize)
     }
 }
 
@@ -66,7 +86,7 @@ public func chatTextInputFieldVerticalInsets(for fontSize: PresentationFontSize)
     case .medium:
         top = 0.5
         bottom = 0.0
-    case .regular, .large, .extraLarge, .extraLargeX2:
+    case .regular, .large, .extraLarge, .extraLargeX2, .systemExtraExtraLarge, .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge:
         top = 0.0
         bottom = 0.0
     }

@@ -141,7 +141,8 @@ class JumpToStart(unittest.TestCase):
     def test_row_lives_in_the_messages_category(self):
         source = read(CONTROLLER)
         self.assertIn('.appearanceToggle(1791, russian ? "«В начало чата» в меню аватарки" : "Jump to Start in the Avatar Menu", settings.jumpToStartInChatMenu, \\.jumpToStartInChatMenu)', source)
-        self.assertIn('[1720, 1711, 1703, 1713, 1716, 1719, 1717, 1718, 1791]', category(source, 'messages'))
+        self.assertIn('[1720, 1711, 1703, 1713, 1719, 1717, 1718, 1791]', category(source, 'messages'))
+        self.assertIn('[1716, 2719]', category(source, 'appearance'))
 
     def test_new_ids_are_unique(self):
         source = read(CONTROLLER)

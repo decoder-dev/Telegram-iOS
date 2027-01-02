@@ -1,0 +1,47 @@
+name: Source-only QA preflight
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'build-system/qa/**'
+      - 'Tests/BuildTools/**'
+      - 'Tests/NativeRoundQA/**'
+      - 'docs/quality/**'
+      - 'submodules/**/Tests/**'
+      - 'submodules/**/BUILD'
+      - 'Telegram/**/Tests/**'
+      - 'Telegram/BUILD'
+      - 'versions.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cheap host checks only: no Apple build, simulator, signing, or publishing.
+# Collect all independent failures before a single expensive native QA round.
+jobs:
+  source-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build tooling and release guard negative controls
+        run: python3 -m unittest discover -s Tests/BuildTools -v
+      - name: Native receipt verifier synthetic controls (not XCTest)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s Tests/NativeRoundQA -v
+      - name: Round native source inventory (not XCTest)
+        if: ${{ !cancelled() }}
+        run: python3 build-system/qa/round_native_evidence.py inventory
+      - name: Supplemental native source inventory (not XCTest)
+        if: ${{ !cancelled() }}
+        run: python3 build-system/qa/full_quality_unit_receipts.py --manifest build-system/qa/full_quality_unit_inventory.json
+      - name: Screen source inventory (not runtime coverage)
+        if: ${{ !cancelled() }}
+        run: python3 build-system/qa/screen_source_candidates.py > "$RUNNER_TEMP/screen-source-candidates.tsv"
