@@ -1429,11 +1429,9 @@ private final class CommunityViewContentComponent: Component {
                         ),
                         insets: UIEdgeInsets(top: 2.0, left: 0.0, bottom: 2.0, right: 0.0),
                         action: { peer, _, _ in
-                            if selectionState.isEnabled {
-                                component.openPeer(peer)
-                            } else {
-                                selectionOptions.selectDisabledPeer(peer, selectionState.disabledReason)
-                            }
+                            // Both enabled and disabled rows must pass the issuing
+                            // roster's current recipient proof.
+                            component.openPeer(peer)
                         }
                     ))))
                     continue
@@ -1827,6 +1825,101 @@ private final class CommunityViewContentComponent: Component {
     }
 }
 
+/// The community picker renders only the exact currently linked peer IDs with
+/// matching engine identities. The account gate checks each represented alias.
+private struct CommunityPickerProjection: Equatable {
+    let recipients: [EnginePeer.Id: Set<EnginePeer.Id>]
+    // The exact rendered peer objects: a replaced title, role or linked identity
+    // must not leave the old notification queued behind a valid gesture.
+    let representedPeers: [EnginePeer.Id: EnginePeer]
+    init(linkedIds: [EnginePeer.Id], peers: [EnginePeer.Id: EnginePeer]) {
+        var recipients: [EnginePeer.Id: Set<EnginePeer.Id>] = [:]
+        var represented: [EnginePeer.Id: EnginePeer] = [:]
+        for id in linkedIds {
+            guard let peer = peers[id], peer.id == id else { continue }
+            recipients[id] = peerSelectionPrivacyCandidateIds(peer)
+            represented[id] = peer
+        }
+        self.recipients = recipients
+        self.representedPeers = represented
+    }
+    var candidates: Set<EnginePeer.Id> {
+        self.recipients.values.reduce(into: Set<EnginePeer.Id>()) { $0.formUnion($1) }
+    }
+    func visible(excluding hidden: Set<EnginePeer.Id>) -> Set<EnginePeer.Id> {
+        Set(self.recipients.compactMap { id, ids in ids.isDisjoint(with: hidden) ? id : nil })
+    }
+}
+
+/// Owns precisely the subscriptions already used by the linked-peer picker.
+/// A transferred child lease retains this producer, not the released scroll view.
+/// Stamps advance on the publishing queue before any main-queue delivery.
+private final class CommunityPickerRosterSource {
+    typealias Stamp = ArchiveCandidateSourceEpoch.Stamp
+    struct LinkIdentity: Equatable {
+        let peerId: EnginePeer.Id
+        let visible: Bool?
+        let canViewHistory: Bool
+    }
+    private struct Links {
+        let ids: [LinkIdentity]?
+        let stamp: Stamp
+    }
+    private struct Members {
+        let links: Stamp
+        let projection: CommunityPickerProjection
+        let stamp: Stamp
+    }
+    private let linkEpoch = ArchiveCandidateSourceEpoch()
+    private let memberEpoch = ArchiveCandidateSourceEpoch()
+    private let links = Atomic<Links?>(value: nil)
+    private let members = Atomic<Members?>(value: nil)
+    let parentLifetime = MetaDisposable()
+    let memberLifetime = MetaDisposable()
+
+    // Only accessed on main. The weak event target cannot keep a child alive.
+    var invalidated: (() -> Void)?
+    weak var transferredLease: DeviceContactPresentationLease?
+    deinit { self.parentLifetime.dispose(); self.memberLifetime.dispose() }
+
+    private func signalChange() {
+        Queue.mainQueue().async { [weak self] in
+            guard let self else { return }
+            self.invalidated?()
+            self.transferredLease?.revokeIfNeeded()
+        }
+    }
+
+    func recordLinks(_ ids: [LinkIdentity]?) -> Stamp? {
+        var changed = false
+        let record = self.links.modify { previous in
+            if let previous, previous.ids == ids { return previous }
+            changed = true
+            return Links(ids: ids, stamp: self.linkEpoch.advance())
+        }
+        if changed { self.signalChange() }
+        // nil is unavailable/malformed parent data, never a verified empty roster.
+        return ids == nil ? nil : record?.stamp
+    }
+
+    func recordMembers(_ projection: CommunityPickerProjection, links: Stamp) -> Stamp? {
+        guard links.isCurrent else { return nil }
+        var changed = false
+        let record = self.members.modify { previous in
+            guard links.isCurrent else { return previous }
+            if let previous, previous.links == links, previous.projection == projection { return previous }
+            changed = true
+            let input = self.memberEpoch.advance()
+            return Members(links: links, projection: projection, stamp: ArchiveCandidateSourceEpoch(boundTo: links, also: input).advance())
+        }
+        if changed { self.signalChange() }
+        guard let record, record.links == links, record.projection == projection, record.stamp.isCurrent else { return nil }
+        return record.stamp
+    }
+
+    func permits(_ stamp: Stamp) -> Bool { stamp.isCurrent }
+}
+
 private final class CommunityViewScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
 
@@ -1926,6 +2019,88 @@ private final class CommunityViewScreenComponent: Component {
         private weak var currentRequestUndoOverlayController: UndoOverlayController?
         private var joinedPeerIds = Set<EnginePeer.Id>()
 
+        private var pickerGate: ArchiveCandidateListGate?
+        private let pickerDecisionDisposable = MetaDisposable()
+        private var pickerRosterSource: CommunityPickerRosterSource?
+        private var pickerLinkStamp: ArchiveCandidateSourceEpoch.Stamp?
+        private var pickerMemberStamp: ArchiveCandidateSourceEpoch.Stamp?
+        private var pickerProjectedStamp: ArchiveCandidateSourceEpoch.Stamp?
+        private var pickerProjection: CommunityPickerProjection?
+        private var pickerVisibleIds = Set<EnginePeer.Id>()
+        private var pickerPendingReceipt: ArchiveCandidateListGate.Receipt?
+        private var pickerPaintedReceipt: ArchiveCandidateListGate.Receipt?
+        private var didTransferPickerRecipient = false
+        private func coverPickerRoster(_ covered: Bool) {
+            self.scrollView.isHidden = covered
+            self.scrollView.accessibilityElementsHidden = covered
+            self.scrollView.isUserInteractionEnabled = !covered
+        }
+
+        private func refreshPickerRoster(component: CommunityViewScreenComponent) {
+            guard component.selectionOptions != nil else { return }
+            if self.pickerRosterSource == nil {
+                let source = CommunityPickerRosterSource()
+                source.invalidated = { [weak self] in
+                    guard let self, self.pickerMemberStamp?.isCurrent != true else { return }
+                    self.coverPickerRoster(true)
+                    self.pickerVisibleIds.removeAll()
+                    self.pickerPendingReceipt = nil
+                    self.pickerPaintedReceipt = nil
+                }
+                self.pickerRosterSource = source
+            }
+            if self.pickerGate == nil {
+                let gate = ArchiveCandidateListGate(engine: component.context.engine)
+                self.pickerGate = gate
+                self.coverPickerRoster(true)
+                gate.setCovered = { [weak self] covered in
+                    guard covered, let self else { return }
+                    self.coverPickerRoster(true)
+                    self.pickerVisibleIds.removeAll()
+                    self.pickerPendingReceipt = nil
+                    self.pickerPaintedReceipt = nil
+                }
+                gate.start()
+            }
+            guard let gate = self.pickerGate, let stamp = self.pickerMemberStamp, stamp.isCurrent else {
+                self.coverPickerRoster(true)
+                return
+            }
+            let projection = CommunityPickerProjection(linkedIds: self.currentLinkedPeerIds, peers: self.peers)
+            guard self.pickerProjection != projection || self.pickerProjectedStamp != stamp else { return }
+            self.pickerProjection = projection
+            self.pickerProjectedStamp = stamp
+            self.pickerDecisionDisposable.set(gate.decisions(for: projection.candidates, contentStamp: stamp).startStrict(next: { [weak self] receipt in
+                guard let self, stamp.isCurrent, self.pickerProjection == projection, self.pickerProjectedStamp == stamp else { return }
+                self.pickerVisibleIds = projection.visible(excluding: receipt.hidden)
+                self.pickerPendingReceipt = receipt
+                self.state?.updated(transition: .immediate)
+            }))
+        }
+
+        private func finishPickerRosterPaint(component: CommunityViewScreenComponent, receipt: ArchiveCandidateListGate.Receipt?) {
+            guard let options = component.selectionOptions, let gate = self.pickerGate,
+                  let receipt, receipt == self.pickerPendingReceipt,
+                  self.fullscreenContent.view?.superview === self.scrollView,
+                  self.pickerProjectedStamp?.isCurrent == true,
+                  options.originValid(), gate.didPaint(receipt) else { return }
+            self.pickerPendingReceipt = nil
+            self.pickerPaintedReceipt = receipt
+            self.coverPickerRoster(false)
+        }
+
+        private func validPickerRecipient(_ peer: EnginePeer, options: CommunityPeerSelectionOptions) -> (() -> Bool)? {
+            guard !self.didTransferPickerRecipient, !self.scrollView.isHidden, self.pickerPaintedReceipt != nil,
+                  self.currentLinkedPeerIds.contains(peer.id), self.peers[peer.id] == peer,
+                  self.pickerVisibleIds.contains(peer.id), let ids = self.pickerProjection?.recipients[peer.id],
+                  let source = self.pickerRosterSource, let stamp = self.pickerProjectedStamp, source.permits(stamp),
+                  let gate = self.pickerGate, ids.allSatisfy({ gate.permits($0) }),
+                  let painted = gate.renderedActionValidation(), options.originValid() else { return nil }
+            // Retain both existing subscriptions after dismissal, not just the
+            // Archive gate. A removed member or reassigned alias revokes a derived child.
+            return { [gate, source] in source.permits(stamp) && gate.acceptsRenderedActions && painted() && options.originValid() }
+        }
+
         private var isAddActionInProgress = false
         private var removingPeerId: EnginePeer.Id?
         private var didRequestInitialData = false
@@ -1978,8 +2153,12 @@ private final class CommunityViewScreenComponent: Component {
         deinit {
             self.commitPendingRequestActions()
             self.currentRequestUndoOverlayController?.dismiss()
-            self.dataDisposable?.dispose()
-            self.linkedPeersDisposable.dispose()
+            self.pickerDecisionDisposable.dispose()
+            if self.pickerRosterSource == nil {
+                self.dataDisposable?.dispose()
+                self.linkedPeersDisposable.dispose()
+            }
+            // A picker child lease may still retain the producer subscriptions.
             self.linkedPeerDataDisposable.dispose()
             self.previewsDisposable.dispose()
             self.joinedChatsDisposable.dispose()
@@ -2108,43 +2287,71 @@ private final class CommunityViewScreenComponent: Component {
             }
         }
 
-        private func updateLinkedPeerSignals(component: CommunityViewScreenComponent, ids: [EnginePeer.Id]) {
-            if self.currentLinkedPeerIds == ids {
+        private func updateLinkedPeerSignals(component: CommunityViewScreenComponent, ids: [EnginePeer.Id], pickerLinkStamp: ArchiveCandidateSourceEpoch.Stamp? = nil) {
+            let source = self.pickerRosterSource
+            if self.currentLinkedPeerIds == ids && self.pickerLinkStamp == pickerLinkStamp {
                 return
             }
             self.currentLinkedPeerIds = ids
+            self.pickerLinkStamp = pickerLinkStamp
+            self.pickerMemberStamp = nil
+            self.refreshPickerRoster(component: component)
 
             if ids.isEmpty {
                 self.peers = [:]
                 self.cachedPeerData = [:]
                 self.previews = [:]
                 self.linkedPeersDisposable.set(nil)
+                source?.memberLifetime.set(nil)
+                if let source, let pickerLinkStamp {
+                    self.pickerMemberStamp = source.recordMembers(CommunityPickerProjection(linkedIds: [], peers: [:]), links: pickerLinkStamp)
+                    self.refreshPickerRoster(component: component)
+                }
                 self.linkedPeerDataDisposable.set(nil)
                 self.previewsDisposable.set(nil)
                 self.state?.updated(transition: .immediate)
                 return
             }
 
-            self.linkedPeersDisposable.set((component.context.engine.data.subscribe(
+            let peerSignal = component.context.engine.data.subscribe(
                 EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
             )
-            |> deliverOnMainQueue).startStrict(next: { [weak self] peersById in
-                guard let self else {
-                    return
-                }
+            func extract(_ peersById: [EnginePeer.Id: EnginePeer?]) -> [EnginePeer.Id: EnginePeer] {
                 var peers: [EnginePeer.Id: EnginePeer] = [:]
                 for id in ids {
                     if let maybePeer = peersById[id], let peer = maybePeer {
                         peers[id] = peer
                     }
                 }
-                var transition: ComponentTransition = .spring(duration: 0.35)
-                if self.peers.isEmpty {
-                    transition = .immediate
+                return peers
+            }
+            let apply: ([EnginePeer.Id: EnginePeer], ArchiveCandidateSourceEpoch.Stamp?) -> Void = { [weak self] peers, stamp in
+                guard let self, self.currentLinkedPeerIds == ids, self.pickerLinkStamp == pickerLinkStamp else { return }
+                if component.selectionOptions != nil {
+                    guard let stamp, stamp.isCurrent else { return }
+                    self.pickerMemberStamp = stamp
                 }
+                var transition: ComponentTransition = .spring(duration: 0.35)
+                if self.peers.isEmpty { transition = .immediate }
                 self.peers = peers
+                self.refreshPickerRoster(component: component)
                 self.state?.updated(transition: transition)
-            }))
+            }
+            if let source {
+                guard let pickerLinkStamp, pickerLinkStamp.isCurrent else { source.memberLifetime.set(nil); return }
+                source.memberLifetime.set((peerSignal
+                |> map { [weak source] peersById in
+                    let peers = extract(peersById)
+                    let stamp = source?.recordMembers(CommunityPickerProjection(linkedIds: ids, peers: peers), links: pickerLinkStamp)
+                    return (peers, stamp)
+                }
+                |> deliverOnMainQueue).startStrict(next: { peers, stamp in apply(peers, stamp) }))
+            } else {
+                // Ordinary Community navigation retains the original renderer/scheduler.
+                self.linkedPeersDisposable.set((peerSignal |> deliverOnMainQueue).startStrict(next: { peersById in
+                    apply(extract(peersById), nil)
+                }))
+            }
 
             self.linkedPeerDataDisposable.set((component.context.engine.data.subscribe(
                 EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.CachedData.init(id:)))
@@ -2286,14 +2493,12 @@ private final class CommunityViewScreenComponent: Component {
 
         private func ensureDataSignal(component: CommunityViewScreenComponent) {
             if self.dataDisposable == nil {
-                self.dataDisposable = (component.context.engine.data.subscribe(
+                let parentSignal = component.context.engine.data.subscribe(
                     TelegramEngine.EngineData.Item.Peer.Peer(id: component.communityId),
                     TelegramEngine.EngineData.Item.Peer.CachedData(id: component.communityId)
                 )
-                |> deliverOnMainQueue).startStrict(next: { [weak self] peer, cachedData in
-                    guard let self else {
-                        return
-                    }
+                let apply: (EnginePeer?, EngineCachedPeerData?, ArchiveCandidateSourceEpoch.Stamp?) -> Void = { [weak self] peer, cachedData, stamp in
+                    guard let self, stamp?.isCurrent != false else { return }
 
                     var transition: ComponentTransition = .spring(duration: 0.35)
                     if self.community == nil {
@@ -2306,14 +2511,34 @@ private final class CommunityViewScreenComponent: Component {
                     }
                     self.cachedData = cachedData as? CachedCommunityData
 
-                    let ids = self.cachedData?.linkedPeers.map(\.peerId) ?? []
-                    self.updateLinkedPeerSignals(component: component, ids: ids)
+                    let ids = component.selectionOptions != nil && stamp == nil ? [] : (self.cachedData?.linkedPeers.map(\.peerId) ?? [])
+                    self.updateLinkedPeerSignals(component: component, ids: ids, pickerLinkStamp: stamp)
                     if component.selectionOptions == nil {
                         self.updatePendingRequestsSignal(component: component)
                     }
                     self.didReceiveInitialData = true
                     self.state?.updated(transition: transition)
-                })
+                }
+                if let source = self.pickerRosterSource {
+                    let disposable = (parentSignal
+                    |> map { [weak source] peer, cachedData in
+                        var ids: [CommunityPickerRosterSource.LinkIdentity]?
+                        if let peer, case .community = peer, peer.id == component.communityId,
+                           let data = cachedData as? CachedCommunityData {
+                            ids = data.linkedPeers.map { .init(peerId: $0.peerId, visible: $0.visible, canViewHistory: $0.canViewHistory) }
+                        }
+                        // A changed link topology advances before the UI hop, even
+                        // after the original view has been released by a selected member.
+                        return (peer, cachedData, source?.recordLinks(ids))
+                    }
+                    |> deliverOnMainQueue).startStrict(next: { peer, data, stamp in apply(peer, data, stamp) })
+                    self.dataDisposable = disposable
+                    source.parentLifetime.set(disposable)
+                } else {
+                    self.dataDisposable = (parentSignal |> deliverOnMainQueue).startStrict(next: { peer, data in
+                        apply(peer, data, nil)
+                    })
+                }
             }
 
             if !self.didRequestInitialData {
@@ -2367,8 +2592,26 @@ private final class CommunityViewScreenComponent: Component {
                 return
             }
             if let selectionOptions = component.selectionOptions {
+                guard let valid = self.validPickerRecipient(peer, options: selectionOptions), valid() else { return }
+                let selectionState = communitySelectionPeerState(peer: peer, isJoined: self.joinedPeerIds.contains(peer.id), options: selectionOptions)
+                guard selectionState.isVisible else { return }
+                if !selectionState.isEnabled {
+                    selectionOptions.selectDisabledPeer(peer, selectionState.disabledReason, valid)
+                    return
+                }
+                guard let gate = self.pickerGate, let source = self.pickerRosterSource else { return }
+                let lease = DeviceContactPresentationLease(valid: valid)
+                self.didTransferPickerRecipient = true
+                self.scrollView.isUserInteractionEnabled = false
+                source.transferredLease = lease
+                let previous = gate.setCovered
+                gate.setCovered = { [weak lease] covered in
+                    previous?(covered)
+                    if covered { lease?.revoke() }
+                }
                 self.dismiss(animated: false)
-                selectionOptions.selectPeer(peer)
+                guard lease.isCurrent else { return }
+                selectionOptions.selectPeer(peer, lease)
                 return
             }
             guard let environment = self.environment, let navigationController = environment.controller()?.navigationController as? NavigationController else {
@@ -2397,16 +2640,8 @@ private final class CommunityViewScreenComponent: Component {
                     self.deactivateSearch(animated: true)
                 }
 
-                if let selectionOptions = component.selectionOptions {
-                    let selectionState = communitySelectionPeerState(peer: actualPeer, isJoined: self.joinedPeerIds.contains(actualPeer.id), options: selectionOptions)
-                    if selectionState.isVisible {
-                        if selectionState.isEnabled {
-                            self.dismiss(animated: false)
-                            selectionOptions.selectPeer(actualPeer)
-                        } else {
-                            selectionOptions.selectDisabledPeer(actualPeer, selectionState.disabledReason)
-                        }
-                    }
+                if component.selectionOptions != nil {
+                    self.openPeer(actualPeer)
                     return
                 }
 
@@ -2467,7 +2702,9 @@ private final class CommunityViewScreenComponent: Component {
         }
 
         private func activateSearch(searchContentNode: NavigationBarSearchContentNode?) {
-            guard let component = self.component, !component.mode.isPreview, let environment = self.environment, let (layout, navigationHeight) = self.validLayout, self.searchDisplayController == nil else {
+            // The selection screen has no search control. Do not open the general
+            // unscoped community search over the protected selection roster.
+            guard let component = self.component, component.selectionOptions == nil, !component.mode.isPreview, let environment = self.environment, let (layout, navigationHeight) = self.validLayout, self.searchDisplayController == nil else {
                 return
             }
 
@@ -2489,8 +2726,8 @@ private final class CommunityViewScreenComponent: Component {
                 openPeer: { [weak self] peer, _, threadId, dismissSearch in
                     self?.openPeerFromSearch(peer: peer, threadId: threadId, dismissSearch: dismissSearch)
                 },
-                openDisabledPeer: { peer, _, reason in
-                    selectionOptions?.selectDisabledPeer(peer, reason)
+                openDisabledPeer: { [weak self] peer, _, _ in
+                    if self?.component?.selectionOptions != nil { self?.openPeer(peer) }
                 },
                 openRecentPeerOptions: { _ in
                 },
@@ -3116,6 +3353,7 @@ private final class CommunityViewScreenComponent: Component {
         }
 
         private func makeContentComponent(component: CommunityViewScreenComponent, topInset: CGFloat) -> CommunityViewContentComponent {
+            let allowed = component.selectionOptions == nil ? nil : self.pickerVisibleIds
             return CommunityViewContentComponent(
                 context: component.context,
                 communityId: component.communityId,
@@ -3123,9 +3361,9 @@ private final class CommunityViewScreenComponent: Component {
                 topInset: topInset,
                 community: self.community,
                 cachedData: self.cachedData,
-                peers: self.peers,
-                cachedPeerData: self.cachedPeerData,
-                previews: self.previews,
+                peers: allowed.map { ids in self.peers.filter { ids.contains($0.key) } } ?? self.peers,
+                cachedPeerData: allowed.map { ids in self.cachedPeerData.filter { ids.contains($0.key) } } ?? self.cachedPeerData,
+                previews: allowed.map { ids in self.previews.filter { ids.contains($0.key) } } ?? self.previews,
                 pendingRequests: component.selectionOptions == nil ? self.visiblePendingRequests : nil,
                 pendingRequestCachedPeerData: self.pendingRequestCachedPeerData,
                 pendingRequestInFlightPeerId: nil,
@@ -3189,6 +3427,7 @@ private final class CommunityViewScreenComponent: Component {
             self.environment = environment
             self.currentAvailableSize = availableSize
 
+            self.refreshPickerRoster(component: component)
             self.ensureDataSignal(component: component)
 
             let currentSheetMetrics = self.sheetMetrics(availableSize: availableSize, environment: environment)
@@ -3377,8 +3616,10 @@ private final class CommunityViewScreenComponent: Component {
                 transition.setFrame(view: self.scrollView, frame: CGRect(origin: .zero, size: availableSize))
 
                 let fullscreenContentTopInset = contentNavigationHeight
+                let contentTransition: ComponentTransition = component.selectionOptions == nil ? transition : .immediate
+                let pickerPaint = self.pickerPendingReceipt
                 let contentSize = self.fullscreenContent.update(
-                    transition: transition,
+                    transition: contentTransition,
                     component: AnyComponent(self.makeContentComponent(component: component, topInset: fullscreenContentTopInset)),
                     environment: {
                         environment
@@ -3389,8 +3630,9 @@ private final class CommunityViewScreenComponent: Component {
                     if contentView.superview == nil {
                         self.scrollView.addSubview(contentView)
                     }
-                    transition.setFrame(view: contentView, frame: CGRect(origin: .zero, size: contentSize))
+                    contentTransition.setFrame(view: contentView, frame: CGRect(origin: .zero, size: contentSize))
                 }
+                self.finishPickerRosterPaint(component: component, receipt: pickerPaint)
 
                 let scrollBottomInset: CGFloat
                 if displaysBottomItem {

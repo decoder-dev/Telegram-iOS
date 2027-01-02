@@ -27,11 +27,17 @@ public extension TelegramEngine.EngineData.Item {
                 })
             }
             var key: PostboxViewKey { return .deviceContactImportIdentifiers(Set(self.numbers.values)) }
+            public func read(transaction: Transaction) -> Result {
+                self.project { key in transaction.getDeviceContactImportInfo(key) }
+            }
             func extract(view: PostboxView) -> Result {
                 guard let view = view as? DeviceContactImportInfoView else { return [:] }
+                return self.project { key in view.values[key] }
+            }
+            private func project(_ get: (ValueBoxKey) -> PostboxCoding?) -> Result {
                 var result: Result = [:]
                 for (raw, key) in self.numbers {
-                    if let data = view.values[key] as? TelegramDeviceContactImportedData, case let .imported(_, _, id) = data {
+                    if let data = get(key) as? TelegramDeviceContactImportedData, case let .imported(_, _, id) = data {
                         if let id { result[raw] = id.namespace == Namespaces.Peer.CloudUser && id.id._internalGetInt64Value() > 0 ? .peer(id) : .unknown }
                         else { result[raw] = .unmatched }
                     } else { result[raw] = .unknown }

@@ -55,3 +55,7 @@ subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/phone_import.py')]
 
 # The real invitation writer is tested with a held storage transaction and no actual sends.
 subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/call_effects.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_parent_chrome.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/picker_parent_privacy.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_selection_handoff.py')], check=True)
+subprocess.run([sys.executable, str(root / 'Tests/ArchiveLock/contact_hydrated_vcard.py')], check=True)

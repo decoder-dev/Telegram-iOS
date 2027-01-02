@@ -244,7 +244,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
     }
 
     private(set) var archivePresentationCovered = true
-    var archivePresentationCoveredChanged: ((Bool) -> Void)?
+    public var archivePresentationCoveredChanged: ((Bool) -> Void)?
     private let archiveGate: ArchiveCandidateListGate
     private let archiveContent = PassthroughContainerNode()
     private let context: AccountContext
@@ -855,7 +855,16 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
     
-    func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
+    public func archiveTransfer(for selected: [ContactListPeer], origin: @escaping () -> Bool) -> Signal<TransferredContactProof, NoError> {
+        guard selected.count == 1, let contact = selected.first, let grant = self.archiveActionValidation(for: contact),
+              self.displayedEntries.contains(where: { entry in
+                  if case let .peer(_, _, _, peer, _, _, _, _, _, _) = entry { return peer == contact }
+                  return false
+              }) else { return .complete() }
+        return ArchiveTransferredContactSelection.capture(context: self.context, selected: selected, renderedCard: { self.archiveGate.renderedCard($0) }, origin: { origin() && grant() })
+    }
+
+    public func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
         guard self.displayedEntries.contains(where: { $0.stableId == .peerId(contact.id) }) else { return nil }
         if case let .peer(id) = contact.id, !self.archiveGate.permits(id) { return nil }
         return self.archiveGate.renderedActionValidation()

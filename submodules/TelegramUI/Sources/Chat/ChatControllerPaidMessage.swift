@@ -14,7 +14,8 @@ import TelegramPresentationData
 import TelegramNotices
 
 extension ChatControllerImpl {
-    func presentPaidMessageAlertIfNeeded(count: Int32 = 1, forceDark: Bool = false, alwaysAsk: Bool = false, completion: @escaping (Bool) -> Void) {
+    func presentPaidMessageAlertIfNeeded(contactLease: DeviceContactPresentationLease? = nil, count: Int32 = 1, forceDark: Bool = false, alwaysAsk: Bool = false, completion: @escaping (Bool) -> Void) {
+        guard contactLease?.isCurrent != false else { return }
         guard let peer = self.presentationInterfaceState.renderedPeer?.peer.flatMap(EnginePeer.init) else {
             completion(false)
             return
@@ -23,12 +24,13 @@ extension ChatControllerImpl {
             return
         }
         if let sendPaidMessageStars = self.presentationInterfaceState.sendPaidMessageStars, self.presentationInterfaceState.interfaceState.editMessage == nil {
-            let totalAmount = sendPaidMessageStars.value * Int64(count)
+            let (totalAmount, overflow) = sendPaidMessageStars.value.multipliedReportingOverflow(by: Int64(count))
+            guard !overflow, count > 0 else { return }
             
             let _ = (ApplicationSpecificNotice.dismissedPaidMessageWarningNamespace(accountManager: self.context.sharedContext.accountManager, peerId: peer.id)
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] dismissedAmount in
-                guard let self, let starsContext = self.context.starsContext else {
+                guard let self, contactLease?.isCurrent != false, let starsContext = self.context.starsContext else {
                     return
                 }
                 if !alwaysAsk, let dismissedAmount, dismissedAmount == sendPaidMessageStars.value, let currentState = starsContext.currentState, currentState.balance.value > totalAmount {
@@ -36,7 +38,7 @@ extension ChatControllerImpl {
                         completion(false)
                     } else {
                         completion(true)
-                        self.displayPaidMessageUndo(count: count, amount: sendPaidMessageStars)
+                        if contactLease?.isCurrent != false { self.displayPaidMessageUndo(count: count, amount: sendPaidMessageStars, contactLease: contactLease) }
                     }
                 } else {
                     var presentationData = self.presentationData
@@ -60,7 +62,7 @@ extension ChatControllerImpl {
                         hasCheck: !alwaysAsk,
                         navigationController: self.navigationController as? NavigationController,
                         completion: { [weak self] dontAskAgain in
-                            guard let self else {
+                            guard let self, contactLease?.isCurrent != false else {
                                 return
                             }
                             
@@ -72,23 +74,28 @@ extension ChatControllerImpl {
                                 let _ = (self.context.engine.payments.starsTopUpOptions()
                                 |> take(1)
                                 |> deliverOnMainQueue).startStandalone(next: { [weak self] options in
-                                    guard let self else {
+                                    guard let self, contactLease?.isCurrent != false else {
                                         return
                                     }
                                     let controller = self.context.sharedContext.makeStarsPurchaseScreen(context: self.context, starsContext: starsContext, options: options, purpose: .sendMessage(peerId: peer.id, requiredStars: totalAmount), targetPeerId: nil, customTheme: nil, completion: { stars in
                                         starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
-                                        let _ = (starsContext.onUpdate
+                                        let updates = contactLease == nil ? starsContext.onUpdate : (starsContext.onUpdate |> take(1))
+                                        let _ = (updates
                                         |> deliverOnMainQueue).start(next: {
-                                            completion(false)
+                                            if contactLease?.isCurrent != false { completion(false) }
                                         })
                                     })
-                                    self.push(controller)
+                                    if let contactLease {
+                                        guard let nav = self.navigationController as? NavigationController, contactLease.ownPushed(controller, navigation: nav) else { return }
+                                        nav.pushViewController(controller, animated: false)
+                                    } else { self.push(controller) }
                                 })
                             } else {
                                 completion(false)
                             }
                         }
                     )
+                    guard contactLease?.ownPresented(controller) != false else { return }
                     self.present(controller, in: .window(.root))
                 }
             })
@@ -126,7 +133,8 @@ extension ChatControllerImpl {
         })
     }
     
-    func displayPaidMessageUndo(count: Int32, amount: StarsAmount) {
+    func displayPaidMessageUndo(count: Int32, amount: StarsAmount, contactLease: DeviceContactPresentationLease? = nil) {
+        guard contactLease?.isCurrent != false else { return }
         guard let peerId = self.chatLocation.peerId else {
             return
         }
@@ -144,7 +152,7 @@ extension ChatControllerImpl {
             AnimatedTextComponent.Item(id: 0, content: .text(text))
         ]
         let controller = UndoOverlayController(presentationData: self.presentationData, content: .starsSent(context: self.context, title: title, text: textItems, hasUndo: true), elevatedLayout: false, position: .top, action: { [weak self] action in
-            guard let self else {
+            guard let self, contactLease?.isCurrent != false else {
                 return false
             }
             if case .undo = action {
@@ -162,6 +170,7 @@ extension ChatControllerImpl {
             }
             return false
         })
+        guard contactLease?.ownPresented(controller) != false else { return }
         self.currentPaidMessageUndoController = controller
         self.present(controller, in: .current)
     }

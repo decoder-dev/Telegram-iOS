@@ -281,6 +281,14 @@ public enum AttachmentMediaPickerAttachmentMode {
     case files
 }
 
+/// Only pickers with protected, account-scoped selections implement this.
+public protocol AttachmentSelectionPrivacyContext: AnyObject {
+    var currentVisibleSelectionCount: Int { get }
+    func captureSelectionValidation() -> (() -> Bool)?
+    func trackSelectionSurface(_ view: UIView, valid: @escaping () -> Bool, dismiss: @escaping () -> Void)
+    func retireSelectionContext()
+}
+
 public protocol AttachmentMediaPickerContext {
     var selectionCount: Signal<Int, NoError> { get }
     var caption: Signal<NSAttributedString?, NoError> { get }
@@ -515,6 +523,9 @@ public class AttachmentController: ViewController, MinimizableController {
 
         var mediaPickerContext: AttachmentMediaPickerContext? {
             didSet {
+                if let old = oldValue as? AttachmentSelectionPrivacyContext, old !== (self.mediaPickerContext as? AttachmentSelectionPrivacyContext) {
+                    old.retireSelectionContext()
+                }
                 if let mediaPickerContext = self.mediaPickerContext {
                     self.captionDisposable.set((mediaPickerContext.caption
                     |> deliverOnMainQueue).startStrict(next: { [weak self] caption in
@@ -525,7 +536,12 @@ public class AttachmentController: ViewController, MinimizableController {
                     self.mediaSelectionCountDisposable.set((mediaPickerContext.selectionCount
                     |> deliverOnMainQueue).startStrict(next: { [weak self] count in
                         if let strongSelf = self {
-                            strongSelf.updateSelectionCount(count)
+                            if let source = mediaPickerContext as? AttachmentSelectionPrivacyContext {
+                                guard source === (strongSelf.mediaPickerContext as? AttachmentSelectionPrivacyContext) else { return }
+                                strongSelf.updateSelectionCount(source.currentVisibleSelectionCount, animated: false)
+                            } else {
+                                strongSelf.updateSelectionCount(count)
+                            }
                         }
                     }))
                     self.loadingProgressDisposable.set((mediaPickerContext.loadingProgress
@@ -796,7 +812,14 @@ public class AttachmentController: ViewController, MinimizableController {
                         return
                     }
 
-                    guard let caption = await mediaPickerContext.caption.get() else {
+                    let privacy = mediaPickerContext as? AttachmentSelectionPrivacyContext
+                    let requiresValidation = privacy != nil
+                    let validation = privacy?.captureSelectionValidation()
+                    let valid = { [weak self, weak privacy] in
+                        if let validation { return privacy != nil && (self?.mediaPickerContext as? AttachmentSelectionPrivacyContext) === privacy && validation() }
+                        return !requiresValidation && (self?.mediaPickerContext as? AttachmentSelectionPrivacyContext) == nil
+                    }
+                    guard valid(), let caption = await mediaPickerContext.caption.get(), valid() else {
                         return
                     }
                     if caption.length == 0 {
@@ -809,7 +832,7 @@ public class AttachmentController: ViewController, MinimizableController {
                         mode: .edit(
                             saveRestoreStateId: nil,
                             completion: { [weak self] text in
-                                guard let self, let mediaPickerContext = self.mediaPickerContext else {
+                                guard valid(), let self, let mediaPickerContext = self.mediaPickerContext else {
                                     return
                                 }
                                 // Captions are plain text with entities; the API only returns a rich result for rich input.
@@ -820,7 +843,7 @@ public class AttachmentController: ViewController, MinimizableController {
                                 mediaPickerContext.setCaption(chatInputStateStringWithAppliedEntities(text, entities: entities))
                             },
                             send: { [weak self] text in
-                                guard let self, let mediaPickerContext = self.mediaPickerContext else {
+                                guard valid(), let self, let mediaPickerContext = self.mediaPickerContext else {
                                     return
                                 }
                                 // Captions are plain text with entities; the API only returns a rich result for rich input.
@@ -836,6 +859,11 @@ public class AttachmentController: ViewController, MinimizableController {
                         copyResult: nil,
                         translateChat: nil
                     )
+                    guard valid() else { return }
+                    privacy?.trackSelectionSurface(textProcessingScreen.view, valid: valid, dismiss: { [weak textProcessingScreen] in
+                        guard let screen = textProcessingScreen else { return }
+                        (screen.navigationController as? NavigationController)?.filterController(screen, animated: false)
+                    })
                     self.controller?.push(textProcessingScreen)
                 }
             }

@@ -4,7 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 
-final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtocol {
+final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtocol, ContactSelectionCustomEnqueuing {
     private final class PendingMessageContext {
         let disposable = MetaDisposable()
         var message: EngineRawMessage?
@@ -18,7 +18,8 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
         let context: AccountContext
         
         private var shortcut: String
-        private var shortcutId: Int32?
+        private let publishTarget: (Int32?) -> Void
+        private var shortcutId: Int32? { didSet { self.publishTarget(self.shortcutId) } }
         
         private(set) var mergedHistoryView: EngineRawMessageHistoryView?
         private var sourceHistoryView: EngineRawMessageHistoryView?
@@ -29,7 +30,8 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
         let historyViewStream = ValuePipe<(EngineRawMessageHistoryView, EngineViewUpdateType)>()
         private var nextUpdateIsHoleFill: Bool = false
         
-        init(queue: Queue, context: AccountContext, shortcut: String, shortcutId: Int32?) {
+        init(queue: Queue, context: AccountContext, shortcut: String, shortcutId: Int32?, publishTarget: @escaping (Int32?) -> Void) {
+            self.publishTarget = publishTarget
             self.queue = queue
             self.context = context
             self.shortcut = shortcut
@@ -122,7 +124,8 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
             self.historyViewStream.putNext((mergedHistoryView, updateType))
         }
         
-        func enqueueMessages(messages: [EnqueueMessage]) {
+        func enqueueMessages(messages: [EnqueueMessage], contactAdmission: ContactEnqueueAdmission? = nil) {
+            guard contactAdmission?.isCurrent() != false else { return }
             let threadId = self.shortcutId.flatMap(Int64.init)
             let _ = (TelegramCore.enqueueMessages(account: self.context.account, peerId: self.context.account.peerId, messages: messages.map { message in
                 return message.withUpdatedThreadId(threadId).withUpdatedAttributes { attributes in
@@ -131,7 +134,7 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
                     attributes.append(OutgoingQuickReplyMessageAttribute(shortcut: self.shortcut))
                     return attributes
                 }
-            })
+            }, contactAdmission: contactAdmission)
             |> deliverOn(self.queue)).startStandalone(next: { [weak self] result in
                 guard let self else {
                     return
@@ -198,9 +201,15 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
     
     private let queue: Queue
     private let impl: QueueLocalObject<Impl>
+    private let targetPeer: EnginePeer.Id
+    private let targetThread: Atomic<Int32?>
+    var contactDestination: (peer: EnginePeer.Id, thread: Int64?) { (self.targetPeer, self.targetThread.with { $0.map(Int64.init) }) }
     
     init(context: AccountContext, kind: ChatCustomContentsKind, shortcutId: Int32?) {
         self.kind = kind
+        self.targetPeer = context.account.peerId
+        let targetThread = Atomic<Int32?>(value: shortcutId)
+        self.targetThread = targetThread
         
         let initialShortcut: String
         switch kind {
@@ -217,10 +226,14 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
         let queue = Queue()
         self.queue = queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return Impl(queue: queue, context: context, shortcut: initialShortcut, shortcutId: shortcutId)
+            return Impl(queue: queue, context: context, shortcut: initialShortcut, shortcutId: shortcutId, publishTarget: { _ = targetThread.swap($0) })
         })
     }
     
+    func enqueueConfirmedContact(messages: [EnqueueMessage], admission: ContactEnqueueAdmission) {
+        self.impl.with { impl in impl.enqueueMessages(messages: messages, contactAdmission: admission) }
+    }
+
     func enqueueMessages(messages: [EnqueueMessage]) {
         self.impl.with { impl in
             impl.enqueueMessages(messages: messages)

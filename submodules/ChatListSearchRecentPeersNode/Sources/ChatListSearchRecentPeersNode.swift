@@ -422,6 +422,16 @@ public final class ChatListSearchRecentPeersNode: ASDisplayNode {
         self.itemCustomWidthValuePromise.set(itemCustomWidth)
     }
     
+    /// The top-peers row uses a placeholder entry; its independently loaded
+    /// horizontal cells are the rendered source for picker actions.
+    public func hasPickerPaintedPeer(_ id: EnginePeer.Id) -> Bool {
+        guard !self.isHidden, !self.listView.isHidden else { return false }
+        return self.listView.visibleItemNodes().contains { node in
+            guard !node.isHidden, node.index != nil, let itemNode = node as? HorizontalPeerItemNode else { return false }
+            return itemNode.item?.peer.id == id
+        }
+    }
+
     public func viewAndPeerAtPoint(_ point: CGPoint) -> (UIView, EnginePeer.Id)? {
         let adjustedPoint = self.view.convert(point, to: self.listView.view)
         var selectedItemNode: ASDisplayNode?

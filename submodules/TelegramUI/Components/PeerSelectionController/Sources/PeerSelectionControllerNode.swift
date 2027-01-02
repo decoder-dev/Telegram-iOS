@@ -3,6 +3,7 @@ import UIKit
 import AsyncDisplayKit
 import Display
 import TelegramCore
+import TelegramUIPreferences
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
@@ -94,9 +95,8 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
     var requestActivateSearch: (() -> Void)?
     var requestDeactivateSearch: (() -> Void)?
-    var requestOpenPeer: ((EnginePeer, Int64?) -> Void)?
+    var requestOpenValidatedPeer: ((EnginePeer, Int64?, Bool, @escaping () -> Bool) -> Void)?
     var requestOpenDisabledPeer: ((EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void)?
-    var requestOpenPeerFromSearch: ((EnginePeer, Int64?) -> Void)?
     var requestOpenMessageFromSearch: ((EnginePeer, Int64?, EngineMessage.Id) -> Void)?
     var requestSend: (([EnginePeer], [EnginePeer.Id: EnginePeer], NSAttributedString, AttachmentTextInputPanelSendMode, ChatInterfaceForwardOptionsState?, ChatSendMessageActionSheetController.SendParameters?) -> Void)?
 
@@ -269,9 +269,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
         self.backgroundColor = self.presentationData.theme.chatList.backgroundColor
 
-        self.chatListNode?.selectionCountChanged = { [weak self] count in
-            self?.textInputPanelNode?.updateSendButtonEnabled(count > 0, animated: true)
-        }
+        self.chatListNode?.selectionCountChanged = { [weak self] _ in self?.bindSelectedChatSource() }
         self.chatListNode?.accessibilityPageScrolledString = { row, count in
             return presentationData.strings.VoiceOver_ScrollStatus(row, count).string
         }
@@ -284,56 +282,22 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         }
 
         self.chatListNode?.peerSelected = { [weak self] peer, threadId, _, _, _ in
-            guard let self else {
-                return
-            }
-
-            if let (peerId, isMonoforum) = self.forumPeerId, isMonoforum {
-                let _ = (self.context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                )
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] mainPeer in
-                    guard let self, let mainPeer else {
-                        return
-                    }
-                    self.chatListNode?.clearHighlightAnimated(true)
-                    self.requestOpenPeer?(mainPeer, peer.id.toInt64())
-                })
-            } else {
-                self.chatListNode?.clearHighlightAnimated(true)
-                self.requestOpenPeer?(peer, threadId)
-            }
+            guard let self, let list = self.chatListNode, self.activeChats === list else { return }
+            self.selectPaintedChat(peer, threadId: threadId, source: list)
         }
         self.mainContainerNode?.peerSelected = { [weak self] peer, threadId, _, _, _ in
-            guard let self else {
-                return
-            }
-
-            if let (peerId, isMonoforum) = self.forumPeerId, isMonoforum {
-                let _ = (self.context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                )
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] mainPeer in
-                    guard let self, let mainPeer else {
-                        return
-                    }
-                    self.chatListNode?.clearHighlightAnimated(true)
-                    self.mainContainerNode?.currentItemNode.clearHighlightAnimated(true)
-                    self.requestOpenPeer?(mainPeer, peer.id.toInt64())
-                })
-            } else {
-                self.chatListNode?.clearHighlightAnimated(true)
-                self.mainContainerNode?.currentItemNode.clearHighlightAnimated(true)
-                self.requestOpenPeer?(peer, threadId)
+            guard let self, let list = self.mainContainerNode?.currentItemNode, self.activeChats === list else { return }
+            self.selectPaintedChat(peer, threadId: threadId, source: list)
+        }
+        let disabled: (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void = { [weak self] peer, thread, reason in
+            guard let self, let list = self.activeChats, let (ids, row) = list.pickerPaintedRow(peer.id, threadId: thread) else { return }
+            self.confirmPaintedRecipients(ids.union(peerSelectionPrivacyCandidateIds(peer)), row: row, list: list) { [weak self] valid in
+                guard valid() else { return }
+                self?.requestOpenDisabledPeer?(peer, thread, reason)
             }
         }
-
-        self.chatListNode?.disabledPeerSelected = { [weak self] peer, threadId, reason in
-            self?.requestOpenDisabledPeer?(peer, threadId, reason)
-        }
-        self.mainContainerNode?.disabledPeerSelected = { [weak self] peer, threadId, reason in
-            self?.requestOpenDisabledPeer?(peer, threadId, reason)
-        }
+        self.chatListNode?.disabledPeerSelected = disabled
+        self.mainContainerNode?.disabledPeerSelected = disabled
 
         self.chatListNode?.contentOffsetChanged = { [weak self] offset in
             guard let strongSelf = self else {
@@ -443,7 +407,9 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
             let presentationData = strongSelf.presentationData
 
+            guard let valid = strongSelf.selectionValidation() else { return }
             let peerIds = strongSelf.selectedPeers.0.map { $0.id }
+            guard !peerIds.isEmpty, valid() else { return }
 
             let forwardOptions: Signal<ChatControllerSubject.ForwardOptions, NoError>
             forwardOptions = strongSelf.presentationInterfaceStatePromise.get()
@@ -541,7 +507,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
                             }
                         }, action: !hideNamesEnabled ? nil : { [weak self] _, f in
-                            self?.interfaceInteraction?.updateForwardOptionsState({ current in
+                            guard valid() else { return }; self?.interfaceInteraction?.updateForwardOptionsState({ current in
                                 var updated = current
                                 updated.hideNames = false
                                 updated.hideCaptions = false
@@ -557,7 +523,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 return UIImage()
                             }
                         }, action: !hideNamesEnabled ? nil : { _, f in
-                            self?.interfaceInteraction?.updateForwardOptionsState({ current in
+                            guard valid() else { return }; self?.interfaceInteraction?.updateForwardOptionsState({ current in
                                 var updated = current
                                 updated.hideNames = true
                                 updated.unhideNamesOnCaptionChange = false
@@ -576,7 +542,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
                             }
                         }, action: { [weak self] _, f in
-                            self?.interfaceInteraction?.updateForwardOptionsState({ current in
+                            guard valid() else { return }; self?.interfaceInteraction?.updateForwardOptionsState({ current in
                                 var updated = current
                                 updated.hideCaptions = false
                                 if updated.unhideNamesOnCaptionChange {
@@ -594,7 +560,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 return UIImage()
                             }
                         }, action: { _, f in
-                            self?.interfaceInteraction?.updateForwardOptionsState({ current in
+                            guard valid() else { return }; self?.interfaceInteraction?.updateForwardOptionsState({ current in
                                 var updated = current
                                 updated.hideCaptions = true
                                 if !updated.hideNames {
@@ -610,10 +576,10 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 }
 
                 items.append(.action(ContextMenuActionItem(text: messagesCount == 1 ? presentationData.strings.Conversation_ForwardOptions_SendMessage : presentationData.strings.Conversation_ForwardOptions_SendMessages, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.contextMenu.primaryColor) }, action: { [weak self, weak chatController] c, f in
-                    guard let strongSelf = self else {
+                    guard valid(), let strongSelf = self else {
                         return
                     }
-                    if let selectedMessageIds = chatController?.selectedMessageIds {
+                    if valid(), let selectedMessageIds = chatController?.selectedMessageIds {
                         var forwardMessageIds = strongSelf.presentationInterfaceState.interfaceState.forwardMessageIds ?? []
                         forwardMessageIds = forwardMessageIds.filter { selectedMessageIds.contains($0) }
                         strongSelf.updateChatPresentationInterfaceState(animated: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(forwardMessageIds) }) })
@@ -628,13 +594,14 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
             let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatController, sourceView: sourceNode, passthroughTouches: true)), items: items |> map { ContextController.Items(content: .list($0)) })
             contextController.dismissedForCancel = { [weak chatController] in
-                if let selectedMessageIds = chatController?.selectedMessageIds {
+                if valid(), let selectedMessageIds = chatController?.selectedMessageIds {
                     var forwardMessageIds = strongSelf.presentationInterfaceState.interfaceState.forwardMessageIds ?? []
                     forwardMessageIds = forwardMessageIds.filter { selectedMessageIds.contains($0) }
                     strongSelf.updateChatPresentationInterfaceState(animated: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(forwardMessageIds) }) })
                 }
             }
             contextController.immediateItemsTransitionAnimation = true
+            guard valid(), strongSelf.makePresentationLease(valid).ownPresented(contextController) else { return }
             strongSelf.controller?.presentInGlobalOverlay(contextController)
         }, presentReplyOptions: { _ in
         }, presentLinkOptions: { _ in
@@ -770,7 +737,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         }, openDateEditing: {
         }, displaySlowmodeTooltip: { _, _ in
         }, displaySendMessageOptions: { [weak self] node, gesture in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, let valid = strongSelf.selectionValidation() else {
                 return
             }
 
@@ -783,7 +750,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             // the node's weak `controller` instead.
             let _ = (ChatSendMessageContextScreen.initialData(context: strongSelf.context, currentMessageEffectId: nil)
             |> deliverOnMainQueue).start(next: { initialData in
-                guard let strongSelf = self, let textInputPanelNode = strongSelf.textInputPanelNode else {
+                guard valid(), let strongSelf = self, let textInputPanelNode = strongSelf.textInputPanelNode else {
                     return
                 }
                 textInputPanelNode.loadTextInputNodeIfNeeded()
@@ -822,6 +789,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     completion: {
                     },
                     sendMessage: { [weak textInputPanelNode] mode, messageEffect in
+                        guard valid() else { return }
                         switch mode {
                         case .generic:
                             textInputPanelNode?.sendMessage(.generic, messageEffect)
@@ -832,16 +800,18 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                         }
                     },
                     schedule: { [weak textInputPanelNode] messageEffect in
+                        guard valid() else { return }
                         textInputPanelNode?.sendMessage(.schedule, messageEffect)
                     },
                     editPrice: { _ in },
                     openPremiumPaywall: { c in
-                        guard let controller = self?.controller else {
+                        guard valid(), let controller = self?.controller else {
                             return
                         }
                         controller.push(c)
                     }
                 )
+                guard valid(), strongSelf.makePresentationLease(valid).ownPresented(actionSheetController) else { return }
                 strongSelf.presentInGlobalOverlay(actionSheetController, nil)
             })
         }, openScheduledMessages: {
@@ -940,47 +910,241 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         }
     }
 
-    private var selectedPeers: ([EnginePeer], [EnginePeer.Id: EnginePeer]) {
-        if self.contactListActive {
-            let selectedContactPeers = self.contactListNode?.selectedPeers ?? []
+    private let peerRequest = MetaDisposable()
+    private var peerIntent = UUID()
 
-            var selectedPeers: [EnginePeer] = []
-            var selectedPeerMap: [EnginePeer.Id: EnginePeer] = [:]
-            for contactPeer in selectedContactPeers {
-                if case let .peer(peer, _, _) = contactPeer {
-                    selectedPeers.append(peer)
-                    selectedPeerMap[peer.id] = peer
-                }
+    private func invalidatePeerIntent() {
+        self.peerIntent = UUID()
+        self.peerRequest.set(nil)
+        self.retireLeases()
+    }
+
+    /// The row proof describes the actual selected surface; a second, bounded gate
+    /// confirms every peer the action represents. Neither a newer query nor a fresh
+    /// grant can resume this intent. No subscriptions until the user acts.
+    private func confirmPaintedRecipients(_ ids: Set<EnginePeer.Id>, row: @escaping () -> Bool, list: ChatListNode, perform: @escaping (@escaping () -> Bool) -> Void) {
+        self.invalidatePeerIntent()
+        guard row(), !ids.isEmpty, self.activeChats === list else { return }
+        let account = self.context.account
+        guard let generation = ArchiveLockSession.shared.authorizationGeneration(accountId: account.id.int64, accountPeerId: account.peerId) else { return }
+        let intent = self.peerIntent, tab = self.tabRevision
+        let gate = ArchiveCandidateListGate(engine: self.context.engine)
+        gate.start()
+        let owner = MetaDisposable()
+        self.peerRequest.set(owner)
+        owner.set((gate.decisions(for: ids) |> take(1)).start(next: { [weak self, weak list] receipt in
+            guard let self, let list, let granted = gate.confirmedAction(receipt, peers: ids) else { return }
+            let valid = { [weak self, weak list] in
+                guard let self, let list, self.activeChats === list, self.tabRevision == tab, self.peerIntent == intent,
+                      ArchiveLockSession.shared.authorizationGeneration(accountId: account.id.int64, accountPeerId: account.peerId) == generation else { return false }
+                return row() && granted()
             }
-            return (selectedPeers, selectedPeerMap)
+            guard valid() else { return }
+            gate.setCovered = { [weak self] covered in if covered { self?.retireLeases() } }
+            perform(valid)
+        }))
+    }
+
+    private func selectPaintedChat(_ peer: EnginePeer, threadId: Int64?, source: ChatListNode) {
+        guard let (visibleIds, row) = source.pickerPaintedRow(peer.id, threadId: threadId) else { return }
+        var ids = visibleIds.union(peerSelectionPrivacyCandidateIds(peer))
+        if let (parent, isMono) = self.forumPeerId, isMono {
+            ids.insert(parent)
+            self.confirmPaintedRecipients(ids, row: row, list: source) { [weak self, weak source] valid in
+                guard let self, valid() else { return }
+                let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: parent)) |> deliverOnMainQueue).startStandalone(next: { [weak self, weak source] main in
+                    guard valid(), let main, main.id == parent else { return }
+                    source?.clearHighlightAnimated(true)
+                    self?.requestOpenValidatedPeer?(main, peer.id.toInt64(), false, valid)
+                })
+            }
         } else {
-            var selectedPeerIds: [EnginePeer.Id] = []
-            var selectedPeerMap: [EnginePeer.Id: EnginePeer] = [:]
-            if let mainContainerNode = self.mainContainerNode {
-                mainContainerNode.currentItemNode.updateState { state in
-                    selectedPeerIds = Array(state.selectedPeerIds)
-                    selectedPeerMap = state.selectedPeerMap
-                    return state
-                }
+            self.confirmPaintedRecipients(ids, row: row, list: source) { [weak self, weak source] valid in
+                guard valid() else { return }
+                source?.clearHighlightAnimated(true)
+                self?.requestOpenValidatedPeer?(peer, threadId, false, valid)
             }
-            if let chatListNode = self.chatListNode {
-                chatListNode.updateState { state in
-                    selectedPeerIds = Array(state.selectedPeerIds)
-                    selectedPeerMap = state.selectedPeerMap
-                    return state
-                }
-            }
-            var selectedPeers: [EnginePeer] = []
-            for peerId in selectedPeerIds {
-                if let peer = selectedPeerMap[peerId] {
-                    selectedPeers.append(peer)
-                }
-            }
-            return (selectedPeers, selectedPeerMap)
         }
     }
 
+    private var tabRevision = UUID()
+    private var selecting = false
+    private var selectedChatGate: ArchiveCandidateListGate?
+    private let chatDecision = MetaDisposable()
+    private weak var watchedChatList: ChatListNode?
+    private var chatProjection: ChatSelectionProjection?
+    private var inputRevision = UUID()
+    private var paintedRevision: UUID?
+    private var leases: [DeviceContactPresentationLease] = []
+
+    // Only expose selected peers and their required, exact secret-chat aliases.
+    // selectedPeerMap caches other search results, including former recipients.
+    private struct ChatSelectionProjection: Equatable {
+        let ids: Set<EnginePeer.Id>
+        let aliases: [EnginePeer.Id: EnginePeer.Id]
+        let available: Set<EnginePeer.Id>
+        var candidates: Set<EnginePeer.Id> { self.ids.union(self.aliases.values) }
+        init(ids: Set<EnginePeer.Id>, map: [EnginePeer.Id: EnginePeer]) {
+            self.ids = ids
+            var aliases: [EnginePeer.Id: EnginePeer.Id] = [:]
+            self.available = Set(ids.filter { map[$0]?.id == $0 })
+            for id in self.available {
+                if let peer = map[id], let alias = peerSelectionPrivacyCandidateIds(peer).subtracting([id]).first {
+                    aliases[id] = alias
+                }
+            }
+            self.aliases = aliases
+        }
+        func rejected(_ hidden: Set<EnginePeer.Id>) -> Set<EnginePeer.Id> {
+            self.ids.intersection(hidden).union(self.aliases.compactMap { hidden.contains($0.value) ? $0.key : nil })
+        }
+        func deliverable(_ map: [EnginePeer.Id: EnginePeer]) -> ([EnginePeer], [EnginePeer.Id: EnginePeer]) {
+            let peers = self.ids.compactMap { id -> EnginePeer? in guard let p = map[id], p.id == id else { return nil }; return p }
+            let keys = self.available.union(self.aliases.values)
+            return (peers, map.filter { keys.contains($0.key) && $0.key == $0.value.id })
+        }
+    }
+
+    private var activeChats: ChatListNode? { self.contactListActive ? nil : (self.chatListNode ?? self.mainContainerNode?.currentItemNode) }
+    private func inputs(_ list: ChatListNode) -> ChatSelectionProjection {
+        ChatSelectionProjection(ids: list.currentState.selectedPeerIds, map: list.currentState.selectedPeerMap)
+    }
+    private func retireLeases() {
+        let old = self.leases
+        self.leases.removeAll()
+        for lease in old {
+            lease.revokeIfNeeded()
+            if lease.isCurrent && lease.hasLiveMembers { self.leases.append(lease) }
+        }
+    }
+    func retireSelectionLeases() {
+        self.retireLeases()
+    }
+    func makePresentationLease(_ valid: @escaping () -> Bool) -> DeviceContactPresentationLease {
+        self.leases.removeAll { !$0.hasLiveMembers }
+        let lease = DeviceContactPresentationLease(valid: valid)
+        self.leases.append(lease)
+        return lease
+    }
+    func bindSelectedChatSource() {
+        guard self.selecting, let list = self.activeChats else { return }
+        if self.selectedChatGate == nil {
+            let gate = ArchiveCandidateListGate(engine: self.context.engine)
+            self.selectedChatGate = gate
+            gate.setCovered = { [weak self] covered in
+                guard covered, let self else { return }
+                self.paintedRevision = nil
+                self.retireLeases()
+                if !self.contactListActive { self.renderCount(nil) }
+            }
+            gate.start()
+        }
+        guard let gate = self.selectedChatGate else { return }
+        let input = self.inputs(list)
+        if self.watchedChatList === list && self.chatProjection == input { return }
+        if self.watchedChatList !== list {
+            self.watchedChatList?.selectionCountChanged = nil
+            self.watchedChatList = list
+            list.selectionCountChanged = { [weak self] _ in self?.bindSelectedChatSource() }
+        }
+        let revision = UUID()
+        self.inputRevision = revision
+        self.paintedRevision = nil
+        self.chatProjection = input
+        self.retireLeases()
+        self.renderCount(nil)
+        let owner = MetaDisposable()
+        self.chatDecision.set(owner)
+        owner.set(gate.decisions(for: input.candidates).start(next: { [weak self, weak list] receipt in
+            guard let self, let list, self.activeChats === list, self.inputRevision == revision, self.inputs(list) == input else { return }
+            let rejected = input.rejected(receipt.hidden)
+            if !rejected.isEmpty {
+                list.updateState { state in
+                    var state = state
+                    state.selectedPeerIds.subtract(rejected)
+                    state.selectedPeerMap = state.selectedPeerMap.filter { !rejected.contains($0.key) && !receipt.hidden.contains($0.key) && $0.key == $0.value.id }
+                    return state
+                }
+                self.bindSelectedChatSource()
+                return
+            }
+            let count = input.available.count
+            guard gate.didPaint(receipt, beforeUncover: { self.setCount(count) }) else { return }
+            self.paintedRevision = revision
+            self.revealCount(count)
+            self.relayoutSelection()
+        }))
+    }
+    private func selectionValidation() -> (() -> Bool)? {
+        let tab = self.tabRevision
+        if self.contactListActive {
+            guard let list = self.contactListNode, let valid = list.archiveSelectionValidation() else { return nil }
+            return { [weak self, weak list] in self?.tabRevision == tab && self?.contactListActive == true && self?.contactListNode === list && valid() }
+        }
+        guard let list = self.activeChats, self.watchedChatList === list, let input = self.chatProjection,
+              let revision = self.paintedRevision, revision == self.inputRevision, self.inputs(list) == input,
+              let proof = self.selectedChatGate?.renderedActionValidation() else { return nil }
+        return { [weak self, weak list] in
+            guard let self, let list, self.tabRevision == tab, self.activeChats === list,
+                  self.paintedRevision == revision, self.inputs(list) == input else { return false }
+            return proof()
+        }
+    }
+    private var selectedPeers: ([EnginePeer], [EnginePeer.Id: EnginePeer]) {
+        guard let valid = self.selectionValidation() else { return ([], [:]) }
+        if self.contactListActive, let list = self.contactListNode {
+            let peers = list.selectedPeers.compactMap { value -> EnginePeer? in if case let .peer(p, _, _) = value { return p }; return nil }
+            var map: [EnginePeer.Id: EnginePeer] = [:]
+            for peer in peers { map[peer.id] = peer }
+            return valid() ? (peers, map) : ([], [:])
+        }
+        guard let list = self.activeChats, let input = self.chatProjection else { return ([], [:]) }
+        let result = input.deliverable(list.currentState.selectedPeerMap)
+        return valid() ? result : ([], [:])
+    }
+
+    private func contactSelectionChanged() {
+        self.retireLeases()
+        guard self.selecting, self.contactListActive else { return }
+        guard let valid = self.selectionValidation() else { self.renderCount(nil); return }
+        let count = self.selectedPeers.0.count
+        self.renderCount(valid() ? count : nil)
+    }
+    private func setCount(_ count: Int) {
+        self.countPanelNode?.buttonTitle = self.controller?.multipleSelectionLimit == nil ? self.presentationData.strings.ShareMenu_Send : self.presentationData.strings.Premium_Gift_ContactSelection_Proceed
+        self.countPanelNode?.count = count
+        self.controller?.setSafeSelectionTitle(count)
+    }
+    private func revealCount(_ count: Int) {
+        self.countPanelNode?.isHidden = count == 0
+        self.countPanelNode?.accessibilityElementsHidden = count == 0
+        self.countPanelNode?.isUserInteractionEnabled = count > 0
+        self.textInputPanelNode?.updateSendButtonEnabled(count > 0, animated: false)
+    }
+    private func renderCount(_ count: Int?) {
+        if let count { self.setCount(count); self.revealCount(count) }
+        else {
+            self.revealCount(0)
+            self.countPanelNode?.retireBadge()
+            self.controller?.setSafeSelectionTitle(nil)
+        }
+        self.relayoutSelection()
+    }
+    private func relayoutSelection() {
+        if let (layout, nav, actual) = self.containerLayout {
+            self.containerLayoutUpdated(layout, navigationBarHeight: nav, actualNavigationBarHeight: actual, transition: .immediate)
+        }
+    }
+    deinit {
+        self.chatDecision.dispose()
+        self.peerRequest.dispose()
+        let leases = self.leases
+        if Thread.isMainThread { leases.forEach { $0.revoke() } }
+        else { DispatchQueue.main.async { leases.forEach { $0.revoke() } } }
+    }
+
     func beginSelection() {
+        self.selecting = true
         guard let controller = self.controller else {
             return
         }
@@ -990,7 +1154,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     return
                 }
                 let (selectedPeers, selectedPeerMap) = self.selectedPeers
-                if !self.isEmpty {
+                if !selectedPeers.isEmpty, let valid = self.selectionValidation(), valid() {
                     self.requestSend?(selectedPeers, selectedPeerMap, NSAttributedString(), .generic, nil, nil)
                 }
             })
@@ -1041,8 +1205,9 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     let effectiveInputText = strongSelf.presentationInterfaceState.interfaceState.composeInputState.inputText
                     let forwardOptionsState = strongSelf.presentationInterfaceState.interfaceState.forwardOptionsState
 
+                    guard let valid = strongSelf.selectionValidation() else { return }
                     let (selectedPeers, selectedPeerMap) = strongSelf.selectedPeers
-                    if !selectedPeers.isEmpty {
+                    if !selectedPeers.isEmpty, valid() {
                         strongSelf.requestSend?(selectedPeers, selectedPeerMap, effectiveInputText, mode, forwardOptionsState, messageEffect)
                     }
                 }
@@ -1068,33 +1233,14 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             })
         } else {
             if let mainContainerNode = self.mainContainerNode {
-                mainContainerNode.currentItemNode.selectionCountChanged = { [weak self] count in
-                    self?.textInputPanelNode?.updateSendButtonEnabled(count > 0, animated: true)
-                }
+                self.bindSelectedChatSource()
                 mainContainerNode.currentItemNode.updateState({ state in
                     var state = state
                     state.editing = true
                     return state
                 })
             } else if let chatListNode = self.chatListNode {
-                chatListNode.selectionCountChanged = { [weak self] count in
-                    if let self {
-                        if let _ = self.controller?.multipleSelectionLimit {
-                            self.countPanelNode?.buttonTitle = self.presentationData.strings.Premium_Gift_ContactSelection_Proceed
-                        } else {
-                            self.countPanelNode?.buttonTitle = self.presentationData.strings.ShareMenu_Send
-                        }
-                        self.countPanelNode?.count = count
-
-                        if let titleView = self.controller?.titleView, let maxCount = self.controller?.multipleSelectionLimit {
-                            titleView.title = CounterControllerTitle(title: titleView.title.title, counter: "\(count)/\(maxCount)")
-                        }
-
-                        if let (layout, navigationBarHeight, actualNavigationBarHeight) = self.containerLayout {
-                            self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, actualNavigationBarHeight: actualNavigationBarHeight, transition: .animated(duration: 0.3, curve: .spring))
-                        }
-                    }
-                }
+                self.bindSelectedChatSource()
                 chatListNode.updateState { state in
                     var state = state
                     state.editing = true
@@ -1468,6 +1614,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 chatListLocation = .chatList(groupId: EngineChatList.Group(.root))
             }
 
+            weak var issuingSearch: ChatListSearchContainerNode?
             self.searchDisplayController = SearchDisplayController(
                 presentationData: self.presentationData,
                 contentNode: ChatListSearchContainerNode(
@@ -1483,11 +1630,16 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     displaySearchFilters: false,
                     hasDownloads: false,
                     openPeer: { [weak self] peer, chatPeer, threadId, _ in
-                        guard let strongSelf = self else {
-                            return
-                        }
+                        guard let strongSelf = self, let origin = issuingSearch, strongSelf.searchDisplayController?.contentNode === origin,
+                              let list = strongSelf.activeChats, let row = origin.pickerPaintedRow(peer.id, threadId: threadId) else { return }
+                        var ids = peerSelectionPrivacyCandidateIds(peer)
+                        if let chatPeer { ids.formUnion(peerSelectionPrivacyCandidateIds(chatPeer)) }
+                        strongSelf.confirmPaintedRecipients(ids, row: { [weak strongSelf, weak origin] in
+                            guard let strongSelf, let origin, strongSelf.searchDisplayController?.contentNode === origin else { return false }
+                            return row()
+                        }, list: list) { [weak strongSelf] valid in
+                        guard let strongSelf, valid() else { return }
                         var updated = false
-                        var count = 0
 
                         let chatListNode: ChatListNode?
                         if let mainContainerNode = strongSelf.mainContainerNode {
@@ -1533,7 +1685,6 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 }
                                 state.foundPeers = foundPeers
                                 state.selectedPeerMap = selectedPeerMap
-                                count = state.selectedPeerIds.count
                                 return state
                             } else {
                                 return state
@@ -1543,17 +1694,23 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                             return
                         }
                         if updated {
-                            strongSelf.textInputPanelNode?.updateSendButtonEnabled(count > 0, animated: true)
+                            strongSelf.bindSelectedChatSource()
                             strongSelf.requestDeactivateSearch?()
                             if let (layout, navigationBarHeight, actualNavigationBarHeight) = strongSelf.containerLayout {
                                 strongSelf.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, actualNavigationBarHeight: actualNavigationBarHeight, transition: .immediate)
                             }
-                        } else if let requestOpenPeerFromSearch = strongSelf.requestOpenPeerFromSearch {
-                            requestOpenPeerFromSearch(peer, threadId)
+                        } else if valid() {
+                            strongSelf.requestOpenValidatedPeer?(peer, threadId, true, valid)
+                        }
                         }
                     },
                     openDisabledPeer: { [weak self] peer, threadId, reason in
-                        self?.requestOpenDisabledPeer?(peer, threadId, reason)
+                        guard let self, let origin = issuingSearch, self.searchDisplayController?.contentNode === origin, let list = self.activeChats,
+                              let row = origin.pickerPaintedRow(peer.id, threadId: threadId) else { return }
+                        let ids = peerSelectionPrivacyCandidateIds(peer)
+                        self.confirmPaintedRecipients(ids, row: row, list: list) { [weak self] valid in
+                            guard valid() else { return }; self?.requestOpenDisabledPeer?(peer, threadId, reason)
+                        }
                     },
                     openRecentPeerOptions: { _ in
                     },
@@ -1580,6 +1737,8 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 }, fieldStyle: placeholderNode.fieldStyle
             )
 
+            issuingSearch = self.searchDisplayController?.contentNode as? ChatListSearchContainerNode
+            issuingSearch?.pickerInputInvalidated = { [weak self] in self?.invalidatePeerIntent() }
             self.searchDisplayController?.containerLayoutUpdated(containerLayout, navigationBarHeight: navigationBarHeight, transition: .immediate)
             self.searchDisplayController?.activate(insertSubnode: { [weak self, weak placeholderNode] subnode, isSearchBar in
                 if let strongSelf = self, let strongPlaceholderNode = placeholderNode {
@@ -1598,10 +1757,16 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             if self.hasGlobalSearch {
                 categories.insert(.global)
             }
+            weak var originNode: ContactsSearchContainerNode?
             self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, contentNode: ContactsSearchContainerNode(context: self.context, updatedPresentationData: self.updatedPresentationData, onlyWriteable: true, categories: categories, highlightTitleMatches: self.filter.contains(.displaySearchPeerDetails), addContact: nil, openPeer: { [weak self] peer, _ in
-                if let strongSelf = self {
+                if let strongSelf = self, let origin = originNode, strongSelf.contactListActive, strongSelf.searchDisplayController?.contentNode === origin,
+                   let proof = origin.archiveActionValidation(for: peer), proof() {
+                    let tab = strongSelf.tabRevision
+                    let valid = { [weak self, weak origin] in
+                        guard let self, let origin, self.tabRevision == tab, self.contactListActive, self.searchDisplayController?.contentNode === origin else { return false }
+                        return proof()
+                    }
                     var updated = false
-                    var count = 0
                     strongSelf.contactListNode?.updateSelectionState { state -> ContactListNodeGroupSelectionState? in
                         if let state = state {
                             updated = true
@@ -1619,7 +1784,6 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                                 foundPeers.insert(peer, at: 0)
                             }
                             let updatedState = state.withToggledPeerId(peer.id).withFoundPeers(foundPeers).withSelectedPeerMap(selectedPeerMap)
-                            count = updatedState.selectedPeerIndices.count
                             return updatedState
                         } else {
                             return nil
@@ -1627,15 +1791,15 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     }
 
                     if updated {
-                        strongSelf.textInputPanelNode?.updateSendButtonEnabled(count > 0, animated: true)
+                        strongSelf.contactSelectionChanged()
                         strongSelf.requestDeactivateSearch?()
                     } else {
                         switch peer {
                             case let .peer(peer, _, _):
                                 let _ = (strongSelf.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
                                 |> deliverOnMainQueue).start(next: { peer in
-                                    if let strongSelf = self, let peer = peer {
-                                        strongSelf.requestOpenPeerFromSearch?(peer, nil)
+                                    if let strongSelf = self, let peer = peer, valid() {
+                                        strongSelf.requestOpenValidatedPeer?(peer, nil, true, valid)
                                     }
                                 })
                             case .deviceContact:
@@ -1644,7 +1808,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     }
                 }
             }, openDisabledPeer: { [weak self] peer, reason in
-                guard let self else {
+                guard let self, let origin = originNode, self.contactListActive, self.searchDisplayController?.contentNode === origin, origin.archiveActionValidation(for: .peer(peer: peer, isGlobal: false, participantCount: nil))?() == true else {
                     return
                 }
                 self.requestOpenDisabledPeer?(peer, nil, reason)
@@ -1654,6 +1818,8 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 }
             }, fieldStyle: placeholderNode.fieldStyle)
 
+            originNode = self.searchDisplayController?.contentNode as? ContactsSearchContainerNode
+            originNode?.archivePresentationCoveredChanged = { [weak self] _ in self?.retireLeases() }
             self.searchDisplayController?.containerLayoutUpdated(containerLayout, navigationBarHeight: navigationBarHeight, transition: .immediate)
             self.searchDisplayController?.activate(insertSubnode: { [weak self, weak placeholderNode] subnode, isSearchBar in
                 if let strongSelf = self, let strongPlaceholderNode = placeholderNode {
@@ -1668,6 +1834,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
     }
 
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode) {
+        self.invalidatePeerIntent()
         if let searchDisplayController = self.searchDisplayController {
             if self.chatListNode?.supernode != nil || self.mainContainerNode?.supernode != nil {
                 self.chatListNode?.accessibilityElementsHidden = false
@@ -1684,8 +1851,11 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 contactListNode.accessibilityElementsHidden = false
 
                 self.controller?.setDisplayNavigationBar(true, transition: .animated(duration: 0.5, curve: .spring))
+                searchDisplayController.contentNode.isHidden = true
+                searchDisplayController.contentNode.accessibilityElementsHidden = true
                 searchDisplayController.deactivate(placeholder: placeholderNode)
                 self.searchDisplayController = nil
+                self.retireLeases()
             }
         }
     }
@@ -1717,7 +1887,17 @@ final class PeerSelectionControllerNode: ASDisplayNode {
     private func indexChanged(_ index: Int) {
         let contactListActive = index == 1
         if contactListActive != self.contactListActive {
+            self.tabRevision = UUID()
+            self.invalidatePeerIntent()
             self.contactListActive = contactListActive
+            self.retireLeases()
+            if self.selecting {
+                self.chatProjection = nil
+                self.paintedRevision = nil
+                self.chatDecision.set(nil)
+                self.renderCount(nil)
+                if contactListActive { self.contactSelectionChanged() } else { self.bindSelectedChatSource() }
+            }
             self.reportPinnedHeaderDisplayFraction(transition: .immediate)
             if contactListActive {
                 if let contactListNode = self.contactListNode {
@@ -1739,24 +1919,22 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     let contactListNode = ContactListNode(context: self.context, updatedPresentationData: self.updatedPresentationData, presentation: .single(.natural(options: [], includeChatList: false, topPeers: .none)), onlyWriteable: self.filter.contains(.onlyWriteable), isGroupInvitation: false)
                     self.contactListNode = contactListNode
                     contactListNode.enableUpdates = true
-                    contactListNode.selectionStateUpdated = { [weak self] selectionState in
-                        if let strongSelf = self {
-                            strongSelf.textInputPanelNode?.updateSendButtonEnabled((selectionState?.selectedPeerIndices.count ?? 0) > 0, animated: true)
-                        }
-                    }
+                    contactListNode.archiveSelectionPrivacyChanged = { [weak self] _ in self?.contactSelectionChanged() }
                     contactListNode.activateSearch = { [weak self] in
                         self?.requestActivateSearch?()
                     }
-                    contactListNode.openPeer = { [weak self] peer, _, _, _ in
-                        if case let .peer(peer, _, _) = peer {
-                            self?.contactListNode?.listNode.clearHighlightAnimated(true)
-                            self?.requestOpenPeer?(peer, nil)
-                        }
+                    contactListNode.openPeer = { [weak self, weak contactListNode] contact, _, _, _ in
+                        guard let self, let list = contactListNode, self.contactListNode === list, self.contactListActive,
+                              let proof = list.archiveActionValidation(for: contact), case let .peer(peer, _, _) = contact else { return }
+                        let tab = self.tabRevision
+                        let valid = { [weak self, weak list] in self?.tabRevision == tab && self?.contactListActive == true && self?.contactListNode === list && proof() }
+                        guard valid() else { return }
+                        list.listNode.clearHighlightAnimated(true)
+                        self.requestOpenValidatedPeer?(peer, nil, false, valid)
                     }
-                    contactListNode.openDisabledPeer = { [weak self] peer, reason in
-                        guard let self else {
-                            return
-                        }
+                    contactListNode.openDisabledPeer = { [weak self, weak contactListNode] peer, reason in
+                        guard let self, let list = contactListNode, self.contactListNode === list, self.contactListActive,
+                              list.archivePeerActionValidation(for: peer.id)?() == true else { return }
                         self.requestOpenDisabledPeer?(peer, nil, reason)
                     }
                     contactListNode.suppressPermissionWarning = { [weak self] in
@@ -2103,7 +2281,19 @@ private final class PeersCountPanelNode: ASDisplayNode {
     private let strings: PresentationStrings
 
     private let separatorNode: ASDisplayNode
-    private let button: SolidRoundedButtonNode
+    private var button: SolidRoundedButtonNode
+    private let action: () -> Void
+
+    func retireBadge() {
+        guard self.count != 0 else { return }
+        self.count = 0
+        self.button.isHidden = true
+        self.button.accessibilityElementsHidden = true
+        self.button.removeFromSupernode()
+        self.button = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(theme: self.theme), height: 48.0, cornerRadius: 10.0)
+        self.addSubnode(self.button)
+        self.button.pressed = self.action
+    }
 
     private var validLayout: (CGFloat, CGFloat, CGFloat, CGFloat)?
 
@@ -2122,6 +2312,7 @@ private final class PeersCountPanelNode: ASDisplayNode {
     }
 
     init(theme: PresentationTheme, strings: PresentationStrings, action: @escaping () -> Void) {
+        self.action = action
         self.theme = theme
         self.strings = strings
 

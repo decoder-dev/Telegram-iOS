@@ -831,6 +831,7 @@ extension ChatControllerImpl {
                         })
                         return true
                     case .contact:
+                        guard let destination = strongSelf.captureContactSendDestination() else { return false }
                         let contactsController = ContactSelectionControllerImpl(ContactSelectionControllerParams(context: strongSelf.context, style: .glass, updatedPresentationData: strongSelf.updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always, requirePhoneNumbers: true))
                         contactsController.presentScheduleTimePicker = { [weak self] completion in
                             if let strongSelf = self {
@@ -841,9 +842,10 @@ extension ChatControllerImpl {
                         }
                         contactsController.navigationPresentation = .modal
                         completion(contactsController, contactsController.mediaPickerContext)
-                        strongSelf.controllerNavigationDisposable.set((contactsController.result
-                                                                       |> deliverOnMainQueue).startStrict(next: { [weak self] peers in
-                            if let strongSelf = self, let (peers, _, silent, scheduleTime, text, parameters) = peers {
+                        strongSelf.controllerNavigationDisposable.set((contactsController.validatedResult
+                                                                       |> deliverOnMainQueue).startStrict(next: { [weak self] selection in
+                            if let strongSelf = self, let selection = selection?.sending(to: destination), selection.lease.isCurrent {
+                                let (peers, _, silent, scheduleTime, text, parameters) = selection.value
                                 var textEnqueueMessage: EnqueueMessage?
                                 if let text = text, text.length > 0 {
                                     var attributes: [EngineMessage.Attribute] = []
@@ -905,11 +907,11 @@ extension ChatControllerImpl {
                                             return attributes
                                         }
                                     }
-                                    strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak self] postpone in
-                                        guard let strongSelf = self else {
+                                    strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, count: Int32(clamping: enqueueMessages.count), completion: { [weak self] postpone in
+                                        guard let strongSelf = self, selection.lease.isCurrent else {
                                             return
                                         }
-                                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime))
+                                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime), contactSelection: selection)
                                     })
                                 } else if let peer = peers.first {
                                     let dataSignal: Signal<(EngineRawPeer?,  DeviceContactExtendedData?), NoError>
@@ -919,41 +921,21 @@ extension ChatControllerImpl {
                                             return
                                         }
                                         let contactData = DeviceContactExtendedData(basicData: DeviceContactBasicData(firstName: contact.firstName ?? "", lastName: contact.lastName ?? "", phoneNumbers: [DeviceContactPhoneNumberData(label: "_$!<Mobile>!$_", value: phoneNumber)]), middleName: "", prefix: "", suffix: "", organization: "", jobTitle: "", department: "", emailAddresses: [], urls: [], addresses: [], birthdayDate: nil, socialProfiles: [], instantMessagingProfiles: [], note: "")
-                                        let context = strongSelf.context
-                                        dataSignal = (strongSelf.context.sharedContext.contactDataManager?.basicData() ?? .single([:]))
-                                        |> take(1)
-                                        |> mapToSignal { basicData -> Signal<(EngineRawPeer?,  DeviceContactExtendedData?), NoError> in
-                                            var stableId: String?
-                                            let queryPhoneNumber = formatPhoneNumber(context: context, number: phoneNumber)
-                                            outer: for (id, data) in basicData {
-                                                for phoneNumber in data.phoneNumbers {
-                                                    if formatPhoneNumber(context: context, number: phoneNumber.value) == queryPhoneNumber {
-                                                        stableId = id
-                                                        break outer
-                                                    }
-                                                }
-                                            }
-                                            
-                                            if let stableId = stableId {
-                                                return (context.sharedContext.contactDataManager?.extendedData(stableId: stableId) ?? .single(nil))
-                                                |> take(1)
-                                                |> map { extendedData -> (EngineRawPeer?,  DeviceContactExtendedData?) in
-                                                    return (contact, extendedData)
-                                                }
-                                            } else {
-                                                return .single((contact, contactData))
-                                            }
-                                        }
-                                    case let .deviceContact(id, _):
+                                        // An unrelated address-book card can share this phone number.
+                                        // Full native vCards require explicit selection of that card.
+                                        dataSignal = .single((contact, contactData))
+                                    case let .deviceContact(id, expected):
                                         dataSignal = (strongSelf.context.sharedContext.contactDataManager?.extendedData(stableId: id) ?? .single(nil))
                                         |> take(1)
+                                        |> deliverOnMainQueue
                                         |> map { extendedData -> (EngineRawPeer?,  DeviceContactExtendedData?) in
+                                            guard let extendedData, extendedData.basicData == expected, selection.proof.permitsExtendedData(stableId: id, data: extendedData) else { return (nil, nil) }
                                             return (nil, extendedData)
                                         }
                                     }
                                     strongSelf.controllerNavigationDisposable.set((dataSignal
                                                                                    |> deliverOnMainQueue).startStrict(next: { peerAndContactData in
-                                        if let strongSelf = self, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 {
+                                        if let strongSelf = self, selection.lease.isCurrent, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 {
                                             if contactData.isPrimitive {
                                                 let phone = contactData.basicData.phoneNumbers[0].value
                                                 let media = TelegramMediaContact(firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: phone, peerId: peerAndContactData.0?.id, vCardData: nil)
@@ -979,15 +961,15 @@ extension ChatControllerImpl {
                                                     }
                                                 }
                                                 enqueueMessages.append(.message(text: "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: media), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
-                                                strongSelf.presentPaidMessageAlertIfNeeded(count: Int32(enqueueMessages.count), completion: { [weak self] postpone in
-                                                    guard let strongSelf = self else {
+                                                strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, count: Int32(enqueueMessages.count), completion: { [weak self] postpone in
+                                                    guard let strongSelf = self, selection.lease.isCurrent else {
                                                         return
                                                     }
-                                                    strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, postpone: postpone), postpone: postpone)
+                                                    strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, postpone: postpone), postpone: postpone, contactSelection: selection)
                                                 })
                                             } else {
-                                                let contactController = strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .filter(peer: peerAndContactData.0.flatMap(EnginePeer.init), contactId: nil, contactData: contactData, completion: { peer, contactData in
-                                                    guard let strongSelf = self, !contactData.basicData.phoneNumbers.isEmpty else {
+                                                let contactController = strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context, deviceContactPresentationLease: selection.lease), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .filter(peer: peerAndContactData.0.flatMap(EnginePeer.init), contactId: nil, contactData: contactData, completion: { peer, contactData in
+                                                    guard let strongSelf = self, selection.lease.isCurrent, !contactData.basicData.phoneNumbers.isEmpty else {
                                                         return
                                                     }
                                                     let phone = contactData.basicData.phoneNumbers[0].value
@@ -1009,15 +991,16 @@ extension ChatControllerImpl {
                                                             enqueueMessages.append(textEnqueueMessage)
                                                         }
                                                         enqueueMessages.append(.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
-                                                        strongSelf.presentPaidMessageAlertIfNeeded(count: Int32(enqueueMessages.count), completion: { [weak self] postpone in
-                                                            guard let strongSelf = self else {
+                                                        strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, count: Int32(enqueueMessages.count), completion: { [weak self] postpone in
+                                                            guard let strongSelf = self, selection.lease.isCurrent else {
                                                                 return
                                                             }
-                                                            strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, postpone: postpone), postpone: postpone)
+                                                            strongSelf.sendMessages(strongSelf.transformEnqueueMessages(enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, postpone: postpone), postpone: postpone, contactSelection: selection)
                                                         })
                                                     }
                                                 }), completed: nil, cancelled: nil)
-                                                strongSelf.effectiveNavigationController?.pushViewController(contactController)
+                                                guard let nav = strongSelf.effectiveNavigationController, selection.lease.ownPushed(contactController, navigation: nav) else { return }
+                                                nav.pushViewController(contactController, animated: false)
                                             }
                                         }
                                     }))
@@ -2202,13 +2185,15 @@ extension ChatControllerImpl {
     }
 
     func presentContactPicker() {
+        guard let destination = self.captureContactSendDestination() else { return }
         let contactsController = ContactSelectionControllerImpl(ContactSelectionControllerParams(context: self.context, updatedPresentationData: self.updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always))
         contactsController.navigationPresentation = .modal
         self.chatDisplayNode.dismissInput()
         self.effectiveNavigationController?.pushViewController(contactsController)
-        self.controllerNavigationDisposable.set((contactsController.result
-        |> deliverOnMainQueue).startStrict(next: { [weak self] peers in
-            if let strongSelf = self, let (peers, _, _, _, _, _) = peers {
+        self.controllerNavigationDisposable.set((contactsController.validatedResult
+        |> deliverOnMainQueue).startStrict(next: { [weak self] selection in
+            if let strongSelf = self, let selection = selection?.sending(to: destination), selection.lease.isCurrent {
+                let (peers, _, _, _, _, _) = selection.value
                 if peers.count > 1 {
                     var enqueueMessages: [EnqueueMessage] = []
                     for peer in peers {
@@ -2247,11 +2232,11 @@ extension ChatControllerImpl {
                             enqueueMessages.append(message)
                         }
                     }
-                    strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak self] postpone in
-                        guard let strongSelf = self else {
+                    strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, count: Int32(clamping: enqueueMessages.count), completion: { [weak self] postpone in
+                        guard let strongSelf = self, selection.lease.isCurrent else {
                             return
                         }
-                        strongSelf.sendMessages(enqueueMessages, postpone: postpone)
+                        strongSelf.sendMessages(enqueueMessages, postpone: postpone, contactSelection: selection)
                     })
                 } else if let peer = peers.first {
                     let dataSignal: Signal<(EngineRawPeer?,  DeviceContactExtendedData?), NoError>
@@ -2261,41 +2246,21 @@ extension ChatControllerImpl {
                                 return
                             }
                             let contactData = DeviceContactExtendedData(basicData: DeviceContactBasicData(firstName: contact.firstName ?? "", lastName: contact.lastName ?? "", phoneNumbers: [DeviceContactPhoneNumberData(label: "_$!<Mobile>!$_", value: phoneNumber)]), middleName: "", prefix: "", suffix: "", organization: "", jobTitle: "", department: "", emailAddresses: [], urls: [], addresses: [], birthdayDate: nil, socialProfiles: [], instantMessagingProfiles: [], note: "")
-                            let context = strongSelf.context
-                            dataSignal = (strongSelf.context.sharedContext.contactDataManager?.basicData() ?? .single([:]))
-                            |> take(1)
-                            |> mapToSignal { basicData -> Signal<(EngineRawPeer?,  DeviceContactExtendedData?), NoError> in
-                                var stableId: String?
-                                let queryPhoneNumber = formatPhoneNumber(context: context, number: phoneNumber)
-                                outer: for (id, data) in basicData {
-                                    for phoneNumber in data.phoneNumbers {
-                                        if formatPhoneNumber(context: context, number: phoneNumber.value) == queryPhoneNumber {
-                                            stableId = id
-                                            break outer
-                                        }
-                                    }
-                                }
-
-                                if let stableId = stableId {
-                                    return (context.sharedContext.contactDataManager?.extendedData(stableId: stableId) ?? .single(nil))
-                                    |> take(1)
-                                    |> map { extendedData -> (EngineRawPeer?,  DeviceContactExtendedData?) in
-                                        return (contact, extendedData)
-                                    }
-                                } else {
-                                    return .single((contact, contactData))
-                                }
-                            }
-                        case let .deviceContact(id, _):
+                            // An unrelated address-book card can share this phone number.
+                                        // Full native vCards require explicit selection of that card.
+                                        dataSignal = .single((contact, contactData))
+                                    case let .deviceContact(id, expected):
                             dataSignal = (strongSelf.context.sharedContext.contactDataManager?.extendedData(stableId: id) ?? .single(nil))
                             |> take(1)
+                            |> deliverOnMainQueue
                             |> map { extendedData -> (EngineRawPeer?,  DeviceContactExtendedData?) in
+                                guard let extendedData, extendedData.basicData == expected, selection.proof.permitsExtendedData(stableId: id, data: extendedData) else { return (nil, nil) }
                                 return (nil, extendedData)
                             }
                     }
                     strongSelf.controllerNavigationDisposable.set((dataSignal
                     |> deliverOnMainQueue).startStrict(next: { peerAndContactData in
-                        if let strongSelf = self, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 {
+                        if let strongSelf = self, selection.lease.isCurrent, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 {
                             if contactData.isPrimitive {
                                 let phone = contactData.basicData.phoneNumbers[0].value
                                 let media = TelegramMediaContact(firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: phone, peerId: peerAndContactData.0?.id, vCardData: nil)
@@ -2310,15 +2275,15 @@ extension ChatControllerImpl {
                                     }
                                 }, nil)
                                 let message = EnqueueMessage.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-                                strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak self] postpone in
-                                    guard let strongSelf = self else {
+                                strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, completion: { [weak self] postpone in
+                                    guard let strongSelf = self, selection.lease.isCurrent else {
                                         return
                                     }
-                                    strongSelf.sendMessages([message], postpone: postpone)
+                                    strongSelf.sendMessages([message], postpone: postpone, contactSelection: selection)
                                 })
                             } else {
-                                let contactController = strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .filter(peer: peerAndContactData.0.flatMap(EnginePeer.init), contactId: nil, contactData: contactData, completion: { peer, contactData in
-                                    guard let strongSelf = self, !contactData.basicData.phoneNumbers.isEmpty else {
+                                let contactController = strongSelf.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: strongSelf.context, deviceContactPresentationLease: selection.lease), environment: ShareControllerAppEnvironment(sharedContext: strongSelf.context.sharedContext), subject: .filter(peer: peerAndContactData.0.flatMap(EnginePeer.init), contactId: nil, contactData: contactData, completion: { peer, contactData in
+                                    guard let strongSelf = self, selection.lease.isCurrent, !contactData.basicData.phoneNumbers.isEmpty else {
                                         return
                                     }
                                     let phone = contactData.basicData.phoneNumbers[0].value
@@ -2335,15 +2300,16 @@ extension ChatControllerImpl {
                                             }
                                         }, nil)
                                         let message = EnqueueMessage.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-                                        strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak self] postpone in
-                                            guard let strongSelf = self else {
+                                        strongSelf.presentPaidMessageAlertIfNeeded(contactLease: selection.lease, completion: { [weak self] postpone in
+                                            guard let strongSelf = self, selection.lease.isCurrent else {
                                                 return
                                             }
-                                            strongSelf.sendMessages([message], postpone: postpone)
+                                            strongSelf.sendMessages([message], postpone: postpone, contactSelection: selection)
                                         })
                                     }
                                 }), completed: nil, cancelled: nil)
-                                strongSelf.effectiveNavigationController?.pushViewController(contactController)
+                                guard let nav = strongSelf.effectiveNavigationController, selection.lease.ownPushed(contactController, navigation: nav) else { return }
+                                nav.pushViewController(contactController, animated: false)
                             }
                         }
                     }))

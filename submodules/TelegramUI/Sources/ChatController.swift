@@ -272,7 +272,40 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var didSetupDropToPaste: Bool = false
     
     let context: AccountContext
-    public internal(set) var chatLocation: ChatLocation
+    public internal(set) var chatLocation: ChatLocation {
+        didSet { if oldValue != self.chatLocation { self.contactSendDestination?.lease.revoke() } }
+    }
+    private var contactSendDestination: ContactSendDestination?
+    func captureContactSendDestination() -> ContactSendDestination? {
+        self.contactSendDestination?.lease.revoke()
+        let location = self.chatLocation
+        let account = self.context.account
+        let quote = self.presentationInterfaceState.sendPaidMessageStars
+        let target: ContactMessageDestination
+        if let peer = location.peerId {
+            var thread = location.threadId
+            if thread == nil, self.presentationInterfaceState.interfaceState.replyMessageSubject == nil,
+               let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser,
+               let bot = user.botInfo, bot.flags.contains(.hasForum), bot.flags.contains(.forumManagedByUser) {
+                thread = EngineMessage.newTopicThreadId
+            }
+            target = ContactMessageDestination(accountId: account.id.int64, peerId: peer, threadId: thread, storyId: nil, paidStars: quote)
+        } else if case let .customChatContents(contents) = self.subject, let custom = contents as? ContactSelectionCustomEnqueuing {
+            let destination = custom.contactDestination
+            target = ContactMessageDestination(accountId: account.id.int64, peerId: destination.peer, threadId: destination.thread, storyId: nil, paidStars: nil)
+        } else { return nil }
+        let intent = ContactSendDestination(target: target, current: { [weak self] in
+            guard let self, self.context.account === account, self.chatLocation == location, self.presentationInterfaceState.sendPaidMessageStars == quote else { return false }
+            if case let .customChatContents(contents) = self.subject {
+                guard let custom = contents as? ContactSelectionCustomEnqueuing else { return false }
+                let destination = custom.contactDestination
+                return destination.peer == target.peerId && destination.thread == target.threadId
+            }
+            return true
+        })
+        self.contactSendDestination = intent
+        return intent
+    }
     public internal(set) var subject: ChatControllerSubject?
     var initialTextInputState: ChatTextInputState?
     var initialForward: (ids: [EngineMessage.Id], options: ChatInterfaceForwardOptionsState)?
@@ -306,7 +339,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let wallpaperReady = Promise<Bool>()
     let presentationReady = Promise<Bool>()
     
-    var presentationInterfaceState: ChatPresentationInterfaceState
+    var presentationInterfaceState: ChatPresentationInterfaceState {
+        didSet {
+            if oldValue.sendPaidMessageStars != self.presentationInterfaceState.sendPaidMessageStars {
+                self.contactSendDestination?.lease.revoke()
+            }
+        }
+    }
     let presentationInterfaceStatePromise: ValuePromise<ChatPresentationInterfaceState>
     public var presentationInterfaceStateSignal: Signal<Any, NoError> {
         return self.presentationInterfaceStatePromise.get() |> map { $0 }
@@ -10091,9 +10130,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         return .single(false)
     }
     
-    func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false, skipLoginCodeGuard: Bool = false) {
+    func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false, skipLoginCodeGuard: Bool = false, contactSelection: ValidatedContactSelection? = nil) {
+        guard contactSelection?.lease.isCurrent != false else { return }
+        let contactAdmission = contactSelection?.admission.quoting(count: messages.count)
+        if contactSelection != nil && contactAdmission == nil { return }
         if case let .customChatContents(customChatContents) = self.subject {
-            customChatContents.enqueueMessages(messages: messages)
+            if let contactAdmission {
+                // The two writable template types preserve admission on their own queues.
+                (customChatContents as? ContactSelectionCustomEnqueuing)?.enqueueConfirmedContact(messages: messages, admission: contactAdmission)
+            } else { customChatContents.enqueueMessages(messages: messages) }
             return
         }
         self.companionNoteOutgoing(messages)
@@ -10125,7 +10170,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             if mayHoldCode && peerId != serviceId {
                 let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.TopMessage(id: serviceId))
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] topMessage in
-                    guard let self else {
+                    guard let self, contactSelection?.lease.isCurrent != false else {
                         return
                     }
                     var codes = Set<String>()
@@ -10136,14 +10181,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if holdsCode {
                         Logger.shared.log("BananaSecurity", "kept a login code from being sent")
                         self.present(bananaSecurityBlockedController(context: self.context, text: BananaSecurityStrings.loginCodeBlocked, openSettings: { [weak self] in
-                            guard let self else {
+                            guard let self, contactSelection?.lease.isCurrent != false else {
                                 return
                             }
                             self.push(bananaSecurityController(context: self.context))
                         }), in: .window(.root))
                         return
                     }
-                    self.sendMessages(messages, media: media, postpone: postpone, commit: commit, skipLoginCodeGuard: true)
+                    self.sendMessages(messages, media: media, postpone: postpone, commit: commit, skipLoginCodeGuard: true, contactSelection: contactSelection)
                 })
                 return
             }
@@ -10153,7 +10198,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         let _ = (self.shouldDivertMessagesToScheduled(messages: messages)
         |> deliverOnMainQueue).startStandalone(next: { [weak self] shouldDivert in
-            guard let self else {
+            guard let self, contactSelection?.lease.isCurrent != false else {
                 return
             }
             
@@ -10185,15 +10230,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 // "Bypass sticker restrictions": stickers for a chat that bans them go out as videos; other messages pass at once.
                 let _ = (self.forkMessagesWithStickerMedia(outgoingMessages)
                 |> mapToSignal { prepared -> Signal<[MessageId?], NoError> in
-                    return enqueueMessages(account: context.account, peerId: peerId, messages: prepared)
+                    guard contactAdmission?.isCurrent() != false else { return .complete() }
+                    return enqueueMessages(account: context.account, peerId: peerId, messages: prepared, contactAdmission: contactAdmission)
                 }
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] ids in
+                    if let contactSelection {
+                        guard contactSelection.lease.isCurrent, ids.contains(where: { $0 != nil }), let self, self.chatLocation.peerId == peerId else { return }
+                        donateSendMessageIntent(account: context.account, sharedContext: context.sharedContext, intentContext: .chat, peerIds: [peerId])
+                    }
                     if let strongSelf = self, strongSelf.presentationInterfaceState.subject != .scheduledMessages {
                         strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                     }
                 })
                 
-                donateSendMessageIntent(account: self.context.account, sharedContext: self.context.sharedContext, intentContext: .chat, peerIds: [peerId])
+                if contactSelection == nil {
+                    donateSendMessageIntent(account: self.context.account, sharedContext: self.context.sharedContext, intentContext: .chat, peerIds: [peerId])
+                }
                 
                 self.updateChatPresentationInterfaceState(interactive: true, { $0.updatedShowCommands(false) })
                 
@@ -10208,8 +10260,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             } else {
                 self.presentScheduleTimePicker(style: media ? .media : .default, dismissByTapOutside: false, presentInOverlay: presentSchedulePickerInOverlay, completion: { [weak self] result in
-                    if let strongSelf = self {
-                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(messages, silentPosting: result.silentPosting, scheduleTime: result.time, repeatPeriod: result.repeatPeriod, postpone: postpone), commit: true)
+                    if let strongSelf = self, contactSelection?.lease.isCurrent != false {
+                        strongSelf.sendMessages(strongSelf.transformEnqueueMessages(messages, silentPosting: result.silentPosting, scheduleTime: result.time, repeatPeriod: result.repeatPeriod, postpone: postpone), commit: true, contactSelection: contactSelection)
                     }
                 })
             }

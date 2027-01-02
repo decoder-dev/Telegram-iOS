@@ -10,6 +10,7 @@ import SearchUI
 import ChatListUI
 import CounterControllerTitleView
 import ChatListFilterTabContainerNode
+import TelegramUIPreferences
 
 public final class PeerSelectionControllerImpl: ViewController, PeerSelectionController {
     private let context: AccountContext
@@ -54,6 +55,8 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     }
     
     let openMessageFromSearchDisposable: MetaDisposable = MetaDisposable()
+    private let forumPrivacyLookup = MetaDisposable()
+    private var scopedSelectionIntent = UUID()
     
     private let _ready = Promise<Bool>()
     override public var ready: Promise<Bool> {
@@ -218,6 +221,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
                 guard let strongSelf = self else {
                     return
                 }
+                strongSelf.peerSelectionNode.bindSelectedChatSource()
                 guard let layout = strongSelf.validLayout else {
                     return
                 }
@@ -262,6 +266,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     
     deinit {
         self.openMessageFromSearchDisposable.dispose()
+        self.forumPrivacyLookup.dispose()
         self.presentationDataDisposable?.dispose()
         self.filterDisposable.dispose()
     }
@@ -287,20 +292,56 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         self.navigationBar?.updatePresentationData(NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: false, hideBadge: false, edgeEffectColor: edgeEffectColor), transition: transition)
     }
 
-    private func openPeerForSelection(_ peer: EnginePeer, threadId: Int64?) {
-        guard let peerSelected = self.peerSelected else {
+    func setSafeSelectionTitle(_ count: Int?) {
+        guard let limit = self.multipleSelectionLimit, let previous = self.titleView else { return }
+        if count == nil {
+            guard previous.title.counter != nil else { return }
+            previous.isHidden = true
+            previous.accessibilityElementsHidden = true
+            // A counter can retain animated subtitles and tint snapshots.
+            let fresh = CounterControllerTitleView(theme: self.presentationData.theme, titleFontSize: self.presentationData.listsFontSize.baseDisplaySize)
+            fresh.title = CounterControllerTitle(title: previous.title.title, counter: nil)
+            self.titleView = fresh
+            self.navigationItem.titleView = fresh
+        } else if let count {
+            previous.title = CounterControllerTitle(title: previous.title.title, counter: "\(count)/\(limit)")
+        }
+    }
+
+    private func pushSelectionChild(_ child: ViewController, valid: (() -> Bool)?, upstreamLease: DeviceContactPresentationLease? = nil) {
+        if let valid {
+            guard valid(), let navigation = self.navigationController as? NavigationController else { return }
+            let lease = self.peerSelectionNode.makePresentationLease(valid)
+            if let upstreamLease, !upstreamLease.ownDerived(lease) { return }
+            guard lease.ownPushed(child, navigation: navigation) else { return }
+            self.peerSelectionNode.pushedController = child
+            navigation.pushViewController(child, animated: false, completion: {})
+        } else {
+            self.peerSelectionNode.pushedController = child
+            self.push(child)
+        }
+    }
+
+    private func openPeerForSelection(_ peer: EnginePeer, threadId: Int64?, valid: (() -> Bool)? = nil, upstreamLease: DeviceContactPresentationLease? = nil) {
+        guard valid?() != false, let peerSelected = self.peerSelected else {
             return
         }
 
         if case .community = peer, threadId == nil, self.selectForumThreads {
+            guard let valid, valid() else { return }
             let selectionOptions = CommunityPeerSelectionOptions(
                 filter: self.filter,
                 requestPeerType: self.requestPeerType,
                 excludedPeerIds: self.excludedPeerIds,
-                selectPeer: { [weak self] selectedPeer in
-                    self?.openPeerForSelection(selectedPeer, threadId: nil)
+                originValid: valid,
+                selectPeer: { [weak self] selectedPeer, recipientLease in
+                    let joint = { valid() && recipientLease.isCurrent }
+                    guard joint() else { return }
+                    if let upstreamLease, !upstreamLease.ownDerived(recipientLease) { return }
+                    self?.openPeerForSelection(selectedPeer, threadId: nil, valid: joint, upstreamLease: recipientLease)
                 },
-                selectDisabledPeer: { [weak self] selectedPeer, reason in
+                selectDisabledPeer: { [weak self] selectedPeer, reason, childValid in
+                    guard valid(), childValid() else { return }
                     self?.attemptSelection?(selectedPeer, nil, reason)
                 }
             )
@@ -309,62 +350,85 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
                 communityId: peer.id,
                 selectionOptions: selectionOptions
             )
-            self.peerSelectionNode.pushedController = controller
-            self.push(controller)
+            self.pushSelectionChild(controller, valid: valid, upstreamLease: upstreamLease)
             return
         }
 
         if case let .channel(peer) = peer, peer.isForumOrMonoForum, threadId == nil, self.selectForumThreads {
+            guard let valid, valid() else { return }
             let mainPeer: Signal<EnginePeer?, NoError>
-            if peer.isMonoForum, let linkedMonoforumId = peer.linkedMonoforumId {
+            let linked = peer.isMonoForum ? peer.linkedMonoforumId : nil
+            if let linked {
                 mainPeer = self.context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: linkedMonoforumId)
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: linked)
                 )
             } else {
                 mainPeer = .single(EnginePeer.channel(peer))
             }
 
-            let _ = (mainPeer |> deliverOnMainQueue).startStandalone(next: { [weak self] mainPeer in
-                guard let self else {
-                    return
-                }
-                guard case let .channel(mainChannel) = mainPeer else {
-                    return
-                }
+            let resolve: (DeviceContactPresentationLease?) -> Void = { [weak self] aliasLease in
+                guard let self else { return }
+                let current = { valid() && aliasLease?.isCurrent != false }
+                guard current() else { return }
+                let _ = (mainPeer |> deliverOnMainQueue).startStandalone(next: { [weak self] mainPeer in
+                    guard let self, current() else {
+                        return
+                    }
+                    guard case let .channel(mainChannel) = mainPeer,
+                          mainChannel.id == (peer.isMonoForum ? (peer.linkedMonoforumId ?? peer.id) : peer.id) else {
+                        return
+                    }
 
-                // A forum lists its topics; a channel's direct messages list their threads only for the channel's
-                // admins (`mainChannel` is then the channel), anyone else writes to the chat itself.
-                if !peer.isMonoForum || mainChannel.hasPermission(.manageDirect) {
-                    let displayPeer = EnginePeer(mainChannel)
+                    // A forum lists its topics; a channel's direct messages list their threads only for the channel's
+                    // admins (`mainChannel` is then the channel), anyone else writes to the chat itself.
+                    if !peer.isMonoForum || mainChannel.hasPermission(.manageDirect) {
+                        let displayPeer = EnginePeer(mainChannel)
 
-                    let controller = PeerSelectionControllerImpl(
-                        PeerSelectionControllerParams(
-                            context: self.context,
-                            updatedPresentationData: nil,
-                            filter: self.filter,
-                            forumPeerId: (peer.id, peer.isMonoForum),
-                            hasFilters: false,
-                            hasChatListSelector: false,
-                            hasContactSelector: false,
-                            hasGlobalSearch: false,
-                            title: displayPeer.compactDisplayTitle,
-                            attemptSelection: self.attemptSelection,
-                            createNewGroup: nil,
-                            pretendPresentedInModal: false,
-                            multipleSelection: false,
-                            forwardedMessageIds: [],
-                            hasTypeHeaders: false,
-                            selectForumThreads: false,
-                            excludedPeerIds: self.excludedPeerIds
+                        let controller = PeerSelectionControllerImpl(
+                            PeerSelectionControllerParams(
+                                context: self.context,
+                                updatedPresentationData: nil,
+                                filter: self.filter,
+                                forumPeerId: (peer.id, peer.isMonoForum),
+                                hasFilters: false,
+                                hasChatListSelector: false,
+                                hasContactSelector: false,
+                                hasGlobalSearch: false,
+                                title: displayPeer.compactDisplayTitle,
+                                attemptSelection: { [weak self] peer, threadId, reason in guard current() else { return }; self?.attemptSelection?(peer, threadId, reason) },
+                                createNewGroup: nil,
+                                pretendPresentedInModal: false,
+                                multipleSelection: false,
+                                forwardedMessageIds: [],
+                                hasTypeHeaders: false,
+                                selectForumThreads: false,
+                                excludedPeerIds: self.excludedPeerIds
+                            )
                         )
-                    )
-                    controller.peerSelected = self.peerSelected
-                    self.peerSelectionNode.pushedController = controller
-                    self.push(controller)
-                } else {
-                    peerSelected(.channel(peer), threadId)
-                }
-            })
+                        controller.peerSelected = { peer, threadId in guard current() else { return }; peerSelected(peer, threadId) }
+                        self.pushSelectionChild(controller, valid: current, upstreamLease: aliasLease ?? upstreamLease)
+                    } else if current() {
+                        peerSelected(.channel(peer), threadId)
+                    }
+                })
+            }
+            // A contact-origin or community-origin selection may not have represented
+            // this linked main title. Bind it to an exact live recipient gate before
+            // fetching or presenting that title, including after the origin leaves.
+            if let linked {
+                let ids: Set<EnginePeer.Id> = [peer.id, linked]
+                let gate = ArchiveCandidateListGate(engine: self.context.engine)
+                gate.start()
+                self.forumPrivacyLookup.set((gate.decisions(for: ids) |> take(1)).start(next: { receipt in
+                    guard valid(), let proof = gate.confirmedAction(receipt, peers: ids) else { return }
+                    let lease = DeviceContactPresentationLease(valid: { valid() && proof() })
+                    if let upstreamLease, !upstreamLease.ownDerived(lease) { return }
+                    gate.setCovered = { [weak lease] covered in if covered { lease?.revoke() } }
+                    resolve(lease)
+                }))
+            } else {
+                resolve(upstreamLease)
+            }
         } else {
             peerSelected(peer, threadId)
         }
@@ -428,27 +492,30 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
             self?.activateSearch()
         }
         
-        self.peerSelectionNode.requestOpenPeer = { [weak self] peer, threadId in
-            guard let self else {
-                return
+        self.peerSelectionNode.requestOpenValidatedPeer = { [weak self] peer, threadId, search, issuingValid in
+            guard let self, issuingValid() else { return }
+            let intent = UUID()
+            self.scopedSelectionIntent = intent
+            self.forumPrivacyLookup.set(nil)
+            self.peerSelectionNode.retireSelectionLeases()
+            let valid = { [weak self] in self?.scopedSelectionIntent == intent && issuingValid() }
+            if search {
+                self.openMessageFromSearchDisposable.set((_internal_storedMessageFromSearchPeer(postbox: self.context.account.postbox, peer: peer)
+                |> deliverOnMainQueue).start(completed: { [weak self] in
+                    guard valid() else { return }
+                    self?.openPeerForSelection(peer, threadId: threadId, valid: valid)
+                }))
+            } else {
+                self.openPeerForSelection(peer, threadId: threadId, valid: valid)
             }
-            self.openPeerForSelection(peer, threadId: threadId)
         }
-        
+
         self.peerSelectionNode.requestOpenDisabledPeer = { [weak self] peer, threadId, reason in
             if let strongSelf = self {
+                strongSelf.scopedSelectionIntent = UUID()
+                strongSelf.forumPrivacyLookup.set(nil)
+                strongSelf.peerSelectionNode.retireSelectionLeases()
                 strongSelf.attemptSelection?(peer, threadId, reason)
-            }
-        }
-        
-        self.peerSelectionNode.requestOpenPeerFromSearch = { [weak self] peer, threadId in
-            if let strongSelf = self {
-                strongSelf.openMessageFromSearchDisposable.set((_internal_storedMessageFromSearchPeer(postbox: strongSelf.context.account.postbox, peer: peer)
-                |> deliverOnMainQueue).start(completed: { [weak strongSelf] in
-                    if let strongSelf = strongSelf {
-                        strongSelf.openPeerForSelection(peer, threadId: threadId)
-                    }
-                }))
             }
         }
         

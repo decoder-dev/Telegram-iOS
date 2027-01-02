@@ -13,6 +13,7 @@ swift_library(
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/Display",
         "//submodules/TelegramCore",
+        "//submodules/TelegramUIPreferences",
         "//submodules/TelegramPresentationData",
         "//submodules/ProgressNavigationButtonNode",
         "//submodules/AccountContext",

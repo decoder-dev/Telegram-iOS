@@ -53,23 +53,38 @@ public enum ChatListDisabledPeerReason {
     case premiumRequired
 }
 
+/// Every represented destination, including the identity selected by a secret
+/// chat or a direct-message channel's linked main peer.
+public func peerSelectionPrivacyCandidateIds(_ peer: EnginePeer) -> Set<EnginePeer.Id> {
+    var ids: Set<EnginePeer.Id> = [peer.id]
+    if case let .secretChat(chat) = peer {
+        ids.insert(chat.regularPeerId)
+    } else if case let .channel(channel) = peer, channel.isMonoForum, let linked = channel.linkedMonoforumId {
+        ids.insert(linked)
+    }
+    return ids
+}
+
 public final class CommunityPeerSelectionOptions {
     public let filter: ChatListNodePeersFilter
     public let requestPeerType: [ReplyMarkupButtonRequestPeerType]?
     public let excludedPeerIds: Set<EnginePeer.Id>
-    public let selectPeer: (EnginePeer) -> Void
-    public let selectDisabledPeer: (EnginePeer, ChatListDisabledPeerReason) -> Void
+    public let originValid: () -> Bool
+    public let selectPeer: (EnginePeer, DeviceContactPresentationLease) -> Void
+    public let selectDisabledPeer: (EnginePeer, ChatListDisabledPeerReason, @escaping () -> Bool) -> Void
 
     public init(
         filter: ChatListNodePeersFilter,
         requestPeerType: [ReplyMarkupButtonRequestPeerType]?,
         excludedPeerIds: Set<EnginePeer.Id>,
-        selectPeer: @escaping (EnginePeer) -> Void,
-        selectDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void
+        originValid: @escaping () -> Bool,
+        selectPeer: @escaping (EnginePeer, DeviceContactPresentationLease) -> Void,
+        selectDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason, @escaping () -> Bool) -> Void
     ) {
         self.filter = filter
         self.requestPeerType = requestPeerType
         self.excludedPeerIds = excludedPeerIds
+        self.originValid = originValid
         self.selectPeer = selectPeer
         self.selectDisabledPeer = selectDisabledPeer
     }

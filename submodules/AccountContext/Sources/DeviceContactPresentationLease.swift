@@ -5,6 +5,16 @@ import Display
 /// One rendered-address-book card, never an account-wide setting. Children inherit
 /// the original receipt, including after replacing the card that created them.
 public final class DeviceContactPresentationLease {
+    // Used by source/manager queues only. No UIKit, weak UI objects, or main-
+    // confined navigation state crosses this boundary.
+    private final class SourceLifetime {
+        private let lock = NSLock()
+        private var live = true
+        var current: Bool { self.lock.lock(); defer { self.lock.unlock() }; return self.live }
+        func revoke() { self.lock.lock(); self.live = false; self.lock.unlock() }
+    }
+    private let sourceLifetime = SourceLifetime()
+    private let sourceValid: (() -> Bool)?
     private let valid: () -> Bool
     private var revoked = false
     private var navigationIntent: (UUID, () -> Void)?
@@ -12,8 +22,17 @@ public final class DeviceContactPresentationLease {
     private static var associationKey: UInt8 = 0
     private var members: [(alive: () -> Bool, hide: () -> Void, close: () -> Void)] = []
 
-    public init(valid: @escaping () -> Bool) { self.valid = valid }
-    public var isCurrent: Bool { !self.revoked && self.valid() }
+    public init(valid: @escaping () -> Bool, sourceValid: (() -> Bool)? = nil) {
+        self.valid = valid
+        self.sourceValid = sourceValid
+    }
+    /// Capture on main. Invoke on a producer queue, immediately before its effect.
+    public func captureSourceValidation() -> (() -> Bool)? {
+        guard self.isCurrent, let sourceValid = self.sourceValid, sourceValid() else { return nil }
+        let lifetime = self.sourceLifetime
+        return { lifetime.current && sourceValid() }
+    }
+    public var isCurrent: Bool { !self.revoked && self.sourceValid?() != false && self.valid() }
     public var hasLiveMembers: Bool { self.members.contains { $0.alive() } }
 
     @discardableResult
@@ -42,8 +61,12 @@ public final class DeviceContactPresentationLease {
         return self.isCurrent
     }
 
-    public func derived(alsoValid: @escaping () -> Bool) -> DeviceContactPresentationLease? {
-        let child = DeviceContactPresentationLease(valid: { self.isCurrent && alsoValid() })
+    public func derived(alsoValid: @escaping () -> Bool, sourceValid: (() -> Bool)? = nil) -> DeviceContactPresentationLease? {
+        let joint: (() -> Bool)?
+        if let sourceValid, let parent = self.captureSourceValidation() {
+            joint = { parent() && sourceValid() }
+        } else { joint = nil }
+        let child = DeviceContactPresentationLease(valid: { self.isCurrent && alsoValid() }, sourceValid: joint)
         guard self.ownDerived(child) else { return nil }
         return child
     }
@@ -57,6 +80,7 @@ public final class DeviceContactPresentationLease {
     public func revoke() { self.hideForRevocation(); self.closeAfterRevocation() }
     private func hideForRevocation() {
         guard !self.revoked else { return }
+        self.sourceLifetime.revoke()
         self.revoked = true
         let pending = self.navigationIntent
         self.navigationIntent = nil

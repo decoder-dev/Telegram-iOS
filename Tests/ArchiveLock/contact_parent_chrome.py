@@ -36,7 +36,7 @@ assert "self.chatArchiveGate?.renderedActionValidation()" in node
 lease = src("submodules/AccountContext/Sources/DeviceContactPresentationLease.swift")
 vcard = src("submodules/PeerInfoUI/Sources/DeviceContactInfoController.swift")
 new_contact = src("submodules/TelegramUI/Components/Contacts/NewContactScreen/Sources/NewContactScreen.swift")
-assert "let lease = DeviceContactPresentationLease(valid: stillAllowed)" in controller
+assert "archiveTransfer(for: [peer], origin: stillAllowed)" in controller and "value.basicData == expected" in controller and "proof.permitsExtendedData(stableId: id, data: value)" in controller and "stillAllowed()" in controller
 assert "guard lease.ownPushed(card, navigation: navigation)" in controller
 assert "guard current() else { return }\n                    UIPasteboard.general.string = value" in vcard
 for binding in ["ownPresented(contextMenuController)", "ownPushed(value, navigation:", "ownPresented(value)", "deviceContactPresentationLease: lease", "ownPushed(contactsController,", "ownPresented(screen)", "ownPresented(composer)"]:
@@ -214,6 +214,16 @@ check(heldOrigin != nil && transferred.isCurrent,"ordinary parent dismissal does
 let mergedChild=ViewController();track(mergedChild,"joint",transferred)
 otherSource.revoke()
 check(!transferred.isCurrent && mergedChild.didDismiss,"a second origin revokes the actual descendant too")
+var nativeOK = true
+let native=DeviceContactPresentationLease(valid:{true}, sourceValid:{nativeOK})
+let write=native.captureSourceValidation()!
+check(write() && stillValid.captureSourceValidation()==nil,"UI-only cannot authorize background side effects")
+let childScope=native.derived(alsoValid:{true},sourceValid:{true})!
+let childWrite=childScope.captureSourceValidation()!
+nativeOK=false
+check(!childWrite() && !write(),"stamps stop work before main retirement")
+nativeOK=true; native.revoke()
+check(!childWrite() && !write(),"local revoke is permanent for both background grants")
 print("PASS: current filtered selection, delayed actions, live/exiting pills, nested vCard weak ownership and two-phase AX retirement, stale Copy blocked")
 
 """

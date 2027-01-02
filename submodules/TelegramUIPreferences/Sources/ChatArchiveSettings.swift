@@ -1249,15 +1249,36 @@ public struct ArchiveCandidateCardIdentity: Equatable, Hashable {
     }
 }
 
+/// Complete native URL identity, not a lossy one-peer alias. Preserve arbitrary
+/// labels as well as values, including unsupported/malformed Telegram addresses.
+public struct ArchiveCandidateCardURL: Hashable {
+    public enum Kind: Hashable { case url, socialProfile, instantMessage }
+    public let kind: Kind
+    public let label: String
+    public let value: String
+    public let service: String
+    public let username: String
+    public init(label: String, value: String, kind: Kind = .url, service: String = "", username: String = "") {
+        self.kind = kind; self.label = label; self.value = value; self.service = service; self.username = username
+    }
+}
+
 public struct ArchiveCandidateCard: Equatable {
     public var peerIds: Set<EnginePeer.Id>
     public var unresolvedTelegramURL: Bool
     public var unresolvedPhone = false
     public var identity: ArchiveCandidateCardIdentity?
+    public var nativeURLs: Set<ArchiveCandidateCardURL>?
     public var ambiguousIdentity = false
     public init(peerIds: Set<EnginePeer.Id> = [], unresolvedTelegramURL: Bool = false) {
         self.peerIds = peerIds
         self.unresolvedTelegramURL = unresolvedTelegramURL
+    }
+    /// A separately hydrated full card must represent the same actual native
+    /// snapshot. A missing URL observation can never claim verified empty.
+    public func matchesNativeContent(identity: ArchiveCandidateCardIdentity, urls: Set<ArchiveCandidateCardURL>) -> Bool {
+        guard !self.ambiguousIdentity, self.identity == identity, let original = self.nativeURLs else { return false }
+        return original == urls
     }
     public func permits(hidden: Set<EnginePeer.Id>, protectedPolicy: Bool) -> Bool {
         return !self.ambiguousIdentity && self.peerIds.isDisjoint(with: hidden) && (!protectedPolicy || (!self.unresolvedTelegramURL && !self.unresolvedPhone))
@@ -1598,6 +1619,34 @@ public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id>
         peerIds.insert(peerId)
     }
     return peerIds
+}
+
+/// Establishes the writer-side grant for the exact contact selection. Never
+/// re-resolve a selected human to a different contact while their send is queued.
+public func archiveContactEnqueueAdmission(accountId: Int64, accountPeerId: EnginePeer.Id, peerIds: Set<EnginePeer.Id>, cards: [ArchiveCandidateCard], source: @escaping () -> Bool) -> ContactEnqueueAdmission {
+    let numbers = Set(cards.flatMap { $0.identity?.numbers ?? [] })
+    let item = TelegramEngine.EngineData.Item.Contacts.DevicePhoneMatches(numbers)
+    return ContactEnqueueAdmission(accountId: accountId, isCurrent: source, allows: { transaction, destination in
+        guard archiveCandidateAllowsCallEffect(transaction: transaction, accountId: accountId, accountPeerId: accountPeerId, recipients: peerIds.union([destination])) else { return false }
+        if !cards.isEmpty {
+            let settings: ChatArchiveSettings
+            if let pref = transaction.getFreshPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings) {
+                guard let value = pref.get(ChatArchiveSettings.self) else { return false }
+                settings = value
+            } else { settings = .default }
+            let protected = settings.isPasswordConfigured && !ArchiveLockSession.shared.isUnlocked(accountId: accountId, accountPeerId: accountPeerId)
+            let matches = item.read(transaction: transaction)
+            for card in cards {
+                guard !card.ambiguousIdentity, let identity = card.identity, card.permits(hidden: [], protectedPolicy: protected) else { return false }
+                for number in identity.numbers {
+                    if case let .peer(id)? = matches[number] {
+                        guard card.peerIds.contains(id) else { return false }
+                    } else if protected || !card.unresolvedPhone { return false }
+                }
+            }
+        }
+        return true
+    })
 }
 
 /// A guarded invitation checks the *actual write transaction*, not a previous list

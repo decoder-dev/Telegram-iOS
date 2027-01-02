@@ -2567,7 +2567,19 @@ public final class ContactListNode: ASDisplayNode {
         }
     }
     
-    func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
+    public func archiveTransfer(for selected: [ContactListPeer], origin: @escaping () -> Bool) -> Signal<TransferredContactProof, NoError> {
+        let grant: (() -> Bool)?
+        if self.selectedPeers == selected, let selection = self.archiveSelectionValidation() {
+            grant = selection
+        } else if selected.count == 1, let contact = selected.first, self.displayedEntries.contains(where: { entry in
+            if case let .peer(_, peer, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = entry { return peer == contact }
+            return false
+        }) { grant = self.archiveActionValidation(for: contact) } else { grant = nil }
+        guard let grant else { return .complete() }
+        return ArchiveTransferredContactSelection.capture(context: self.context, selected: selected, renderedCard: { self.archiveGate.renderedCard($0) }, origin: { origin() && grant() })
+    }
+
+    public func archiveActionValidation(for contact: ContactListPeer) -> (() -> Bool)? {
         guard self.permitsArchiveContact(contact) else { return nil }
         return self.archiveGate.renderedActionValidation()
     }

@@ -3,8 +3,72 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
+
+public typealias ContactSelectionValue = ([ContactListPeer], ContactListAction, Bool, Int32?, NSAttributedString?, ChatSendMessageActionSheetController.SendParameters?)
+
+public struct TransferredContactProof {
+    public let lease: DeviceContactPresentationLease
+    public let admission: ContactEnqueueAdmission
+    private let selectedCards: [DeviceContactStableId: ArchiveCandidateCard]
+    public init(lease: DeviceContactPresentationLease, admission: ContactEnqueueAdmission, selectedCards: [DeviceContactStableId: ArchiveCandidateCard] = [:]) {
+        self.lease = lease; self.admission = admission; self.selectedCards = selectedCards
+    }
+
+    /// On main, after the separate actual extended Contacts read. This prevents
+    /// a newly inserted URL/reference from entering an already-authorized card
+    /// before the OS change notification revokes the earlier snapshot.
+    public func permitsExtendedData(stableId: DeviceContactStableId, data: DeviceContactExtendedData) -> Bool {
+        guard Thread.isMainThread, self.lease.isCurrent, let card = self.selectedCards[stableId] else { return false }
+        let basic = data.basicData
+        let identity = ArchiveCandidateCardIdentity(givenName: basic.firstName, familyName: basic.lastName, numbers: basic.phoneNumbers.map { $0.value }, labels: basic.phoneNumbers.map { $0.label })
+        var urls = Set(data.urls.map { ArchiveCandidateCardURL(label: $0.label, value: $0.value) })
+        urls.formUnion(data.socialProfiles.map { ArchiveCandidateCardURL(label: $0.label, value: $0.url, kind: .socialProfile, service: $0.service, username: $0.username) })
+        urls.formUnion(data.instantMessagingProfiles.map { ArchiveCandidateCardURL(label: $0.label, value: "", kind: .instantMessage, service: $0.service, username: $0.username) })
+        return card.matchesNativeContent(identity: identity, urls: urls) && self.lease.isCurrent
+    }
+}
+
+public final class ContactSendDestination {
+    public let target: ContactMessageDestination
+    public let lease: DeviceContactPresentationLease
+    public init(target: ContactMessageDestination, current: @escaping () -> Bool) {
+        self.target = target
+        // Local screen transitions revoke this marker synchronously. Only the
+        // marker, never a UIKit closure, may be read from the writer queue.
+        self.lease = DeviceContactPresentationLease(valid: current, sourceValid: { true })
+    }
+}
+
+public struct ValidatedContactSelection {
+    public let value: ContactSelectionValue
+    public let proof: TransferredContactProof
+    private let boundLease: DeviceContactPresentationLease?
+    private let boundAdmission: ContactEnqueueAdmission?
+    public var lease: DeviceContactPresentationLease { self.boundLease ?? self.proof.lease }
+    public var admission: ContactEnqueueAdmission { self.boundAdmission ?? self.proof.admission }
+    public init(value: ContactSelectionValue, proof: TransferredContactProof) {
+        self.value = value; self.proof = proof; self.boundLease = nil; self.boundAdmission = nil
+    }
+    private init(_ original: Self, lease: DeviceContactPresentationLease, admission: ContactEnqueueAdmission) {
+        self.value = original.value; self.proof = original.proof; self.boundLease = lease; self.boundAdmission = admission
+    }
+    public func sending(to intent: ContactSendDestination) -> Self? {
+        guard let destination = intent.lease.captureSourceValidation(),
+              let joint = self.lease.derived(alsoValid: { intent.lease.isCurrent }, sourceValid: destination),
+              intent.lease.ownDerived(joint), let source = joint.captureSourceValidation(),
+              let admission = self.admission.bound(to: intent.target, source: source) else { return nil }
+        return Self(self, lease: joint, admission: admission)
+    }
+}
+
+public protocol ContactSelectionCustomEnqueuing: AnyObject {
+    var contactDestination: (peer: EnginePeer.Id, thread: Int64?) { get }
+    func enqueueConfirmedContact(messages: [EnqueueMessage], admission: ContactEnqueueAdmission)
+}
 
 public protocol ContactSelectionController: ViewController {
+    var validatedResult: Signal<ValidatedContactSelection?, NoError> { get }
     var result: Signal<([ContactListPeer], ContactListAction, Bool, Int32?, NSAttributedString?, ChatSendMessageActionSheetController.SendParameters?)?, NoError> { get }
     var displayProgress: Bool { get set }
     var dismissed: (() -> Void)? { get set }

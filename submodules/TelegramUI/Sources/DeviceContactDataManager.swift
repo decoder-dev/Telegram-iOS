@@ -24,7 +24,7 @@ private func archiveCandidateContactBatch(_ ids: Set<String>, current: () -> Boo
         // Unification can return a new identifier; it cannot authorize the old stable ID.
         for (id, card) in rows where expected.contains(id) {
             if let previous = result[id] {
-                if previous.identity != card.identity { result[id]?.ambiguousIdentity = true }
+                if previous.identity != card.identity || previous.nativeURLs != card.nativeURLs { result[id]?.ambiguousIdentity = true }
             } else { result[id] = card }
             result[id, default: ArchiveCandidateCard()].peerIds.formUnion(card.peerIds)
             if card.unresolvedTelegramURL { result[id]?.unresolvedTelegramURL = true }
@@ -44,6 +44,27 @@ private func archiveCandidateIsTelegramLink(_ raw: String, label: String?) -> Bo
     if host.hasSuffix(".") { host.removeLast() }
     if host.hasPrefix("www.") { host.removeFirst(4) }
     return ["t.me", "telegram.me", "telegram.dog"].contains(host)
+}
+
+/// Telegram can also be written into Contacts' social or instant-message
+/// fields. An unresolved username/service cannot authorize a protected card.
+private func archiveCandidateApplyReferences(_ references: Set<ArchiveCandidateCardURL>, to card: inout ArchiveCandidateCard) {
+    card.nativeURLs = references
+    for reference in references {
+        let fields = [reference.value, reference.username]
+        var knownLegacyId = false
+        for raw in fields {
+            if let id = parseAppSpecificContactReference(raw) {
+                card.peerIds.insert(id); knownLegacyId = true
+            } else if archiveCandidateIsTelegramLink(raw, label: nil) {
+                card.unresolvedTelegramURL = true
+            }
+        }
+        let namedTelegram = [reference.label, reference.service].contains { $0.lowercased().contains("telegram") }
+        if namedTelegram && (!knownLegacyId || (reference.kind != .url && !reference.username.isEmpty && parseAppSpecificContactReference(reference.username) == nil)) {
+            card.unresolvedTelegramURL = true
+        }
+    }
 }
 
 private protocol DeviceContactDataContext {
@@ -900,20 +921,14 @@ public final class DeviceContactDataManagerImpl: DeviceContactDataManager {
                         } else {
                             let store = CNContactStore()
                             result = archiveCandidateContactBatch(stableIds, current: current, read: { chunk in
-                                let contacts = try store.unifiedContacts(matching: CNContact.predicateForContacts(withIdentifiers: chunk), keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor, CNContactUrlAddressesKey as CNKeyDescriptor, CNContactPhoneNumbersKey as CNKeyDescriptor, CNContactGivenNameKey as CNKeyDescriptor, CNContactFamilyNameKey as CNKeyDescriptor])
+                                let contacts = try store.unifiedContacts(matching: CNContact.predicateForContacts(withIdentifiers: chunk), keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor, CNContactUrlAddressesKey as CNKeyDescriptor, CNContactSocialProfilesKey as CNKeyDescriptor, CNContactInstantMessageAddressesKey as CNKeyDescriptor, CNContactPhoneNumbersKey as CNKeyDescriptor, CNContactGivenNameKey as CNKeyDescriptor, CNContactFamilyNameKey as CNKeyDescriptor])
                                 return contacts.map { card in
                                     var result = ArchiveCandidateCard()
                                     result.identity = ArchiveCandidateCardIdentity(givenName: card.givenName, familyName: card.familyName, numbers: card.phoneNumbers.map { $0.value.stringValue }, labels: card.phoneNumbers.map { $0.label ?? "" })
-                                    for address in card.urlAddresses {
-                                        let url = address.value as String
-                                        if let id = parseAppSpecificContactReference(url) {
-                                            result.peerIds.insert(id)
-                                        } else if archiveCandidateIsTelegramLink(url, label: address.label) {
-                                            // Do not resolve/read the network: a username or malformed link
-                                            // cannot prove this card is unrelated to a protected cloud peer.
-                                            result.unresolvedTelegramURL = true
-                                        }
-                                    }
+                                    var references = Set(card.urlAddresses.map { ArchiveCandidateCardURL(label: $0.label ?? "", value: $0.value as String) })
+                                    references.formUnion(card.socialProfiles.map { ArchiveCandidateCardURL(label: $0.label ?? "", value: $0.value.urlString, kind: .socialProfile, service: $0.value.service, username: $0.value.username) })
+                                    references.formUnion(card.instantMessageAddresses.map { ArchiveCandidateCardURL(label: $0.label ?? "", value: "", kind: .instantMessage, service: $0.value.service, username: $0.value.username) })
+                                    archiveCandidateApplyReferences(references, to: &result)
                                     return (card.identifier, result)
                                 }
                             })

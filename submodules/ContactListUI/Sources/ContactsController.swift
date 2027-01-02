@@ -74,6 +74,7 @@ public class ContactsController: ViewController {
     private var authorizationDisposable: Disposable?
     // Overlay content lives outside the list's protected subtree. Keep presentation
     // weak; instance/nonce validation revokes it synchronously on the main queue.
+    private let archiveCardTransfer = MetaDisposable()
     private var archiveCardLeases: [DeviceContactPresentationLease] = []
     private var archiveTransientViews: [(Weak<ViewController>, () -> Bool, () -> Void)] = []
 
@@ -221,6 +222,7 @@ public class ContactsController: ViewController {
         else { DispatchQueue.main.async { leases.forEach { $0.revoke() } } }
         self.presentationDataDisposable?.dispose()
         self.authorizationDisposable?.dispose()
+        self.archiveCardTransfer.dispose()
         self.actionDisposable.dispose()
     }
     
@@ -266,6 +268,7 @@ public class ContactsController: ViewController {
         
         let openPeer: (ContactListPeer, Bool) -> Void = { [weak self] peer, fromSearch in
             if let strongSelf = self, let stillAllowed = strongSelf.contactsNode.archiveActionValidation(for: peer, fromSearch: fromSearch) {
+                strongSelf.archiveCardTransfer.set(nil)
                 switch peer {
                     case let .peer(peer, _, _):
                         if let navigationController = strongSelf.navigationController as? NavigationController {
@@ -285,15 +288,23 @@ public class ContactsController: ViewController {
                                 }
                             }))
                         }
-                    case let .deviceContact(id, _):
-                        let _ = ((strongSelf.context.sharedContext.contactDataManager?.extendedData(stableId: id) ?? .single(nil))
-                        |> take(1)
-                        |> deliverOnMainQueue).start(next: { value in
-                            guard let strongSelf = self, let value = value, stillAllowed() else {
+                    case let .deviceContact(id, expected):
+                        let transferred: Signal<TransferredContactProof, NoError>
+                        if fromSearch {
+                            guard let search = strongSelf.contactsNode.searchDisplayController?.contentNode as? ContactsSearchContainerNode else { return }
+                            transferred = search.archiveTransfer(for: [peer], origin: stillAllowed)
+                        } else {
+                            transferred = strongSelf.contactsNode.contactListNode.archiveTransfer(for: [peer], origin: stillAllowed)
+                        }
+                        let manager = strongSelf.context.sharedContext.contactDataManager
+                        strongSelf.archiveCardTransfer.set((transferred |> mapToSignal { proof in
+                            (manager?.extendedData(stableId: id) ?? .single(nil)) |> take(1) |> map { (proof, $0) }
+                        } |> deliverOnMainQueue).start(next: { [weak self] proof, value in
+                            guard let strongSelf = self, let value, value.basicData == expected, proof.permitsExtendedData(stableId: id, data: value), stillAllowed() else {
                                 return
                             }
+                            let lease = proof.lease
                             guard let navigation = strongSelf.navigationController as? NavigationController else { return }
-                            let lease = DeviceContactPresentationLease(valid: stillAllowed)
                             strongSelf.archiveCardLeases.removeAll { !$0.hasLiveMembers }
                             strongSelf.archiveCardLeases.append(lease)
                             let scopedContext = ShareControllerAppAccountContext(context: strongSelf.context, deviceContactPresentationLease: lease)
@@ -304,7 +315,7 @@ public class ContactsController: ViewController {
                                     strongSelf.contactsNode.contactListNode.listNode.clearHighlightAnimated(true)
                                 }
                             })
-                        })
+                        }))
                 }
             }
         }

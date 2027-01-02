@@ -3,7 +3,7 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 
-public final class WelcomeMessageSetupChatContents: ChatCustomContentsProtocol {
+public final class WelcomeMessageSetupChatContents: ChatCustomContentsProtocol, ContactSelectionCustomEnqueuing {
     private final class Impl {
         let queue: Queue
         let context: AccountContext
@@ -37,8 +37,9 @@ public final class WelcomeMessageSetupChatContents: ChatCustomContentsProtocol {
             self.refreshDisposable?.dispose()
         }
 
-        func enqueueMessages(messages: [EnqueueMessage]) {
-            let _ = (TelegramCore.enqueueWelcomeMessages(account: self.context.account, peerId: self.peerId, messages: messages)
+        func enqueueMessages(messages: [EnqueueMessage], contactAdmission: ContactEnqueueAdmission? = nil) {
+            guard contactAdmission?.isCurrent() != false else { return }
+            let _ = (TelegramCore.enqueueWelcomeMessages(account: self.context.account, peerId: self.peerId, messages: messages, contactAdmission: contactAdmission)
             |> deliverOn(self.queue)).startStandalone()
         }
 
@@ -59,12 +60,14 @@ public final class WelcomeMessageSetupChatContents: ChatCustomContentsProtocol {
         })
     }
 
+    public let contactDestination: (peer: EnginePeer.Id, thread: Int64?)
     public let messageLimit: Int?
 
     private let queue: Queue
     private let impl: QueueLocalObject<Impl>
 
     public init(context: AccountContext, peerId: EnginePeer.Id) {
+        self.contactDestination = (peerId, nil)
         if let value = context.currentAppConfiguration.with({ $0 }).data?["ephemeral_welcome_messages_max"] as? Double {
             self.messageLimit = max(0, Int(value))
         } else {
@@ -76,6 +79,10 @@ public final class WelcomeMessageSetupChatContents: ChatCustomContentsProtocol {
         self.impl = QueueLocalObject(queue: queue, generate: {
             return Impl(queue: queue, context: context, peerId: peerId)
         })
+    }
+
+    public func enqueueConfirmedContact(messages: [EnqueueMessage], admission: ContactEnqueueAdmission) {
+        self.impl.with { impl in impl.enqueueMessages(messages: messages, contactAdmission: admission) }
     }
 
     public func enqueueMessages(messages: [EnqueueMessage]) {

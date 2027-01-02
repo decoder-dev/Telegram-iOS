@@ -1073,20 +1073,82 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: 
     return combineLatest(signals)
 }
 
+/// Optional for contacts selected under an Archive privacy grant. The same
+/// admission is carried across transforms into the sole committing transaction.
+public struct ContactMessageDestination: Equatable {
+    public let accountId: Int64
+    public let peerId: PeerId
+    public let threadId: Int64?
+    public let storyId: StoryId?
+    public let paidStars: StarsAmount?
+    public init(accountId: Int64, peerId: PeerId, threadId: Int64?, storyId: StoryId?, paidStars: StarsAmount?) {
+        self.accountId = accountId; self.peerId = peerId; self.threadId = threadId; self.storyId = storyId; self.paidStars = paidStars
+    }
+    func matches(account: Account, peer: PeerId, messages: [(Bool, EnqueueMessage)]) -> Bool {
+        guard self.accountId == account.id.int64, self.peerId == peer, !messages.isEmpty else { return false }
+        return messages.allSatisfy { _, message in
+            guard case let .message(_, attributes, _, _, thread, _, story, _, _, _) = message,
+                  thread == self.threadId, story == self.storyId else { return false }
+            let amount = attributes.compactMap { ($0 as? PaidStarsMessageAttribute)?.stars }
+            return amount == (self.paidStars.map { [$0] } ?? [])
+        }
+    }
+}
+
+public final class ContactEnqueueAdmission {
+    public let isCurrent: () -> Bool
+    private let owner: Int64
+    private let allows: (Transaction, PeerId) -> Bool
+    private let didBind = Atomic<Bool>(value: false)
+    private var target: ContactMessageDestination?
+    private var quotedCount: Int?
+    private var attempt: Atomic<Bool>?
+    public init(accountId: Int64, isCurrent: @escaping () -> Bool, allows: @escaping (Transaction, PeerId) -> Bool) {
+        self.owner = accountId; self.isCurrent = isCurrent; self.allows = allows
+    }
+    public func bound(to target: ContactMessageDestination, source: @escaping () -> Bool) -> ContactEnqueueAdmission? {
+        guard self.target == nil, self.owner == target.accountId, self.isCurrent(), source(), !self.didBind.swap(true) else { return nil }
+        let grant = ContactEnqueueAdmission(accountId: self.owner, isCurrent: { self.isCurrent() && source() }, allows: self.allows)
+        grant.target = target
+        grant.attempt = Atomic(value: false)
+        return grant
+    }
+    public func quoting(count: Int) -> ContactEnqueueAdmission? {
+        guard count > 0, self.isCurrent(), let target = self.target, let attempt = self.attempt else { return nil }
+        let grant = ContactEnqueueAdmission(accountId: self.owner, isCurrent: self.isCurrent, allows: self.allows)
+        grant.target = target; grant.quotedCount = count; grant.attempt = attempt
+        return grant
+    }
+    func admits(account: Account, peer: PeerId, messages: [(Bool, EnqueueMessage)], transaction: Transaction) -> Bool {
+        guard let target = self.target, let attempt = self.attempt, self.quotedCount == messages.count,
+              target.matches(account: account, peer: peer, messages: messages), self.isCurrent(), self.allows(transaction, peer), self.isCurrent() else { return false }
+        // Every continuation (including a replayed payment callback) shares one
+        // attempt. Consume only after all actual transaction checks pass.
+        return !attempt.swap(true)
+    }
+}
+
 public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+    enqueueMessages(account: account, peerId: peerId, messages: messages, contactAdmission: nil)
+}
+
+public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage], contactAdmission: ContactEnqueueAdmission?) -> Signal<[MessageId?], NoError> {
+    guard contactAdmission?.isCurrent() != false else { return .complete() }
     // Fork (Donutgram c7bb578): GIFs to a chat that bans them go out as silent videos when the
     // setting is on; otherwise this passes `messages` through synchronously.
     // Fork (Ghostgram): word replacement and anti-caps run first, on the text the user sent.
     return forkApplyOutgoingTextRules(account: account, peerId: peerId, messages: messages)
     |> mapToSignal { messages -> Signal<[EnqueueMessage], NoError> in
+        guard contactAdmission?.isCurrent() != false else { return .complete() }
         return forkPrepareBannedGifVideos(account: account, peerId: peerId, messages: messages)
     }
     |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
-        return enqueuePreparedMessages(account: account, peerId: peerId, messages: messages)
+        guard contactAdmission?.isCurrent() != false else { return .complete() }
+        return enqueuePreparedMessages(account: account, peerId: peerId, messages: messages, contactAdmission: contactAdmission)
     }
 }
 
-private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage], contactAdmission: ContactEnqueueAdmission?) -> Signal<[MessageId?], NoError> {
     let scheduledBatch = messages.allSatisfy { message in
         message.attributes.contains { attribute in
             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
@@ -1102,6 +1164,7 @@ private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages:
     return signal
     |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
         return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
+            guard contactAdmission?.admits(account: account, peer: peerId, messages: messages, transaction: transaction) != false else { return ([], []) }
             var resultIds = Array<MessageId?>(repeating: nil, count: messages.count)
             var ephemeralMessageIds: [MessageId] = []
             var normalMessages: [(Bool, EnqueueMessage)] = []
@@ -1165,6 +1228,11 @@ public func enqueueConfirmedCallInviteLinks(account: Account, link: String, reci
 }
 
 public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+    enqueueWelcomeMessages(account: account, peerId: peerId, messages: messages, contactAdmission: nil)
+}
+
+public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage], contactAdmission: ContactEnqueueAdmission?) -> Signal<[MessageId?], NoError> {
+    guard contactAdmission?.isCurrent() != false else { return .complete() }
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
     if let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
         signal = opportunisticallyTransformOutgoingMedia(network: account.network, postbox: account.postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messages: messages, userInteractive: true)
@@ -1174,6 +1242,7 @@ public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [
     return signal
     |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
         return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
+            guard contactAdmission?.admits(account: account, peer: peerId, messages: messages, transaction: transaction) != false else { return ([], []) }
             var resultIds = Array<MessageId?>(repeating: nil, count: messages.count)
             var pendingMessageIds: [MessageId] = []
             for i in 0 ..< messages.count {

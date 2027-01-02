@@ -185,6 +185,11 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
         }
     }
     
+    func hasPickerPaintedPeer(_ id: EnginePeer.Id) -> Bool {
+        guard !self.isHidden, self.index != nil else { return false }
+        return self.peersNode?.hasPickerPaintedPeer(id) == true
+    }
+
     func viewAndPeerAtPoint(_ point: CGPoint) -> (UIView, EnginePeer.Id)? {
         if let peersNode = self.peersNode {
             let adjustedLocation = self.convert(point, to: peersNode)

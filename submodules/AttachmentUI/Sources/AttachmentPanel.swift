@@ -1414,6 +1414,14 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             if strongSelf.isEditingMessage {
                 return
             }
+            let privacy = strongSelf.controller?.mediaPickerContext as? AttachmentSelectionPrivacyContext
+            let requiresValidation = privacy != nil
+            let validation = privacy?.captureSelectionValidation()
+            let valid = { [weak strongSelf, weak privacy] in
+                if let validation { return privacy != nil && (strongSelf?.controller?.mediaPickerContext as? AttachmentSelectionPrivacyContext) === privacy && validation() }
+                return !requiresValidation && (strongSelf?.controller?.mediaPickerContext as? AttachmentSelectionPrivacyContext) == nil
+            }
+            guard valid() else { return }
             textInputPanelNode.loadTextInputNodeIfNeeded()
             guard let textInputNode = textInputPanelNode.textInputNode, let peerId = chatLocation?.peerId else {
                 return
@@ -1448,7 +1456,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                 hasPremium
             )
             |> deliverOnMainQueue).startStandalone(next: { [weak self] peerView, effectItems, availableMessageEffects, hasPremium in
-                guard let strongSelf = self, let peer = peerViewMainPeer(peerView) else {
+                guard valid(), let strongSelf = self, let peer = peerViewMainPeer(peerView) else {
                     return
                 }
                 var sendWhenOnlineAvailable = false
@@ -1490,7 +1498,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                     ChatSendMessageContextScreen.initialData(context: strongSelf.context, currentMessageEffectId: nil)
                 )
                 |> deliverOnMainQueue).start(next: { [weak strongSelf, textInputPanelNode] _, captionIsAboveMedia, initialData in
-                    guard let strongSelf else {
+                    guard valid(), let strongSelf else {
                         return
                     }
 
@@ -1526,6 +1534,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                         completion: {
                         },
                         sendMessage: { [weak textInputPanelNode] mode, messageEffect in
+                            guard valid() else { return }
                             switch mode {
                             case .generic:
                                 textInputPanelNode?.sendMessage(.generic, messageEffect)
@@ -1536,6 +1545,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                             }
                         },
                         schedule: { [weak textInputPanelNode] messageEffect in
+                            guard valid() else { return }
                             textInputPanelNode?.sendMessage(.schedule, messageEffect)
                         },
                         editPrice: { [weak strongSelf] price in
@@ -1554,6 +1564,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                         availableMessageEffects: availableMessageEffects,
                         isPremium: hasPremium
                     )
+                    privacy?.trackSelectionSurface(controller.view, valid: valid, dismiss: { [weak controller] in controller?.dismiss() })
                     strongSelf.presentInGlobalOverlay(controller)
                 })
             })

@@ -1376,6 +1376,7 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
 }
 
 private struct ChatListSearchContainerRecentTransition {
+    let pickerRowMatches: (Int, EnginePeer.Id) -> Bool
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
@@ -1394,6 +1395,8 @@ public struct ChatListSearchContainerTransition {
     public let globalSearchStateValue: TelegramGlobalPostSearchState?
     public var animated: Bool
     public let stableIds: [AnyHashable]
+    fileprivate var pickerResultQuery: String?
+    fileprivate var pickerProducedRevision: UInt64?
 
     public init(deletions: [ListViewDeleteItem], insertions: [ListViewInsertItem], updates: [ListViewUpdateItem], displayingResults: Bool, isEmpty: Bool, isLoading: Bool, query: String?, approvedGlobalPostQueryState: ApprovedGlobalPostQueryState?, globalSearchStateValue: TelegramGlobalPostSearchState?, animated: Bool, stableIds: [AnyHashable] = []) {
         self.deletions = deletions
@@ -1450,7 +1453,14 @@ private func chatListSearchContainerPreparedRecentTransition(
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, filter: filter, key: key, peerSelected: peerSelected, disabledPeerSelected: disabledPeerSelected, peerContextAction: peerContextAction, clearRecentlySearchedPeers: clearRecentlySearchedPeers, deletePeer: deletePeer, animationCache: animationCache, animationRenderer: animationRenderer, openStories: openStories, isChannelsTabExpanded: isChannelsTabExpanded, toggleChannelsTabExpanded: toggleChannelsTabExpanded, openTopAppsInfo: openTopAppsInfo), directionHint: nil) }
     let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, filter: filter, key: key, peerSelected: peerSelected, disabledPeerSelected: disabledPeerSelected, peerContextAction: peerContextAction, clearRecentlySearchedPeers: clearRecentlySearchedPeers, deletePeer: deletePeer, animationCache: animationCache, animationRenderer: animationRenderer, openStories: openStories, isChannelsTabExpanded: isChannelsTabExpanded, toggleChannelsTabExpanded: toggleChannelsTabExpanded, openTopAppsInfo: openTopAppsInfo), directionHint: nil) }
 
-    return ChatListSearchContainerRecentTransition(deletions: deletions, insertions: insertions, updates: updates, isEmpty: isEmpty)
+    return ChatListSearchContainerRecentTransition(pickerRowMatches: { index, id in
+        guard toEntries.indices.contains(index) else { return false }
+        switch toEntries[index] {
+        case .topPeers: return false // Actual horizontal cells load independently from this placeholder.
+        case let .peer(_, peer, _, _, _, _, _, _, _, _, _): return peer.peer.peerId == id
+        case .footer: return false
+        }
+    }, deletions: deletions, insertions: insertions, updates: updates, isEmpty: isEmpty)
 }
 
 public func chatListSearchContainerPreparedTransition(
@@ -1548,6 +1558,22 @@ public enum ChatListSearchContextActionSource {
     case recentApps
     case popularApps
     case search(EngineMessage.Id?)
+}
+
+// Values that determine the data the picker is currently showing, not localized labels.
+private struct PickerSearchInput: Equatable {
+    let query: String?
+    let peer: EnginePeer.Id?
+    let minimumDate: Int32?
+    let maximumDate: Int32?
+    let folder: Int32?
+    let icon: Int64?
+    let scope: TelegramSearchPeersScope
+    init(_ query: String?, _ options: ChatListSearchOptions?, _ scope: TelegramSearchPeersScope) {
+        self.query = query; self.peer = options?.peer?.0
+        self.minimumDate = options?.date?.0; self.maximumDate = options?.date?.1
+        self.folder = options?.folder?.0; self.icon = options?.topicIconFileId; self.scope = scope
+    }
 }
 
 public struct ChatListSearchOptions {
@@ -1784,6 +1810,39 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
     var searchCurrentMessages: [EngineMessage]?
     var currentEntries: [ChatListSearchEntry]?
     private var displayedEntryIds: [AnyHashable] = []
+    private var pickerResultQuery: String?
+    private var pickerProducedRevision: UInt64?
+    private var pickerInput: PickerSearchInput?
+    private var pickerInputRevision: UInt64 = 0
+    private func recordPickerInput(_ input: PickerSearchInput) -> UInt64 {
+        if self.pickerInput != input { self.pickerInput = input; self.pickerInputRevision &+= 1 }
+        return self.pickerInputRevision
+    }
+    private var pickerRecentRow: ((Int, EnginePeer.Id) -> Bool)?
+    func hasPickerRow(_ id: EnginePeer.Id, threadId: Int64?, query: String?) -> Bool {
+        if !self.recentListNode.isHidden {
+            guard (query ?? "").isEmpty, threadId == nil, let matches = self.pickerRecentRow else { return false }
+            return self.recentListNode.visibleItemNodes().contains { node in
+                guard !node.isHidden, let i = node.index else { return false }
+                if let carousel = node as? ChatListRecentPeersListItemNode {
+                    return carousel.hasPickerPaintedPeer(id)
+                }
+                return matches(i,id)
+            }
+        }
+        guard let list = self.listNode, !list.isHidden, self.pickerResultQuery == query, self.pickerProducedRevision == self.pickerInputRevision else { return false }
+        return list.visibleItemNodes().contains { node in
+            guard !node.isHidden, let i = node.index, self.displayedEntryIds.indices.contains(i), let entry = self.displayedEntryIds[i].base as? ChatListSearchEntryStableId else { return false }
+            switch entry {
+            case let .localPeerId(peer), let .globalPeerId(peer): return threadId == nil && peer == id
+            case let .threadId(thread):
+                if case let .forum(parent) = self.location { return parent == id && threadId == thread }
+                return false
+            case let .messageId(message, _): return message.peerId == id && threadId == nil
+            default: return false
+            }
+        }
+    }
 
     private var deletedMessagesDisposable: Disposable?
 
@@ -2255,9 +2314,14 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
         let communityId = self.communityId
 
-        let foundItems: Signal<([ChatListSearchEntry], Bool, String?)?, NoError> = combineLatest(queue: .mainQueue(), searchQuery, self.approvedGlobalPostQueryState.get(), searchOptions, self.searchScopePromise.get(), downloadItems, globalPostSearchStateType, isPremium)
+        let foundItems: Signal<([ChatListSearchEntry], Bool, String?, UInt64?)?, NoError> = combineLatest(queue: .mainQueue(), searchQuery, self.approvedGlobalPostQueryState.get(), searchOptions, self.searchScopePromise.get(), downloadItems, globalPostSearchStateType, isPremium)
+        |> map { [weak self] query, approval, options, scope, downloads, postType, premium in
+            // Issue BEFORE debouncing, so A → B → A cannot resurrect A's old rows.
+            let revision = self?.recordPickerInput(PickerSearchInput(query, options, scope))
+            return (query, approval, options, scope, downloads, postType, premium, revision)
+        }
         |> debounceOnMainThread
-        |> mapToSignal { [weak self] query, approvedGlobalPostQueryState, options, searchScope, downloadItems, _, _ -> Signal<([ChatListSearchEntry], Bool, String?)?, NoError> in
+        |> mapToSignal { [weak self] query, approvedGlobalPostQueryState, options, searchScope, downloadItems, _, _, pickerRevision -> Signal<([ChatListSearchEntry], Bool, String?, UInt64?)?, NoError> in
             if query == nil && (options == nil || options?.withUpdatedFolder(nil).isEmpty == true) && [.chats, .topics, .channels, .apps].contains(key) {
                 let _ = currentRemotePeers.swap(nil)
                 return .single(nil)
@@ -2284,7 +2348,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 }
 
                 return combineLatest(queue: .mainQueue(), presentationDataPromise.get(), selectionPromise.get())
-                |> map { presentationData, selectionState -> ([ChatListSearchEntry], Bool, String?)? in
+                |> map { presentationData, selectionState -> ([ChatListSearchEntry], Bool, String?, UInt64?)? in
                     var entries: [ChatListSearchEntry] = []
                     var existingMessageIds = Set<MessageId>()
 
@@ -2352,7 +2416,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                         entries.append(.message(message, peer, nil, nil, presentationData, 1, selectionState?.contains(message.id), false, .downloaded(timestamp: item.timestamp, index: message.index), (item.resourceId, item.size, false), .recentlyDownloaded, false, nil, false, .everywhere))
                     }
-                    return (entries.sorted(), false, query)
+                    return (entries.sorted(), false, query, pickerRevision)
                 }
             }
 
@@ -3205,7 +3269,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 foundThreads,
                 adsHiddenPromise.get()
             )
-            |> map { accountPeer, foundLocalPeers, foundRemotePeers, foundRemoteMessages, foundPublicMessages, presentationData, searchState, selectionState, resolvedMessage, recentPeers, allAndFoundThreads, adsHidden -> ([ChatListSearchEntry], Bool, String?)? in
+            |> map { accountPeer, foundLocalPeers, foundRemotePeers, foundRemoteMessages, foundPublicMessages, presentationData, searchState, selectionState, resolvedMessage, recentPeers, allAndFoundThreads, adsHidden -> ([ChatListSearchEntry], Bool, String?, UInt64?)? in
                 let isSearching = foundRemotePeers.3 || foundRemoteMessages.1 || foundPublicMessages.1
                 var entries: [ChatListSearchEntry] = []
                 var index = 0
@@ -3680,7 +3744,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     entries.append(.addContact(finalQuery, presentationData.theme, presentationData.strings))
                 }
 
-                return (entries, isSearching, query)
+                return (entries, isSearching, query, pickerRevision)
             }
         }
 
@@ -4053,8 +4117,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         })
 
 
-        self.searchDisposable.set((foundItems |> mapToSignal { items -> Signal<([ChatListSearchEntry], Bool, String?)?, NoError> in
-            guard let (items, isSearching, query) = items else {
+        self.searchDisposable.set((foundItems |> mapToSignal { items -> Signal<([ChatListSearchEntry], Bool, String?, UInt64?)?, NoError> in
+            guard let (items, isSearching, query, pickerRevision) = items else {
                 return .single(nil)
             }
             var storyStatsIds: [EnginePeer.Id] = []
@@ -4112,7 +4176,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     detailsPeerIds.map(TelegramEngine.EngineData.Item.Peer.ParticipantCount.init(id:))
                 )
             )
-            |> map { stats, requiresPremiumForMessaging, presences, participantCounts -> ([ChatListSearchEntry], Bool, String?)? in
+            |> map { stats, requiresPremiumForMessaging, presences, participantCounts -> ([ChatListSearchEntry], Bool, String?, UInt64?)? in
                 var requiresPremiumForMessaging = requiresPremiumForMessaging
                 if !peersFilter.contains(.onlyWriteable) {
                     requiresPremiumForMessaging = [:]
@@ -4146,7 +4210,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         break
                     }
                 }
-                return (mappedItems, isSearching, query)
+                return (mappedItems, isSearching, query, pickerRevision)
             }
         }
         |> deliverOnMainQueue).startStrict(next: { [weak self] foundItems in
@@ -4310,6 +4374,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     }
                     strongSelf.searchScopePromise.set(.everywhere)
                 })
+                transition.pickerResultQuery = currentQuery
+                transition.pickerProducedRevision = foundItems?.3
                 strongSelf.currentEntries = newEntries
                 if strongSelf.key == .downloads {
                     if !firstTime, !"".isEmpty {
@@ -5801,6 +5867,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     return
                 }
 
+                strongSelf.pickerRecentRow = transition.pickerRowMatches
                 if !strongSelf.didSetReady && !strongSelf.recentListNode.isHidden {
                     var ready: Signal<Bool, NoError>?
                     strongSelf.recentListNode.forEachItemNode { node in
@@ -5874,6 +5941,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             self.listNode?.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
                 if let strongSelf = self {
+                    strongSelf.pickerResultQuery = transition.pickerResultQuery
+                    strongSelf.pickerProducedRevision = transition.pickerProducedRevision
                     strongSelf.displayedEntryIds = transition.stableIds
                     if let focusedEntryId, let index = transition.stableIds.firstIndex(of: focusedEntryId), let listNode = strongSelf.listNode {
                         for itemNode in listNode.visibleItemNodes() {

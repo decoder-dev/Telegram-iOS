@@ -2980,6 +2980,7 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             let wasPanning = self.component?.isPanning ?? false
+            self.sendMessageContext.updateContactSendDestination(component)
             self.component = component
             self.state = state
             

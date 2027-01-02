@@ -59,11 +59,35 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
     
     fileprivate var caption: NSAttributedString?
     
-    private let _result = Promise<([ContactListPeer], ContactListAction, Bool, Int32?, NSAttributedString?, ChatSendMessageActionSheetController.SendParameters?)?>()
-    var result: Signal<([ContactListPeer], ContactListAction, Bool, Int32?, NSAttributedString?, ChatSendMessageActionSheetController.SendParameters?)?, NoError> {
-        return self._result.get()
+    private let _result = Promise<ValidatedContactSelection?>()
+    private let contactTransfer = MetaDisposable()
+    private var transferIntent = UUID()
+    private weak var lastResult: DeviceContactPresentationLease?
+    var validatedResult: Signal<ValidatedContactSelection?, NoError> {
+        self._result.get() |> deliverOnMainQueue |> map { item -> ValidatedContactSelection? in
+            guard let item, item.lease.isCurrent else { return nil }
+            return item
+        }
     }
-    
+    var result: Signal<ContactSelectionValue?, NoError> { self.validatedResult |> map { $0?.value } }
+
+    private func beginResult(_ value: ContactSelectionValue, fromSearch: Bool, valid: @escaping () -> Bool) {
+        self.lastResult?.revoke()
+        self.transferIntent = UUID()
+        let intent = self.transferIntent
+        let origin = { [weak self] in self?.transferIntent == intent && valid() }
+        self.contactTransfer.set((self.contactsNode.transfer(value.0, fromSearch: fromSearch, origin: origin) |> deliverOnMainQueue).start(next: { [weak self] proof in
+            let lease = proof.lease
+            guard let self, origin(), lease.isCurrent else { return }
+            guard lease.track(self, hide: { owner in
+                if owner.transferIntent == intent { owner._result.set(.single(nil)) }
+            }, close: { _ in }) else { return }
+            self.lastResult = lease
+            self._result.set(.single(ValidatedContactSelection(value: value, proof: proof)))
+            if self.autoDismiss { self.dismiss() }
+        }))
+    }
+
     private let confirmation: (ContactListPeer) -> Signal<Bool, NoError>
     private let isPeerEnabled: (ContactListPeer) -> Bool
     var dismissed: (() -> Void)?
@@ -76,6 +100,26 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
     
+    private var leasedSurfaces: [(Weak<UIView>, () -> Bool, () -> Void)] = []
+    fileprivate func trackSurface(_ view: UIView, valid: @escaping () -> Bool, dismiss: @escaping () -> Void) {
+        self.leasedSurfaces.removeAll { $0.0.value == nil }
+        self.leasedSurfaces.append((Weak(view), valid, dismiss))
+    }
+
+    fileprivate func retireInvalidSurfaces(force: Bool = false) {
+        let previous = self.leasedSurfaces
+        self.leasedSurfaces.removeAll()
+        var closers: [() -> Void] = []
+        for (ref, valid, dismiss) in previous {
+            guard let view = ref.value else { continue }
+            if !force && valid() { self.leasedSurfaces.append((ref, valid, dismiss)); continue }
+            view.isHidden = true
+            view.accessibilityElementsHidden = true
+            closers.append(dismiss)
+        }
+        for close in closers.reversed() { close() }
+    }
+
     private var isSearching = false
     private var searchContentNode: NavigationBarContentNode?
     
@@ -189,17 +233,21 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
                 return nil
             }
             
+            guard let valid = self.contactsNode.contactListNode.archiveSelectionValidation() else { return nil }
             let selectedPeers = self.contactsNode.contactListNode.selectedPeers
             if selectedPeers.isEmpty {
                 return nil
             }
             
-            return ChatSendContactMessageContextPreview(
+            let preview = ChatSendContactMessageContextPreview(
                 context: self.context,
                 presentationData: self.presentationData,
                 wallpaperBackgroundNode: nil,
                 contactPeers: selectedPeers
             )
+            guard valid() else { return nil }
+            self.trackSurface(preview, valid: valid, dismiss: {})
+            return preview
         }
     }
     
@@ -211,6 +259,7 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         self.createActionDisposable.dispose()
         self.presentationDataDisposable?.dispose()
         self.confirmationDisposable.dispose()
+        self.contactTransfer.dispose()
     }
     
     @objc private func beginSearch() {
@@ -311,6 +360,7 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
     }
     
     @objc func cancelPressed() {
+        self.transferIntent = UUID(); self.contactTransfer.set(nil); self.lastResult?.revoke()
         self._result.set(.single(nil))
         
         self.dismiss()
@@ -333,13 +383,14 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         self._ready.set(self.contactsNode.contactListNode.ready)
         
         self.contactsNode.navigationBar = self.navigationBar
+        self.contactsNode.privacyChanged = { [weak self] in self?.retireInvalidSurfaces() }
         
         self.contactsNode.requestDeactivateSearch = { [weak self] in
             self?.deactivateSearch()
         }
         
         self.contactsNode.requestOpenPeerFromSearch = { [weak self] peer, action in
-            self?.openPeer(peer: peer, action: action, node: nil, gesture: nil)
+            self?.openPeer(peer: peer, action: action, node: nil, gesture: nil, fromSearch: true)
         }
         
         self.contactsNode.contactListNode.activateSearch = { [weak self] in
@@ -347,7 +398,7 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         }
         
         self.contactsNode.contactListNode.openPeer = { [weak self] peer, action, node, gesture in
-            self?.openPeer(peer: peer, action: action, node: node, gesture: gesture)
+            self?.openPeer(peer: peer, action: action, node: node, gesture: gesture, fromSearch: false)
         }
                 
         self.contactsNode.contactListNode.suppressPermissionWarning = { [weak self] in
@@ -382,11 +433,10 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
 
         self.contactsNode.requestMultipleAction = { [weak self] silent, scheduleTime, parameters in
             if let strongSelf = self {
+                guard let valid = strongSelf.contactsNode.contactListNode.archiveSelectionValidation() else { return }
                 let selectedPeers = strongSelf.contactsNode.contactListNode.selectedPeers
-                strongSelf._result.set(.single((selectedPeers, .generic, silent, scheduleTime, strongSelf.caption, parameters)))
-                if strongSelf.autoDismiss {
-                    strongSelf.dismiss()
-                }
+                guard !selectedPeers.isEmpty, valid() else { return }
+                strongSelf.beginResult((selectedPeers, .generic, silent, scheduleTime, strongSelf.caption, parameters), fromSearch: false, valid: valid)
             }
         }
         
@@ -485,7 +535,9 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         }
     }
     
-    private func openPeer(peer: ContactListPeer, action: ContactListAction, node: ASDisplayNode?, gesture: ContextGesture?) {
+    private func openPeer(peer: ContactListPeer, action: ContactListAction, node: ASDisplayNode?, gesture: ContextGesture?, fromSearch: Bool) {
+        guard let valid = self.contactsNode.archiveValidation(for: peer, fromSearch: fromSearch) else { return }
+        self.transferIntent = UUID(); self.contactTransfer.set(nil)
         if case .more = action {
             guard case let .peer(peer, _, _) = peer, let node = node as? ContextReferenceContentNode else {
                 return
@@ -499,7 +551,7 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
             }, iconPosition: .left, action: { [weak self] _, a in
                 a(.default)
               
-                if let self {
+                if let self, valid() {
                     self.sendMessage?(peer)
                 }
             })))
@@ -509,12 +561,13 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
             }, iconPosition: .left, action: { [weak self] _, a in
                 a(.default)
 
-                if let self {
+                if let self, valid() {
                     self.openProfile?(peer)
                 }
             })))
             
             let contextController = makeContextController(presentationData: presentationData, source: .reference(ContactContextReferenceContentSource(controller: self, sourceNode: node)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+            self.trackSurface(contextController.view, valid: valid, dismiss: { [weak contextController] in contextController?.dismiss() })
             self.present(contextController, in: .window(.root))
             return
         }
@@ -522,11 +575,8 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         self.contactsNode.contactListNode.listNode.clearHighlightAnimated(true)
         self.confirmationDisposable.set((self.confirmation(peer) |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             if let strongSelf = self {
-                if value {
-                    strongSelf._result.set(.single(([peer], action, false, nil, nil, nil)))
-                    if strongSelf.autoDismiss {
-                        strongSelf.dismiss()
-                    }
+                if value && valid() {
+                    strongSelf.beginResult(([peer], action, false, nil, nil, nil), fromSearch: fromSearch, valid: valid)
                 }
             }
         }))
@@ -606,15 +656,34 @@ final class ContactsSearchNavigationContentNode: NavigationBarContentNode {
     }
 }
 
-final class ContactsPickerContext: AttachmentMediaPickerContext {
+final class ContactsPickerContext: AttachmentMediaPickerContext, AttachmentSelectionPrivacyContext {
+    var currentVisibleSelectionCount: Int {
+        guard let list = self.controller?.contactsNode.contactListNode, let validate = list.archiveSelectionValidation() else { return 0 }
+        let count = list.selectionState?.selectedPeerIndices.count ?? 0
+        return validate() ? count : 0
+    }
+
+    private var contextRevision = UUID()
+    func captureSelectionValidation() -> (() -> Bool)? {
+        guard let valid = self.controller?.contactsNode.contactListNode.archiveSelectionValidation() else { return nil }
+        let revision = self.contextRevision
+        return { [weak self] in self?.contextRevision == revision && valid() }
+    }
+
+    func retireSelectionContext() {
+        self.contextRevision = UUID()
+        self.controller?.retireInvalidSurfaces(force: true)
+    }
+
+    func trackSelectionSurface(_ view: UIView, valid: @escaping () -> Bool, dismiss: @escaping () -> Void) {
+        self.controller?.trackSurface(view, valid: valid, dismiss: dismiss)
+    }
+
     private weak var controller: ContactSelectionControllerImpl?
     
     var selectionCount: Signal<Int, NoError> {
         if let controller = self.controller {
-            return controller.contactsNode.contactListNode.selectionStateSignal
-            |> map { state in
-                return state?.selectedPeerIndices.count ?? 0
-            }
+            return controller.contactsNode.safeSelectionCount.get()
         } else {
             return .single(0)
         }
@@ -633,8 +702,10 @@ final class ContactsPickerContext: AttachmentMediaPickerContext {
     }
     
     func schedule(parameters: ChatSendMessageActionSheetController.SendParameters?) {
-        self.controller?.presentScheduleTimePicker ({ time, repeatPeriod, silentPosting in
-            self.controller?.contactsNode.requestMultipleAction?(silentPosting, time, parameters)
+        guard let valid = self.captureSelectionValidation() else { return }
+        self.controller?.presentScheduleTimePicker ({ [weak self] time, _, silentPosting in
+            guard valid() else { return }
+            self?.controller?.contactsNode.requestMultipleAction?(silentPosting, time, parameters)
         })
     }
     

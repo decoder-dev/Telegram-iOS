@@ -23,6 +23,7 @@ final class FixtureTable {
   func get(_ k:ValueBoxKey)->PostboxCoding? {read.append(k);return keys[k]}
 }
 final class PostboxImpl {let deviceContactImportInfoTable=FixtureTable()}
+public struct Transaction {let db:PostboxImpl;func getDeviceContactImportInfo(_ key:ValueBoxKey)->PostboxCoding?{db.deviceContactImportInfoTable.get(key)}}
 enum PostboxViewKey {case deviceContactImportIdentifiers(Set<ValueBoxKey>)}
 public protocol TelegramEngineDataItem {associatedtype Result}
 protocol PostboxViewDataItem {associatedtype Result;var key:PostboxViewKey{get};func extract(view:PostboxView)->Result}
@@ -44,6 +45,8 @@ db.deviceContactImportInfoTable.read=[]
 precondition(!view.replay(postbox:db,transaction:.init(changedDeviceContactImportIdentifiers:[key(foreign)])))
 precondition(db.deviceContactImportInfoTable.read.isEmpty)
 db.deviceContactImportInfoTable.keys[key(phone)]=TelegramDeviceContactImportedData.imported(0,0,50)
+precondition(mix()[phone] == .peer(42) && adapter.read(transaction:.init(db:db))[phone] == .peer(50),"actual writer reads new owner even before view replay")
+db.deviceContactImportInfoTable.read=[]
 precondition(view.replay(postbox:db,transaction:.init(changedDeviceContactImportIdentifiers:[key(phone),key(foreign)])))
 precondition(db.deviceContactImportInfoTable.read==[key(phone)] && mix()[phone] == .peer(50))
 db.deviceContactImportInfoTable.keys[key(phone)]=nil

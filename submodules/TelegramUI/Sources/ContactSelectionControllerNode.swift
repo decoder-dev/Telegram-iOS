@@ -60,6 +60,37 @@ final class ContactSelectionControllerNode: ASDisplayNode {
     private let countPanelNode: ContactSelectionCountPanelNode
     
     private var selectionState: ContactListNodeGroupSelectionState?
+    let safeSelectionCount = ValuePromise<Int>(0, ignoreRepeated: true)
+    var privacyChanged: (() -> Void)?
+    func archiveValidation(for contact: ContactListPeer, fromSearch: Bool) -> (() -> Bool)? {
+        if !fromSearch { return self.contactListNode.archiveActionValidation(for: contact) }
+        guard let origin = self.searchContainerNode ?? (self.searchDisplayController?.contentNode as? ContactsSearchContainerNode),
+              let valid = origin.archiveActionValidation(for: contact) else { return nil }
+        return { [weak self, weak origin] in
+            guard let self, let origin, self.searchContainerNode === origin || self.searchDisplayController?.contentNode === origin else { return false }
+            return valid()
+        }
+    }
+
+    func transfer(_ selected: [ContactListPeer], fromSearch: Bool, origin: @escaping () -> Bool) -> Signal<TransferredContactProof, NoError> {
+        if fromSearch {
+            guard let search = self.searchContainerNode ?? (self.searchDisplayController?.contentNode as? ContactsSearchContainerNode) else { return .complete() }
+            return search.archiveTransfer(for: selected, origin: origin)
+        }
+        return self.contactListNode.archiveTransfer(for: selected, origin: origin)
+    }
+
+    private func refreshSelection() {
+        self.privacyChanged?()
+        let state = self.contactListNode.archiveSelectionValidation() == nil ? nil : self.contactListNode.selectionState
+        let count = state?.selectedPeerIndices.count ?? 0
+        self.countPanelNode.isHidden = count == 0
+        self.countPanelNode.accessibilityElementsHidden = count == 0
+        self.countPanelNode.isUserInteractionEnabled = count > 0
+        self.countPanelNode.count = count
+        self.selectionState = state
+        self.safeSelectionCount.set(count)
+    }
     
     var searchContainerNode: ContactsSearchContainerNode?
     
@@ -200,19 +231,9 @@ final class ContactSelectionControllerNode: ASDisplayNode {
         
         self.addSubnode(self.countPanelNode)
         
-        self.contactListNode.selectionStateUpdated = { [weak self] selectionState in
-            if let strongSelf = self {
-                strongSelf.countPanelNode.count = selectionState?.selectedPeerIndices.count ?? 0
-                let previousState = strongSelf.selectionState
-                strongSelf.selectionState = selectionState
-                if previousState?.selectedPeerIndices.isEmpty != strongSelf.selectionState?.selectedPeerIndices.isEmpty {
-                    if let (layout, navigationHeight, actualNavigationHeight) = strongSelf.containerLayout {
-                        strongSelf.containerLayoutUpdated(layout, navigationBarHeight: navigationHeight, actualNavigationBarHeight: actualNavigationHeight, transition: .animated(duration: 0.3, curve: .spring))
-                    }
-                }
-            }
-        }
-        
+        self.contactListNode.archiveSelectionPrivacyChanged = { [weak self] _ in self?.refreshSelection() }
+        self.refreshSelection()
+
         self.contactListNode.authorizationUpdated = { [weak self] authorization in
             guard let self else {
                 return
@@ -228,7 +249,7 @@ final class ContactSelectionControllerNode: ASDisplayNode {
         }
         
         contextActionImpl = { [weak self] peer, node, gesture, _ in
-            if let strongSelf = self, (strongSelf.selectionState?.selectedPeerIndices.isEmpty ?? true) {
+            if let strongSelf = self, strongSelf.contactListNode.archiveSelectionValidation() != nil, (strongSelf.selectionState?.selectedPeerIndices.isEmpty ?? true) {
                 strongSelf.contactListNode.updateSelectionState { state in
                     let peerId = ContactListPeerId.peer(peer.id)
                     let state = state ?? ContactListNodeGroupSelectionState()
@@ -347,6 +368,7 @@ final class ContactSelectionControllerNode: ASDisplayNode {
             categories.insert(.channels)
         }
         
+        weak var issuingSearch: ContactsSearchContainerNode?
         let searchContainerNode = ContactsSearchContainerNode(
             context: self.context,
             glass: self.listStyle == .blocks,
@@ -358,7 +380,7 @@ final class ContactSelectionControllerNode: ASDisplayNode {
             isPeerEnabled: self.isPeerEnabled,
             addContact: nil,
             openPeer: { [weak self] peer, action in
-                if let strongSelf = self {
+                if let strongSelf = self, let origin = issuingSearch, origin === strongSelf.searchContainerNode, origin.archiveActionValidation(for: peer)?() == true {
                     var updated = false
                     strongSelf.contactListNode.updateSelectionState { state -> ContactListNodeGroupSelectionState? in
                         if let state = state {
@@ -398,17 +420,19 @@ final class ContactSelectionControllerNode: ASDisplayNode {
                 }
             },
             openDisabledPeer: { [weak self] peer, reason in
-                guard let self else {
+                guard let self, let origin = issuingSearch, origin === self.searchContainerNode, origin.archiveActionValidation(for: .peer(peer: peer, isGlobal: false, participantCount: nil))?() == true else {
                     return
                 }
                 self.requestOpenDisabledPeerFromSearch?(peer, reason)
             },
             contextAction: nil)
+        issuingSearch = searchContainerNode
         searchContainerNode.cancel = { [weak self] in
             self?.cancelSearch?()
         }
         self.insertSubnode(searchContainerNode, belowSubnode: navigationBar)
         self.searchContainerNode = searchContainerNode
+        searchContainerNode.archivePresentationCoveredChanged = { [weak self] _ in self?.privacyChanged?() }
         self.contactListNode.accessibilityElementsHidden = true
         
         searchContainerNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
@@ -420,10 +444,11 @@ final class ContactSelectionControllerNode: ASDisplayNode {
         guard let searchContainerNode = self.searchContainerNode else {
             return
         }
-        searchContainerNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak searchContainerNode] _ in
-            searchContainerNode?.removeFromSupernode()
-        })
+        searchContainerNode.isHidden = true
+        searchContainerNode.accessibilityElementsHidden = true
+        searchContainerNode.removeFromSupernode()
         self.searchContainerNode = nil
+        self.privacyChanged?()
         self.contactListNode.accessibilityElementsHidden = self.searchDisplayController != nil
     }
     
@@ -442,8 +467,9 @@ final class ContactSelectionControllerNode: ASDisplayNode {
             categories.insert(.channels)
         }
         
+        weak var issuingSearch: ContactsSearchContainerNode?
         self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, contentNode: ContactsSearchContainerNode(context: self.context, updatedPresentationData: (self.presentationData, self.presentationDataPromise.get()), onlyWriteable: false, categories: categories, filters: self.filters, displayCallIcons: self.displayCallIcons, isPeerEnabled: self.isPeerEnabled, addContact: nil, openPeer: { [weak self] peer, action in
-            if let strongSelf = self {
+            if let strongSelf = self, let origin = issuingSearch, origin === strongSelf.searchDisplayController?.contentNode, origin.archiveActionValidation(for: peer)?() == true {
                 var updated = false
                 strongSelf.contactListNode.updateSelectionState { state -> ContactListNodeGroupSelectionState? in
                     if let state = state {
@@ -482,7 +508,7 @@ final class ContactSelectionControllerNode: ASDisplayNode {
                 }
             }
         }, openDisabledPeer: { [weak self] peer, reason in
-            guard let self else {
+            guard let self, let origin = issuingSearch, origin === self.searchDisplayController?.contentNode, origin.archiveActionValidation(for: .peer(peer: peer, isGlobal: false, participantCount: nil))?() == true else {
                 return
             }
             self.requestOpenDisabledPeerFromSearch?(peer, reason)
@@ -492,6 +518,8 @@ final class ContactSelectionControllerNode: ASDisplayNode {
             }
         }, fieldStyle: placeholderNode.fieldStyle)
         
+        issuingSearch = self.searchDisplayController?.contentNode as? ContactsSearchContainerNode
+        issuingSearch?.archivePresentationCoveredChanged = { [weak self] _ in self?.privacyChanged?() }
         self.searchDisplayController?.containerLayoutUpdated(containerLayout, navigationBarHeight: navigationBarHeight, transition: .immediate)
         self.searchDisplayController?.activate(insertSubnode: { [weak self, weak placeholderNode] subnode, isSearchBar in
             if let strongSelf = self, let strongPlaceholderNode = placeholderNode {
@@ -513,8 +541,11 @@ final class ContactSelectionControllerNode: ASDisplayNode {
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode) {
         self.contactListNode.accessibilityElementsHidden = self.searchContainerNode != nil
         if let searchDisplayController = self.searchDisplayController {
+            searchDisplayController.contentNode.isHidden = true
+            searchDisplayController.contentNode.accessibilityElementsHidden = true
             searchDisplayController.deactivate(placeholder: placeholderNode)
             self.searchDisplayController = nil
+            self.privacyChanged?()
         }
     }
     

@@ -134,6 +134,16 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
     init() {
     }
 
+    private var contactSendDestination: ContactSendDestination?
+    func updateContactSendDestination(_ component: StoryItemSetContainerComponent) {
+        guard let previous = self.contactSendDestination else { return }
+        let focused = component.slice.item
+        let id = focused.peerId.map { EngineStoryId(peerId: $0, id: focused.storyItem.id) }
+        if previous.target.accountId != component.context.account.id.int64 || previous.target.peerId != component.slice.effectivePeer.id ||
+           previous.target.storyId != id || previous.target.paidStars != component.slice.additionalPeerData.sendPaidMessageStars {
+            previous.lease.revoke()
+        }
+    }
     deinit {
         self.controllerNavigationDisposable.dispose()
         self.enqueueMediaMessageDisposable.dispose()
@@ -595,34 +605,37 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
         view.updateIsProgressPaused()
     }
 
-    func presentPaidMessageAlertIfNeeded(view: StoryItemSetContainerComponent.View, completion: @escaping () -> Void) {
+    func presentPaidMessageAlertIfNeeded(view: StoryItemSetContainerComponent.View, contactLease: DeviceContactPresentationLease? = nil, count: Int32 = 1, completion: @escaping () -> Void) {
+        guard contactLease?.isCurrent != false else { return }
         guard let component = view.component, let sendPaidMessageStars = component.slice.additionalPeerData.sendPaidMessageStars else {
             completion()
             return
         }
         let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: defaultDarkColorPresentationTheme)
 
+        let destination = component.slice.effectivePeer.id
         let controller = chatMessagePaymentAlertController(
             context: component.context,
             presentationData: presentationData,
             updatedPresentationData: nil,
             peers: [EngineRenderedPeer(peer: component.slice.effectivePeer)],
-            count: 1,
+            count: count,
             amount: sendPaidMessageStars,
             totalAmount: nil,
             hasCheck: false,
             navigationController: component.controller()?.navigationController as? NavigationController,
             completion: { [weak view] _ in
-                guard let view, let component = view.component, let starsContext = component.context.starsContext else {
+                guard contactLease?.isCurrent != false, let view, let component = view.component, (contactLease == nil || component.slice.effectivePeer.id == destination), let starsContext = component.context.starsContext else {
                     return
                 }
                 let peerId = component.slice.effectivePeer.id
-                let totalAmount = sendPaidMessageStars.value
+                let (totalAmount, overflow) = sendPaidMessageStars.value.multipliedReportingOverflow(by: Int64(count))
+                guard count > 0, !overflow else { return }
                 if let currentState = starsContext.currentState, currentState.balance.value < totalAmount {
                     let _ = (component.context.engine.payments.starsTopUpOptions()
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { [weak view] options in
-                        guard let view, let component = view.component, let navigationController = component.controller()?.navigationController as? NavigationController else {
+                        guard contactLease?.isCurrent != false, let view, let component = view.component, (contactLease == nil || component.slice.effectivePeer.id == destination), let navigationController = component.controller()?.navigationController as? NavigationController else {
                             return
                         }
                         let controller = component.context.sharedContext.makeStarsPurchaseScreen(context: component.context, starsContext: starsContext, options: options, purpose: .sendMessage(peerId: peerId, requiredStars: totalAmount), targetPeerId: nil, customTheme: component.theme, completion: { stars in
@@ -630,9 +643,10 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                             let _ = (starsContext.onUpdate
                             |> take(1)
                             |> deliverOnMainQueue).startStandalone(next: {
-                                completion()
+                                if contactLease?.isCurrent != false { completion() }
                             })
                         })
+                        guard contactLease?.ownPushed(controller, navigation: navigationController) != false else { return }
                         navigationController.pushViewController(controller)
                     })
                 } else {
@@ -640,6 +654,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                 }
             }
         )
+        guard contactLease?.ownPresented(controller) != false else { return }
         component.controller()?.present(controller, in: .window(.root))
     }
 
@@ -2052,6 +2067,16 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         })
                         return true
                     case .contact:
+                        self.contactSendDestination?.lease.revoke()
+                        let target = ContactMessageDestination(accountId: component.context.account.id.int64, peerId: peer.id, threadId: nil, storyId: focusedStoryId, paidStars: component.slice.additionalPeerData.sendPaidMessageStars)
+                        let destination = ContactSendDestination(target: target, current: { [weak view] in
+                            guard let live = view?.component, let itemPeer = live.slice.item.peerId else { return false }
+                            return live.context.account.id.int64 == target.accountId && live.slice.effectivePeer.id == target.peerId &&
+                                EngineStoryId(peerId: itemPeer, id: live.slice.item.storyItem.id) == target.storyId &&
+                                live.slice.additionalPeerData.sendPaidMessageStars == target.paidStars
+                        })
+                        guard destination.lease.isCurrent else { return false }
+                        self.contactSendDestination = destination
                         let theme = component.theme
                         let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>) = (component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), component.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) })
                         let contactsController = component.context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(context: component.context, updatedPresentationData: updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always))
@@ -2065,12 +2090,13 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         if let contactsController = contactsController as? AttachmentContainable, let mediaPickerContext = contactsController.mediaPickerContext {
                             completion(contactsController, mediaPickerContext)
                         }
-                        self.controllerNavigationDisposable.set((contactsController.result
-                        |> deliverOnMainQueue).start(next: { [weak self, weak view] peers in
-                            guard let self, let view, let (peers, _, silent, scheduleTime, text, _) = peers else {
+                        self.controllerNavigationDisposable.set((contactsController.validatedResult
+                        |> deliverOnMainQueue).start(next: { [weak self, weak view] selection in
+                            guard let self, let view, let selection = selection?.sending(to: destination), selection.lease.isCurrent else {
                                 return
                             }
 
+                            let (peers, _, silent, scheduleTime, text, _) = selection.value
                             let targetPeer = peer
 
                             var textEnqueueMessage: EnqueueMessage?
@@ -2114,11 +2140,11 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                     }
                                 }
 
-                                self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self] in
-                                    guard let self else {
+                                self.presentPaidMessageAlertIfNeeded(view: view, contactLease: selection.lease, count: Int32(clamping: enqueueMessages.count), completion: { [weak self] in
+                                    guard let self, selection.lease.isCurrent else {
                                         return
                                     }
-                                    self.sendMessages(view: view, peer: peer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime)
+                                    self.sendMessages(view: view, peer: peer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, contactSelection: selection)
                                 })
                             } else if let peer = peers.first {
                                 let dataSignal: Signal<(EnginePeer?, DeviceContactExtendedData?), NoError>
@@ -2128,41 +2154,20 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                         return
                                     }
                                     let contactData = DeviceContactExtendedData(basicData: DeviceContactBasicData(firstName: contact.firstName ?? "", lastName: contact.lastName ?? "", phoneNumbers: [DeviceContactPhoneNumberData(label: "_$!<Mobile>!$_", value: phoneNumber)]), middleName: "", prefix: "", suffix: "", organization: "", jobTitle: "", department: "", emailAddresses: [], urls: [], addresses: [], birthdayDate: nil, socialProfiles: [], instantMessagingProfiles: [], note: "")
-                                    let context = component.context
-                                    dataSignal = (component.context.sharedContext.contactDataManager?.basicData() ?? .single([:]))
-                                    |> take(1)
-                                    |> mapToSignal { basicData -> Signal<(EnginePeer?,  DeviceContactExtendedData?), NoError> in
-                                        var stableId: String?
-                                        let queryPhoneNumber = formatPhoneNumber(context: context, number: phoneNumber)
-                                        outer: for (id, data) in basicData {
-                                            for phoneNumber in data.phoneNumbers {
-                                                if formatPhoneNumber(context: context, number: phoneNumber.value) == queryPhoneNumber {
-                                                    stableId = id
-                                                    break outer
-                                                }
-                                            }
-                                        }
-
-                                        if let stableId = stableId {
-                                            return (context.sharedContext.contactDataManager?.extendedData(stableId: stableId) ?? .single(nil))
-                                            |> take(1)
-                                            |> map { extendedData -> (EnginePeer?,  DeviceContactExtendedData?) in
-                                                return (EnginePeer(contact), extendedData)
-                                            }
-                                        } else {
-                                            return .single((EnginePeer(contact), contactData))
-                                        }
-                                    }
-                                case let .deviceContact(id, _):
+                                    // A Telegram peer does not authorize a different local card with the same number.
+                                    dataSignal = .single((EnginePeer(contact), contactData))
+                                case let .deviceContact(id, expected):
                                     dataSignal = (component.context.sharedContext.contactDataManager?.extendedData(stableId: id) ?? .single(nil))
                                     |> take(1)
+                                    |> deliverOnMainQueue
                                     |> map { extendedData -> (EnginePeer?,  DeviceContactExtendedData?) in
+                                        guard let extendedData, extendedData.basicData == expected, selection.proof.permitsExtendedData(stableId: id, data: extendedData) else { return (nil, nil) }
                                         return (nil, extendedData)
                                     }
                                 }
                                 self.controllerNavigationDisposable.set((dataSignal
                                 |> deliverOnMainQueue).start(next: { [weak self, weak view] peerAndContactData in
-                                    guard let self, let view, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 else {
+                                    guard let self, let view, selection.lease.isCurrent, let contactData = peerAndContactData.1, contactData.basicData.phoneNumbers.count != 0 else {
                                         return
                                     }
                                     if contactData.isPrimitive {
@@ -2174,15 +2179,15 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                         }
                                         enqueueMessages.append(.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: nil, replyToMessageId: nil, replyToStoryId: focusedStoryId, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
 
-                                        self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self] in
-                                            guard let self else {
+                                        self.presentPaidMessageAlertIfNeeded(view: view, contactLease: selection.lease, count: Int32(clamping: enqueueMessages.count), completion: { [weak self] in
+                                            guard let self, selection.lease.isCurrent else {
                                                 return
                                             }
-                                            self.sendMessages(view: view, peer: targetPeer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime)
+                                            self.sendMessages(view: view, peer: targetPeer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, contactSelection: selection)
                                         })
                                     } else {
-                                        let contactController = component.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: component.context), environment: ShareControllerAppEnvironment(sharedContext: component.context.sharedContext), subject: .filter(peer: peerAndContactData.0, contactId: nil, contactData: contactData, completion: { [weak self, weak view] peer, contactData in
-                                            guard let self, let view else {
+                                        let contactController = component.context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: component.context, deviceContactPresentationLease: selection.lease), environment: ShareControllerAppEnvironment(sharedContext: component.context.sharedContext), subject: .filter(peer: peerAndContactData.0, contactId: nil, contactData: contactData, completion: { [weak self, weak view] peer, contactData in
+                                            guard let self, let view, selection.lease.isCurrent else {
                                                 return
                                             }
                                             if contactData.basicData.phoneNumbers.isEmpty {
@@ -2198,15 +2203,16 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                                 }
                                                 enqueueMessages.append(.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: nil, replyToMessageId: nil, replyToStoryId: focusedStoryId, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
 
-                                                self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self] in
-                                                    guard let self else {
+                                                self.presentPaidMessageAlertIfNeeded(view: view, contactLease: selection.lease, count: Int32(clamping: enqueueMessages.count), completion: { [weak self] in
+                                                    guard let self, selection.lease.isCurrent else {
                                                         return
                                                     }
-                                                    self.sendMessages(view: view, peer: targetPeer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime)
+                                                    self.sendMessages(view: view, peer: targetPeer, messages: enqueueMessages, silentPosting: silent, scheduleTime: scheduleTime, contactSelection: selection)
                                                 })
                                             }
                                         }), completed: nil, cancelled: nil)
-                                        component.controller()?.push(contactController)
+                                        guard let nav = component.controller()?.navigationController as? NavigationController, selection.lease.ownPushed(contactController, navigation: nav) else { return }
+                                        nav.pushViewController(contactController, animated: false)
                                     }
                                 }))
                             }
@@ -3110,20 +3116,34 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
         }
     }
 
-    private func sendMessages(view: StoryItemSetContainerComponent.View, peer: EnginePeer, messages: [EnqueueMessage], silentPosting: Bool = false, scheduleTime: Int32? = nil) {
-        guard let component = view.component else {
+    private func sendMessages(view: StoryItemSetContainerComponent.View, peer: EnginePeer, messages: [EnqueueMessage], silentPosting: Bool = false, scheduleTime: Int32? = nil, contactSelection: ValidatedContactSelection? = nil) {
+        guard let component = view.component, contactSelection?.lease.isCurrent != false else {
             return
         }
-        let _ = (enqueueMessages(account: component.context.account, peerId: peer.id, messages: self.transformEnqueueMessages(view: view, messages: messages, silentPosting: silentPosting, scheduleTime: scheduleTime))
+        let admission = contactSelection?.admission.quoting(count: messages.count)
+        if contactSelection != nil && admission == nil { return }
+        var outgoing = self.transformEnqueueMessages(view: view, messages: messages, silentPosting: silentPosting, scheduleTime: scheduleTime)
+        if contactSelection != nil, let quote = component.slice.additionalPeerData.sendPaidMessageStars {
+            outgoing = outgoing.map { $0.withUpdatedAttributes { old in
+                old.filter { !($0 is PaidStarsMessageAttribute) } + [PaidStarsMessageAttribute(stars: quote, postponeSending: false)]
+            } }
+        }
+        let _ = (enqueueMessages(account: component.context.account, peerId: peer.id, messages: outgoing, contactAdmission: admission)
         |> deliverOnMainQueue).start(next: { [weak self, weak view] messageIds in
+            if let contactSelection {
+                guard contactSelection.lease.isCurrent, messageIds.contains(where: { $0 != nil }), view?.component?.slice.effectivePeer.id == peer.id else { return }
+                donateSendMessageIntent(account: component.context.account, sharedContext: component.context.sharedContext, intentContext: .chat, peerIds: [peer.id])
+            }
             Queue.mainQueue().after(0.3) {
-                if let view {
+                if let view, contactSelection?.lease.isCurrent != false, (contactSelection == nil || view.component?.slice.effectivePeer.id == peer.id) {
                     self?.presentMessageSentTooltip(view: view, peer: peer, messageId: messageIds.first.flatMap { $0 }, isScheduled: scheduleTime != nil)
                 }
             }
         })
 
-        donateSendMessageIntent(account: component.context.account, sharedContext: component.context.sharedContext, intentContext: .chat, peerIds: [peer.id])
+        if contactSelection == nil {
+            donateSendMessageIntent(account: component.context.account, sharedContext: component.context.sharedContext, intentContext: .chat, peerIds: [peer.id])
+        }
 
         if let attachmentController = self.attachmentController {
             attachmentController.dismiss(animated: true)

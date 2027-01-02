@@ -147,6 +147,22 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     /// the search controller lays the content out under the field alone.
     public var additionalTopInset: CGFloat = 0.0
 
+    private var pickerInputRevision: UInt64 = 0
+    public var pickerInputInvalidated: (() -> Void)?
+    private func changePickerInput() {
+        self.pickerInputRevision &+= 1
+        self.pickerInputInvalidated?()
+    }
+    public func pickerPaintedRow(_ peer: EnginePeer.Id, threadId: Int64?) -> (() -> Bool)? {
+        let epoch = self.pickerInputRevision
+        guard let pane = self.paneContainerNode.currentPane?.node as? ChatListSearchListPaneNode,
+              pane.hasPickerRow(peer, threadId: threadId, query: self.searchQueryValue) else { return nil }
+        return { [weak self, weak pane] in
+            guard let self, let pane, self.pickerInputRevision == epoch,
+                  self.paneContainerNode.currentPane?.node === pane else { return false }
+            return pane.hasPickerRow(peer, threadId: threadId, query: self.searchQueryValue)
+        }
+    }
     private var searchQueryValue: String?
     private let searchQuery = Promise<String?>(nil)
     private var searchOptionsValue: ChatListSearchOptions?
@@ -707,6 +723,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         if options?.isEmpty ?? true {
             options = nil
         }
+        self.changePickerInput()
         self.searchOptionsValue = options
         self.searchOptions.set(.single(options))
         
@@ -766,6 +783,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             self.paneContainerNode.requestSelectPane(.chats)
         }
         
+        if self.searchQueryValue != searchQuery { self.changePickerInput() }
         self.searchQueryValue = searchQuery
         self.searchQuery.set(.single(searchQuery))
         
@@ -784,6 +802,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             }
             return
         }
+        self.changePickerInput()
         self.selectedFilter = selection
         self.selectedFilterPromise.set(.single(selection))
 

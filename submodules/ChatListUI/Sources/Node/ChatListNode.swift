@@ -1445,6 +1445,44 @@ public final class ChatListNode: ListViewImpl {
 
     private var privacyMaskPrior: (hidden: Bool, accessibilityHidden: Bool, interactionEnabled: Bool)?
 
+    // Reserve only a row in the last committed visual list, not a peer found in a
+    // background model. The picker confirms these displayed/represented IDs against
+    // its live account gate before doing anything, including a deferred lookup.
+    public func pickerPaintedRow(_ peerId: EnginePeer.Id, threadId: Int64?) -> (Set<EnginePeer.Id>, () -> Bool)? {
+        func represented(_ list: ChatListNode) -> Set<EnginePeer.Id>? {
+            guard list.privacyMaskPrior == nil, !list.isHidden, let view = list.chatListView else { return nil }
+            for node in list.visibleItemNodes() where !node.isHidden {
+                guard let index = node.index else { continue }
+                let i = view.filteredEntries.count - 1 - index
+                guard view.filteredEntries.indices.contains(i) else { continue }
+                switch view.filteredEntries[i] {
+                case let .PeerEntry(row):
+                    guard row.peer.peerId == peerId else { continue }
+                    let actualThread: Int64?
+                    if case let .forum(_, _, id, _, _) = row.index { actualThread = id } else { actualThread = nil }
+                    guard actualThread == threadId else { continue }
+                    var ids: Set<EnginePeer.Id> = [peerId]
+                    if let display = row.peer.chatOrMonoforumMainPeer { ids.insert(display.id) }
+                    if let display = row.threadInfo?.threadPeer { ids.insert(display.id) }
+                    if case let .secretChat(secret)? = row.peer.peers[peerId] { ids.insert(secret.regularPeerId) }
+                    return ids
+                case let .ContactEntry(row) where row.peer.id == peerId && threadId == nil: return [peerId]
+                case let .TopPeer(_, top) where top.selectedPeer.id == peerId && threadId == nil:
+                    if case let .channelDirectMessages(channel, _) = top { return [peerId, channel.id] }
+                    return [peerId]
+                default: continue
+                }
+            }
+            return nil
+        }
+        guard let ids = represented(self) else { return nil }
+        let generation = self.requiredProtectionRevision
+        return (ids, { [weak self] in
+            guard let self, self.requiredProtectionRevision == generation, self.privacyMaskPrior == nil else { return false }
+            return represented(self) == ids
+        })
+    }
+
     private func updateProtectionPresentation() {
         let blocked = self.requiredProtectionRevision != nil && self.requiredProtectionRevision != self.appliedProtectionRevision
         if blocked, self.privacyMaskPrior == nil {
