@@ -32,7 +32,7 @@ bash build-system/codemagic-prepare.sh 2>&1 | tee "$out/prepare.log"
 stage=test
 python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
-    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
     --disableProvisioningProfiles \
     --target=//submodules/TelegramUIPreferences:MessageSavingStoreTests \
@@ -53,7 +53,7 @@ PY
 stage=renderer-test
 python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
-    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
     --disableProvisioningProfiles \
     --target=//submodules/TelegramUI/Components/NavigationExpansionTransition:NavigationExpansionTransitionTests \
@@ -72,7 +72,7 @@ PYRENDERER
 stage=photo-contrast-tint-test
 python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
-    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
     --disableProvisioningProfiles \
     --target=//submodules/TelegramUI/Components/NavigationBarComponent:NavigationBarComponentTests \
@@ -91,7 +91,7 @@ PYCONTRAST
 stage=legacy-photo-contrast-test
 python3 -u build-system/Make/Make.py --overrideXcodeVersion \
     --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
-    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    --cacheDir="$cache" --bazelArguments="--test_output=all --cache_test_results=no" \
     test --configurationPath=build-system/sideload-configuration.json \
     --disableProvisioningProfiles \
     --target=//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests \

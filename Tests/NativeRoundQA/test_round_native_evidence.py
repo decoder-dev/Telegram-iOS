@@ -342,7 +342,7 @@ class GitHubProviderTests(unittest.TestCase):
         self.assertIn("github.event.repository.private == false",raw)
         self.assertIn("github.event.repository.visibility == 'public'",raw)
         self.assertIn("runs-on: macos-26",raw)
-        self.assertIn("fail-fast: false",raw);self.assertIn("max-parallel: 2",raw)
+        self.assertIn("fail-fast: false",raw);self.assertIn("max-parallel: 3",raw)
         self.assertIn("timeout-minutes: 320",raw)
         self.assertEqual(runner.GITHUB_BUDGET,300*60);self.assertEqual(runner.BUDGET,105*60)
         self.assertIn("persist-credentials: false",raw)

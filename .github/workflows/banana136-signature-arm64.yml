@@ -15,7 +15,7 @@ jobs:
     if: ${{ github.repository == 'decoder-dev/Telegram-iOS' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix:
         phase: [static, light, dark, signature, archive-containment, gift, round-gallery, saved-profile, signature-unit]
     name: Signature ${{ matrix.phase }}
@@ -24,6 +24,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}
+      BAZEL_DISK_CACHE_MAX_SIZE: 3G
+      BAZEL_REPO_CACHE_MAX_SIZE: 1G
+      BANANA_STRICT_GITHUB_CACHE: '1'
       BANANA_QA_PHASE: ${{ matrix.phase }}
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
@@ -64,7 +67,22 @@ jobs:
           done
           df -h /
           xcodebuild -version | grep -Fx 'Xcode 26.6'
+      - name: Restore shared pinned-toolchain build and dependency cache
+        id: shared-cache
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}
+          restore-keys: |
+            banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-
+      - name: Validate and bound restored cache roots
+        run: python3 build-system/qa/hosted_cache.py restore
       - name: Execute exact independent QA phase
+        id: native
         shell: bash
         run: |
           set -euo pipefail
@@ -85,3 +103,18 @@ jobs:
             artifacts/*-signature-unit.zip.sha256
           if-no-files-found: warn
           retention-days: 1
+      - name: Bound compiled cache before optional save
+        id: save-ready
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' && steps.native.outcome != '' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        run: python3 build-system/qa/hosted_cache.py save
+      - name: Save reusable cache once per exact source/toolchain
+        if: ${{ !cancelled() && steps.save-ready.outcome == 'success' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}

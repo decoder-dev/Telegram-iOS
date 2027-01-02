@@ -16,12 +16,15 @@ jobs:
     timeout-minutes: 320
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
         lane: [mac, playback, camera, media, core]
     env:
       BANANA_NATIVE_RUNNER_LABEL: macos-26
       BANANA_QA_EXPECTED_COMMIT: ${{ github.sha }}
+      BAZEL_DISK_CACHE_MAX_SIZE: 3G
+      BAZEL_REPO_CACHE_MAX_SIZE: 1G
+      BANANA_STRICT_GITHUB_CACHE: '1'
     steps:
       - name: Checkout exact public candidate
         id: checkout
@@ -62,6 +65,20 @@ jobs:
             if [ -d "$app" ] && [ ! -L "$app" ]; then sudo rm -rf -- "$app"; fi
           done
           df -h /
+      - name: Restore shared pinned-toolchain build and dependency cache
+        id: shared-cache
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}
+          restore-keys: |
+            banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-
+      - name: Validate and bound restored cache roots
+        run: python3 build-system/qa/hosted_cache.py restore
       - name: Execute real native XCTest inventory (no native-test caching or retries)
         id: native
         shell: bash
@@ -80,3 +97,18 @@ jobs:
           overwrite: false
           compression-level: 0
           retention-days: 1
+      - name: Bound compiled cache before optional save
+        id: save-ready
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' && steps.native.outcome != '' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        run: python3 build-system/qa/hosted_cache.py save
+      - name: Save reusable cache once per exact source/toolchain
+        if: ${{ !cancelled() && steps.save-ready.outcome == 'success' && steps.shared-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/banana-bazel-qa-actions
+            ~/banana-bazel-qa-repositories
+            ~/banana-libxray-verified
+          key: banana136-arm64-xcode266-17F113-bazel920-v1-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock', 'build-system/codemagic-prepare.sh') }}-${{ github.sha }}

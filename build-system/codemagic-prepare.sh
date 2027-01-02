@@ -65,20 +65,39 @@ save_xray_cache() {
 
 prepare_xray() {
   local dest=third-party/libxray/LibXray.xcframework
-  restore_xray_cache
-  if xray_ready "$dest"; then
-    save_xray_cache
-    return 0
+  if [ "${BANANA_STRICT_GITHUB_CACHE:-}" != 1 ]; then
+    restore_xray_cache
+    if xray_ready "$dest"; then
+      save_xray_cache
+      return 0
+    fi
   fi
 
-  local tmp archive framework slice
+  local tmp archive framework slice cached=""
   tmp="$(mktemp -d)"
   archive="$tmp/libxray-apple-cgo.zip"
-  curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors -o "$archive" \
-    "https://github.com/XTLS/libxray/releases/download/v26.9.9/libxray-apple-cgo.zip" || \
-    curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -H "Accept: application/octet-stream" \
-      -o "$archive" "https://api.github.com/repos/XTLS/libxray/releases/assets/552003020"
+  if [ "${BANANA_STRICT_GITHUB_CACHE:-}" = 1 ]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    cached="$HOME/banana-libxray-verified/libxray-v26.9.9-apple-cgo.zip"
+    mkdir -p "$(dirname "$cached")"
+    if [ -f "$cached" ] && [ ! -L "$cached" ] && echo "84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa  $cached" | shasum -a 256 -c -; then
+      cp "$cached" "$archive"
+    fi
+  fi
+  if [ ! -f "$archive" ]; then
+    curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors -o "$archive" \
+      "https://github.com/XTLS/libxray/releases/download/v26.9.9/libxray-apple-cgo.zip" || \
+      curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -H "Accept: application/octet-stream" \
+        -o "$archive" "https://api.github.com/repos/XTLS/libxray/releases/assets/552003020"
+  fi
   echo "84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa  $archive" | shasum -a 256 -c -
+  if [ -n "$cached" ]; then
+    # Atomic replacement only after pin verification. No unverified expanded framework restoration.
+    cp "$archive" "$cached.tmp"
+    mv -f "$cached.tmp" "$cached"
+    rm -rf -- "$dest"
+  fi
   unzip -q "$archive" -d "$tmp/extracted"
   framework="$(find "$tmp/extracted" -name 'LibXray.xcframework' -type d -print -quit)"
   test -n "$framework"
@@ -91,7 +110,10 @@ prepare_xray() {
   done
   test -d "$dest/ios-arm64"
   test -d "$dest/ios-arm64-simulator" || test -d "$dest/ios-arm64_x86_64-simulator"
-  save_xray_cache
+  if [ "${BANANA_STRICT_GITHUB_CACHE:-}" != 1 ]; then
+    save_xray_cache
+  fi
+  rm -rf -- "$tmp"
 }
 
 # Keep failures visible. A failed prerequisite must never start Bazel.
