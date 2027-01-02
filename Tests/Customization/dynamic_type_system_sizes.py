@@ -46,6 +46,9 @@ assert "func updatePresentationData(presentationData: PresentationData) {\n     
 # is asserted independently by native XCTest.
 fixture = r'''
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 struct PresentationThemeSettings {
     var useSystemFont: Bool

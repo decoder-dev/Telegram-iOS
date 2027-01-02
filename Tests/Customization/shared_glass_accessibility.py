@@ -34,6 +34,9 @@ assert glass.count("if self.alpha < 0.01 {") == 3
 
 fixture = r'''
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum UIUserInterfaceLayoutDirection {
     case leftToRight, rightToLeft
