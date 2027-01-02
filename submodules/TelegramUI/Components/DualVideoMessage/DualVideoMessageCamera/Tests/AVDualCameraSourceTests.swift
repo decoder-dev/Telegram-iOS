@@ -91,7 +91,10 @@ final class AVDualCameraSourceTests: XCTestCase {
     /// A camera that never shows (#86) leaves no trace in the log unless the interruption says why: the session, the
     /// system's reason and how warm the phone is.
     func testAnInterruptionOfTheCamerasSaysWhyAndHowWarmThePhoneIs() {
-        let source = AVDualCameraSource(audio: false, audioSessionHost: HeldAudioSessionHost(), session: CountingSession(), microphoneSession: CountingSession(), permission: { true })
+        let camera = CountingSession()
+        let microphone = CountingSession()
+        let host = HeldAudioSessionHost()
+        let source = AVDualCameraSource(audio: false, audioSessionHost: host, session: camera, microphoneSession: microphone, permission: { true })
         let delegate = CountingDelegate()
         source.delegate = delegate
         NotificationCenter.default.post(name: AVCaptureSession.wasInterruptedNotification, object: source.session, userInfo: [AVCaptureSessionInterruptionReasonKey: NSNumber(value: AVCaptureSession.InterruptionReason.videoDeviceNotAvailableDueToSystemPressure.rawValue)])
@@ -100,6 +103,19 @@ final class AVDualCameraSourceTests: XCTestCase {
         XCTAssertTrue(description.contains("cameras' session interrupted"), description)
         XCTAssertTrue(description.contains("system pressure"), description)
         XCTAssertTrue(description.contains("thermal state"), description)
+        // A future/unknown raw reason remains an interruption, not a resume request.
+        NotificationCenter.default.post(name: AVCaptureSession.wasInterruptedNotification, object: source.session, userInfo: [AVCaptureSessionInterruptionReasonKey: NSNumber(value: Int.max)])
+        XCTAssertEqual(delegate.interruptions, 2)
+        XCTAssertTrue(delegate.descriptions.last?.contains("reason \(Int.max)") == true)
+        if #available(iOS 26.0, *) {
+            NotificationCenter.default.post(name: AVCaptureSession.wasInterruptedNotification, object: source.session, userInfo: [AVCaptureSessionInterruptionReasonKey: NSNumber(value: AVCaptureSession.InterruptionReason.sensitiveContentMitigationActivated.rawValue)])
+            XCTAssertEqual(delegate.interruptions, 3)
+            XCTAssertTrue(delegate.descriptions.last?.contains("sensitive content mitigation activated") == true)
+        }
+        source.sessionQueue.sync {}
+        XCTAssertEqual(camera.startCount, 0)
+        XCTAssertEqual(microphone.startCount, 0)
+        XCTAssertTrue(host.completions.isEmpty)
     }
 
     func testAnInterruptionOfTheMicrophoneSaysItIsTheMicrophones() {

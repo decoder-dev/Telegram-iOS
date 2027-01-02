@@ -134,6 +134,11 @@ public final class AVDualCameraSource: NSObject, DualCameraSource {
         guard let reason = AVCaptureSession.InterruptionReason(rawValue: rawValue) else {
             return "reason \(rawValue)"
         }
+        // This is diagnostic text only. The interruption is still forwarded to the
+        // recording owner; never resume capture in response to a mitigation reason.
+        if #available(iOS 26.0, *), reason == .sensitiveContentMitigationActivated {
+            return "sensitive content mitigation activated"
+        }
         switch reason {
         case .videoDeviceNotAvailableInBackground:
             return "video device not available in background"
@@ -145,7 +150,8 @@ public final class AVDualCameraSource: NSObject, DualCameraSource {
             return "video device not available with multiple foreground apps"
         case .videoDeviceNotAvailableDueToSystemPressure:
             return "video device not available due to system pressure"
-        @unknown default:
+        default:
+            // Preserve the diagnostic for new SDK reasons without changing capture state.
             return "reason \(rawValue)"
         }
     }
