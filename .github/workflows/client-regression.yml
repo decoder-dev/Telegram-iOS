@@ -175,6 +175,13 @@ jobs:
           python3 Tests/ArchiveLock/phone_import.py
           python3 Tests/ArchiveLock/call_effects.py
         if: ${{ !cancelled() }}
+      - name: Contact selection handoff and visible picker privacy
+        run: |
+          python3 Tests/ArchiveLock/contact_parent_chrome.py
+          python3 Tests/ArchiveLock/picker_parent_privacy.py
+          python3 Tests/ArchiveLock/contact_selection_handoff.py
+          python3 Tests/ArchiveLock/contact_hydrated_vcard.py
+        if: ${{ !cancelled() }}
       - name: Share recipient and extension privacy controls
         run: |
           python3 Tests/Upstream13/share_privacy_host.py
@@ -304,6 +311,14 @@ jobs:
       - run: python3 Tests/ArchiveLock/phone_import.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/call_effects.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/contact_parent_chrome.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/picker_parent_privacy.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/contact_selection_handoff.py
+        if: ${{ !cancelled() }}
+      - run: python3 Tests/ArchiveLock/contact_hydrated_vcard.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/ArchiveLock/external_route_policy.py
         if: ${{ !cancelled() }}
