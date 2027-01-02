@@ -623,7 +623,7 @@
     {
       "target": "//submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera:DualVideoMessageCameraTests",
       "path": "submodules/TelegramUI/Components/DualVideoMessage/DualVideoMessageCamera/Tests/AVDualCameraSourceTests.swift",
-      "sha256": "3da6d917c96a2b3b867b43f06b67d765fcb546bc43e3ee7492fcf32b9f51d3fa",
+      "sha256": "079bdba4c11997c6fb2c0144278f03be38890c1a8c2a23c044c48a07af338f76",
       "methods": [
         "AVDualCameraSourceTests/testARuntimeErrorSaysItsError",
         "AVDualCameraSourceTests/testActivationAfterAStopStartsNoMicrophone",

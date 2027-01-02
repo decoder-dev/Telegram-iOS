@@ -21,7 +21,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = Path(__file__).with_name("round_native_inventory.json")
 BAZEL_SHA = "dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6"
-INVENTORY_SHA = "7a345646aab167328347490c9c31d2308131c719840840403eec8952bc0ffa7d"
+INVENTORY_SHA = "d163105474223bb1528209f6eeeb4a65b7abce45bed3f61e4a1ed0931a67a3cd"
 VIDEO_ONLY_SCHEMA_SHA = "fb4223ae82f2c34beea325d1e8120e7b03e71d838f5ccb0c6f5540e7a29fa0df"
 PREFIX = "//submodules/TelegramUI/Components/DualVideoMessage/"
 def dual(name):
