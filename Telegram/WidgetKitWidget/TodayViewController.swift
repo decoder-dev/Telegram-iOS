@@ -150,7 +150,11 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
             let availableReplyColors = currentAvailableColorOptions(transaction: transaction, scope: .replies)
             
             for (peerId, _) in items {
-                guard let peer = transaction.getPeer(EnginePeer.Id(peerId)) else {
+                let id = EnginePeer.Id(peerId)
+                // Widgets may have been configured before the chat was protected.
+                // Omit it before reading any name, avatar, unread count or message.
+                guard !widgetArchiveShouldRedact(transaction: transaction, peerId: id),
+                      let peer = transaction.getPeer(id), !(peer is TelegramSecretChat), !peer.isDeleted else {
                     continue
                 }
                 
@@ -212,18 +216,25 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
     // A widget configured before its account was hidden still names that account's chats: the chat picker leaves hidden
     // accounts out (`WidgetIntentHandler`), but the configuration stays. Their chats are left out here too.
     let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
-    let hiddenAccounts = accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
-    |> take(1)
-    |> map { sharedData -> HiddenAccountsSettings in
-        return sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
+    let visibleAccounts = widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(friendsByAccount.map { $0.0 }))
+
+    let _ = (visibleAccounts
+    |> mapToSignal { visibleAccounts -> Signal<[[ParsedPeer]], NoError> in
+        return combineLatest(friendsByAccount.filter { visibleAccounts.contains($0.0) }.map { $0.1 })
     }
-    
-    let _ = (hiddenAccounts
-    |> mapToSignal { hiddenAccounts -> Signal<[[ParsedPeer]], NoError> in
-        return combineLatest(friendsByAccount.filter { !hiddenAccounts.isHidden($0.0) }.map { $0.1 })
+    |> mapToSignal { allPeers -> Signal<[[ParsedPeer]], NoError> in
+        // Do not return an account that became hidden while a Postbox read was running.
+        return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(allPeers.flatMap { $0.map { $0.accountId } }))
+        |> map { currentVisible in
+            return allPeers.map { peers in peers.filter { currentVisible.contains($0.accountId) } }
+        }
     }).start(next: { allPeers in
         // The account manager has to stay open until its read is done.
         let _ = accountManager
+        if widgetAppIsLocked(rootPath: rootPath) {
+            completion(Timeline(entries: [SimpleEntry(date: entryDate, contents: .locked)], policy: .atEnd))
+            return
+        }
         var orderedPeers: [ParsedPeer] = []
         
         outer: for (accountId, peerId) in itemOrder {
@@ -766,13 +777,27 @@ struct WidgetView: View {
             })
         })
         .padding(0.0)
-        .unredacted()
+        .widgetPrivacy(data: data)
         .widgetBackground(Rectangle().foregroundColor(getBackgroundColor()))
     }
 }
 
 @available(iOSApplicationExtension 14.0, iOS 14.0, *)
 extension View {
+    @ViewBuilder
+    func widgetPrivacy(data: PeersWidgetData) -> some View {
+        switch data {
+        case .peers:
+            if #available(iOSApplicationExtension 15.0, iOS 15.0, *) {
+                self.privacySensitive()
+            } else {
+                self
+            }
+        case .empty, .preview, .locked:
+            self.unredacted()
+        }
+    }
+
     func widgetBackground(_ backgroundView: some View) -> some View {
         if #available(iOSApplicationExtension 17.0, iOS 17.0, *) {
             return containerBackground(for: .widget) {
@@ -880,7 +905,7 @@ struct AvatarsWidgetView: View {
             })
         })
         .padding(EdgeInsets(top: 10.0, leading: 10.0, bottom: 10.0, trailing: 10.0))
-        .unredacted()
+        .widgetPrivacy(data: data)
         .widgetBackground(Rectangle().foregroundColor(getBackgroundColor()))
     }
 }

@@ -9,6 +9,7 @@ import TelegramCore
 /// without racing its own queues.
 final class TestPostbox {
     let basePath: String
+    private let ownsPath: Bool
     private(set) var postbox: Postbox!
 
     /// The extension installs a shared logger before anything else; code under test logs
@@ -20,12 +21,13 @@ final class TestPostbox {
         Logger.setSharedLogger(logger)
     }()
 
-    init(name: String) throws {
+    init(name: String, sharedBasePath: String? = nil, isMainProcess: Bool = true) throws {
         let _ = TestPostbox.installSilentLogger
         // The extension registers TelegramCore's stored types before it opens the account;
         // without this the seeded peers do not decode and every chat renders as absent.
         initializeAccountManagement()
-        self.basePath = NSTemporaryDirectory() + name + "-" + UUID().uuidString
+        self.ownsPath = sharedBasePath == nil
+        self.basePath = sharedBasePath ?? (NSTemporaryDirectory() + name + "-" + UUID().uuidString)
         let encryptionParameters = ValueBoxEncryptionParameters(
             forceEncryptionIfNoSet: false,
             key: ValueBoxEncryptionParameters.Key(data: Data(count: 32))!,
@@ -38,12 +40,12 @@ final class TestPostbox {
             seedConfiguration: telegramPostboxSeedConfiguration,
             encryptionParameters: encryptionParameters,
             timestampForAbsoluteTimeBasedOperations: Int32(Date().timeIntervalSince1970),
-            isMainProcess: true,
+            isMainProcess: isMainProcess,
             isTemporary: true,
             isReadOnly: false,
             useCopy: false,
             useCaches: false,
-            removeDatabaseOnError: true
+            removeDatabaseOnError: self.ownsPath
         ).start(next: { result in
             if case let .postbox(value) = result {
                 postbox = value
@@ -68,7 +70,9 @@ final class TestPostbox {
         disposable.dispose()
         self.transaction { _ in }
         self.postbox = nil
-        let _ = try? FileManager.default.removeItem(atPath: self.basePath)
+        if self.ownsPath {
+            let _ = try? FileManager.default.removeItem(atPath: self.basePath)
+        }
     }
 
     /// Runs `f` as a transaction and waits for it to commit.

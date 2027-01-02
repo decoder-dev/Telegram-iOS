@@ -40,6 +40,33 @@ func usableAccountRecordId(_ record: AccountRecord<TelegramAccountManagerTypes.A
     return record.id
 }
 
+/// Read the current record file afresh: a long-lived extension's AccountManager
+/// can hold an old atomic account snapshot even when another process switched accounts.
+private func siriReadAccountIsCurrent(rootPath: String, accountId: AccountRecordId) -> Bool {
+    guard !isAppLockedFailClosed(rootPath: rootPath),
+          let snapshot = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata"),
+          snapshot.currentId == accountId else {
+        return false
+    }
+    return usableAccountRecordId(snapshot.records.first(where: { $0.id == accountId })) == accountId
+}
+
+/// There is no reveal or unlock workflow in the Siri extension. Read its account
+/// and strict hidden policy immediately before starting or disclosing a read.
+private func siriReadAccountPermitted(accountManager: AccountManager<TelegramAccountManagerTypes>, rootPath: String, accountId: AccountRecordId) -> Signal<Bool, NoError> {
+    return accountManager.transaction { transaction -> Bool in
+        guard siriReadAccountIsCurrent(rootPath: rootPath, accountId: accountId),
+              let (currentId, attributes) = transaction.getCurrent(), currentId == accountId,
+              !attributes.contains(where: { attribute in
+                  if case .loggedOut = attribute { return true }
+                  return false
+              }) else {
+            return false
+        }
+        return storedVisibleAccountIdsForExtension(entry: transaction.getSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings), candidates: [accountId.int64]).contains(accountId.int64)
+    }
+}
+
 /// The first value of `signal`, or nil if it completes without one. The account signal does
 /// exactly that for a logged-out or upgrading record, and every handler waits for its first
 /// value; without this that wait never ended and the intent's completion never ran.
@@ -678,84 +705,116 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     }
     
     public func handle(intent: INSearchForMessagesIntent, completion: @escaping (INSearchForMessagesIntentResponse) -> Void) {
-        if let appGroupUrl = self.appGroupUrl {
-            let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if isAppLockedFailClosed(rootPath: rootPath) {
-                let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchForMessagesIntent.self))
-                let response = INSearchForMessagesIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
-                completion(response)
-                return
-            }
+        guard let rootPath = self.rootPath, let accountManager = self.accountManager,
+              !isAppLockedFailClosed(rootPath: rootPath) else {
+            let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchForMessagesIntent.self))
+            completion(INSearchForMessagesIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity))
+            return
         }
-        
+
         self.actionDisposable.set((self.accountPromise.get()
         |> take(1)
         |> castError(IntentHandlingError.self)
-        |> mapToSignal { account -> Signal<[INMessage], IntentHandlingError> in
-            guard let account = account else {
-                return .fail(.generic)
-            }
-            
-            account.shouldBeServiceTaskMaster.set(.single(.now))
-
-            // The notification extension's poll, not the app's sync: it never resets the account
-            // (`pollUntilDone`).
-            let completion: Signal<Void, NoError> = pollUntilDone({
-                return account.stateManager.standalonePollDifference()
-            })
-            
-            return (completion |> timeout(4.0, queue: Queue.mainQueue(), alternate: .single(Void())))
+        |> mapToSignal { account -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+            guard let account = account else { return .fail(.generic) }
+            return siriReadAccountPermitted(accountManager: accountManager, rootPath: rootPath, accountId: account.id)
             |> castError(IntentHandlingError.self)
-            |> take(1)
-            |> mapToSignal { _ -> Signal<[INMessage], IntentHandlingError> in
-                let scope = messageSearchScope(for: intent)
-                Logger.shared.log("SiriIntents", "INSearchForMessagesIntent notificationIdentifiers: \(intent.notificationIdentifiers ?? []), operator: \(intent.notificationIdentifiersOperator.rawValue), identifiers: \(intent.identifiers ?? []), scope: \(scope)")
+            |> mapToSignal { permitted -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                guard permitted else { return .fail(.generic) }
+                account.shouldBeServiceTaskMaster.set(.single(.now))
+                // The notification extension's poll, not the app's sync: it never resets the account.
+                let polled: Signal<Void, NoError> = pollUntilDone({
+                    return account.stateManager.standalonePollDifference()
+                })
+                return (polled |> timeout(4.0, queue: Queue.mainQueue(), alternate: .single(Void())))
+                |> castError(IntentHandlingError.self)
+                |> take(1)
+                |> mapToSignal { _ -> Signal<Bool, IntentHandlingError> in
+                    // The selected record or its protection can change during the poll.
+                    return siriReadAccountPermitted(accountManager: accountManager, rootPath: rootPath, accountId: account.id)
+                    |> castError(IntentHandlingError.self)
+                }
+                |> mapToSignal { scanPermitted -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                    guard scanPermitted else { return .fail(.generic) }
+                    let scope = messageSearchScope(for: intent)
 
-                let messages: Signal<[INMessage], NoError>
-                switch scope {
-                case let .notifications(requestIdentifiers):
-                    // An announce: only what these notifications stand for. A notification
-                    // this build never recorded yields nothing rather than the unread backlog.
-                    // The link is looked up in the current account only, which is also the
-                    // account a Siri reply would be sent from; a notification of another
-                    // logged-in account therefore resolves to nothing here.
-                    messages = account.postbox.transaction { transaction -> [MessageId] in
-                        return requestIdentifiers.compactMap { requestIdentifier in
-                            return _internal_getNotificationRequestMessageId(transaction: transaction, requestIdentifier: requestIdentifier)
-                        }
-                    }
-                    |> mapToSignal { ids -> Signal<[INMessage], NoError> in
-                        Logger.shared.log("SiriIntents", "INSearchForMessagesIntent resolved \(ids.count) of \(requestIdentifiers.count) notification identifiers: \(ids)")
-                        return getMessages(account: account, ids: ids)
-                    }
-                case let .messages(ids):
-                    messages = getMessages(account: account, ids: ids)
-                case let .unread(excludingNotifications):
-                    if excludingNotifications.isEmpty {
-                        messages = unreadMessages(account: account)
-                    } else {
-                        messages = account.postbox.transaction { transaction -> Set<String> in
-                            return Set(excludingNotifications.compactMap { requestIdentifier in
+                    let messages: Signal<[INMessage], NoError>
+                    let requireUnread: Bool
+                    switch scope {
+                    case let .notifications(requestIdentifiers):
+                        requireUnread = false
+                        // An announce: only what these notifications stand for. A notification
+                        // this build never recorded yields nothing rather than the unread backlog.
+                        // The link is looked up in the current account only, which is also the
+                        // account a Siri reply would be sent from; a notification of another
+                        // logged-in account therefore resolves to nothing here.
+                        messages = account.postbox.transaction { transaction -> [MessageId] in
+                            return requestIdentifiers.compactMap { requestIdentifier in
                                 return _internal_getNotificationRequestMessageId(transaction: transaction, requestIdentifier: requestIdentifier)
-                            }.map(intentMessageIdentifier))
+                            }
                         }
-                        |> mapToSignal { excludedIdentifiers -> Signal<[INMessage], NoError> in
-                            return unreadMessages(account: account)
-                            |> map { messages -> [INMessage] in
-                                return messages.filter { !excludedIdentifiers.contains($0.identifier) }
+                        |> mapToSignal { ids -> Signal<[INMessage], NoError> in
+                            Logger.shared.log("SiriIntents", "INSearchForMessagesIntent resolved \(ids.count) of \(requestIdentifiers.count) notification identifiers")
+                            return getMessages(account: account, ids: ids)
+                        }
+                    case let .messages(ids):
+                        requireUnread = false
+                        messages = getMessages(account: account, ids: ids)
+                    case let .unread(excludingNotifications):
+                        requireUnread = true
+                        if excludingNotifications.isEmpty {
+                            messages = unreadMessages(account: account)
+                        } else {
+                            messages = account.postbox.transaction { transaction -> Set<String> in
+                                return Set(excludingNotifications.compactMap { requestIdentifier in
+                                    return _internal_getNotificationRequestMessageId(transaction: transaction, requestIdentifier: requestIdentifier)
+                                }.map(intentMessageIdentifier))
+                            }
+                            |> mapToSignal { excludedIdentifiers -> Signal<[INMessage], NoError> in
+                                return unreadMessages(account: account)
+                                |> map { messages -> [INMessage] in
+                                    return messages.filter { !excludedIdentifiers.contains($0.identifier) }
+                                }
+                            }
+                        }
+                    }
+                    return messages
+                    |> castError(IntentHandlingError.self)
+                    |> mapToSignal { candidates -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                        return siriReadAccountPermitted(accountManager: accountManager, rootPath: rootPath, accountId: account.id)
+                        |> castError(IntentHandlingError.self)
+                        |> mapToSignal { permitted -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                            guard permitted else { return .fail(.generic) }
+                            // Resolve only these original-scope identifiers against fresh
+                            // peer protection and current message data before publication.
+                            let ids = candidates.compactMap { MessageId(string: $0.identifier) }
+                            return siriMessagesForPublication(postbox: account.postbox, accountPeerId: account.peerId, ids: ids, requireUnread: requireUnread)
+                            |> castError(IntentHandlingError.self)
+                            |> deliverOnMainQueue
+                            |> mapToSignal { currentMessages -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                                // Bracket the final Postbox read with persisted account checks.
+                                // Run this last check after the main-queue handoff; the Siri
+                                // completion below runs without another queue hop.
+                                return siriReadAccountPermitted(accountManager: accountManager, rootPath: rootPath, accountId: account.id)
+                                |> castError(IntentHandlingError.self)
+                                |> mapToSignal { stillPermitted -> Signal<(AccountRecordId, [INMessage]), IntentHandlingError> in
+                                    guard stillPermitted else { return .fail(.generic) }
+                                    return .single((account.id, currentMessages))
+                                }
                             }
                         }
                     }
                 }
-                return messages
-                |> castError(IntentHandlingError.self)
                 |> afterDisposed {
                     account.shouldBeServiceTaskMaster.set(.single(.never))
                 }
             }
-        }
-        |> deliverOnMainQueue).start(next: { messages in
+        }).start(next: { accountId, messages in
             let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchForMessagesIntent.self))
+            guard siriReadAccountIsCurrent(rootPath: rootPath, accountId: accountId) else {
+                completion(INSearchForMessagesIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity))
+                return
+            }
             let response = INSearchForMessagesIntentResponse(code: .success, userActivity: userActivity)
             response.messages = messages
             completion(response)
@@ -765,7 +824,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             completion(response)
         }))
     }
-    
+
     // MARK: - INSetMessageAttributeIntentHandling
     
     public func resolveAttribute(for intent: INSetMessageAttributeIntent, with completion: @escaping (INMessageAttributeResolutionResult) -> Void) {
@@ -943,7 +1002,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     
     @available(iOSApplicationExtension 14.0, iOS 14.0, *)
     func provideFriendsOptionsCollection(for intent: SelectFriendsIntent, searchTerm: String?, with completion: @escaping (INObjectCollection<Friend>?, Error?) -> Void) {
-        guard let rootPath = self.rootPath, let _ = self.accountManager, let encryptionParameters = self.encryptionParameters else {
+        guard let rootPath = self.rootPath, let accountManager = self.accountManager, let encryptionParameters = self.encryptionParameters else {
             completion(nil, nil)
             return
         }
@@ -962,6 +1021,11 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         self.searchDisposable.set((self.allAccounts.get()
         |> castError(Error.self)
         |> take(1)
+        |> mapToSignal { accounts -> Signal<[(AccountRecordId, PeerId, Bool)], Error> in
+            return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(accounts.map { $0.0.int64 }))
+            |> map { visible in accounts.filter { visible.contains($0.0.int64) } }
+            |> castError(Error.self)
+        }
         |> mapToSignal { accounts -> Signal<INObjectCollection<Friend>, Error> in
             var accountResults: [Signal<INObjectSection<Friend>, Error>] = []
             
@@ -981,7 +1045,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                     if let searchTerm = searchTerm {
                         if !searchTerm.isEmpty {
                             for renderedPeer in transaction.searchPeers(query: searchTerm, predicate: nil) {
-                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !archiveNotificationShouldRedact(transaction: transaction, peerId: peer.id) {
+                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !widgetArchiveShouldRedact(transaction: transaction, peerId: peer.id) {
                                     peers.append(peer)
                                 }
                             }
@@ -992,7 +1056,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                         }
                     } else {
                         for renderedPeer in transaction.getTopChatListEntries(groupId: .root, count: 50) {
-                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !widgetArchiveShouldRedact(transaction: transaction, peerId: peer.id) {
                                 peers.append(peer)
                             }
                         }
@@ -1009,18 +1073,31 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             }
             
             return combineLatest(accountResults)
-            |> map { accountResults -> INObjectCollection<Friend> in
-                let filteredSections = accountResults.filter { section in
-                    return !section.items.isEmpty
+            |> mapToSignal { accountResults -> Signal<INObjectCollection<Friend>, Error> in
+                // A persisted account may be hidden while the Postbox read is in flight.
+                // Keep account ownership attached to each result until this fresh gate.
+                return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(accounts.map { $0.0.int64 }))
+                |> map { currentVisible in
+                    let filteredSections = zip(accounts, accountResults).compactMap { account, section -> INObjectSection<Friend>? in
+                        guard currentVisible.contains(account.0.int64), !section.items.isEmpty else {
+                            return nil
+                        }
+                        return section
+                    }
+                    if filteredSections.count == 1 {
+                        return INObjectCollection<Friend>(items: filteredSections[0].items)
+                    } else {
+                        return INObjectCollection<Friend>(sections: filteredSections)
+                    }
                 }
-                if filteredSections.count == 1 {
-                    return INObjectCollection<Friend>(items: filteredSections[0].items)
-                } else {
-                    return INObjectCollection<Friend>(sections: filteredSections)
-                }
+                |> castError(Error.self)
             }
         }).start(next: { result in
-            completion(result, nil)
+            if isAppLockedFailClosed(rootPath: rootPath) {
+                completion(nil, nil)
+            } else {
+                completion(result, nil)
+            }
         }, error: { error in
             completion(nil, error)
         }))
@@ -1105,7 +1182,7 @@ private final class WidgetIntentHandler {
     
     @available(iOSApplicationExtension 14.0, iOS 14.0, *)
     func provideFriendsOptionsCollection(searchTerm: String?, with completion: @escaping (INObjectCollection<Friend>?, Error?) -> Void) {
-        guard let rootPath = self.rootPath, let encryptionParameters = self.encryptionParameters else {
+        guard let rootPath = self.rootPath, let accountManager = self.accountManager, let encryptionParameters = self.encryptionParameters else {
             completion(nil, nil)
             return
         }
@@ -1125,6 +1202,11 @@ private final class WidgetIntentHandler {
         self.searchDisposable.set((self.allAccounts.get()
         |> castError(Error.self)
         |> take(1)
+        |> mapToSignal { accounts -> Signal<[(AccountRecordId, PeerId, Bool)], Error> in
+            return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(accounts.map { $0.0.int64 }))
+            |> map { visible in accounts.filter { visible.contains($0.0.int64) } }
+            |> castError(Error.self)
+        }
         |> mapToSignal { accounts -> Signal<INObjectCollection<Friend>, Error> in
             var accountResults: [Signal<INObjectSection<Friend>, Error>] = []
             
@@ -1144,7 +1226,7 @@ private final class WidgetIntentHandler {
                     if let searchTerm = searchTerm {
                         if !searchTerm.isEmpty {
                             for renderedPeer in transaction.searchPeers(query: searchTerm, predicate: nil) {
-                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !archiveNotificationShouldRedact(transaction: transaction, peerId: peer.id) {
+                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !widgetArchiveShouldRedact(transaction: transaction, peerId: peer.id) {
                                     peers.append(peer)
                                 }
                             }
@@ -1155,7 +1237,7 @@ private final class WidgetIntentHandler {
                         }
                     } else {
                         for renderedPeer in transaction.getTopChatListEntries(groupId: .root, count: 50) {
-                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !widgetArchiveShouldRedact(transaction: transaction, peerId: peer.id) {
                                 peers.append(peer)
                             }
                         }
@@ -1172,18 +1254,31 @@ private final class WidgetIntentHandler {
             }
             
             return combineLatest(accountResults)
-            |> map { accountResults -> INObjectCollection<Friend> in
-                let filteredSections = accountResults.filter { section in
-                    return !section.items.isEmpty
+            |> mapToSignal { accountResults -> Signal<INObjectCollection<Friend>, Error> in
+                // A persisted account may be hidden while the Postbox read is in flight.
+                // Keep account ownership attached to each result until this fresh gate.
+                return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(accounts.map { $0.0.int64 }))
+                |> map { currentVisible in
+                    let filteredSections = zip(accounts, accountResults).compactMap { account, section -> INObjectSection<Friend>? in
+                        guard currentVisible.contains(account.0.int64), !section.items.isEmpty else {
+                            return nil
+                        }
+                        return section
+                    }
+                    if filteredSections.count == 1 {
+                        return INObjectCollection<Friend>(items: filteredSections[0].items)
+                    } else {
+                        return INObjectCollection<Friend>(sections: filteredSections)
+                    }
                 }
-                if filteredSections.count == 1 {
-                    return INObjectCollection<Friend>(items: filteredSections[0].items)
-                } else {
-                    return INObjectCollection<Friend>(sections: filteredSections)
-                }
+                |> castError(Error.self)
             }
         }).start(next: { result in
-            completion(result, nil)
+            if isAppLockedFailClosed(rootPath: rootPath) {
+                completion(nil, nil)
+            } else {
+                completion(result, nil)
+            }
         }, error: { error in
             completion(nil, error)
         }))
@@ -1191,7 +1286,7 @@ private final class WidgetIntentHandler {
     
     @available(iOSApplicationExtension 14.0, iOS 14.0, *)
     func defaultFriends() -> [Friend]? {
-        guard let rootPath = self.rootPath, let encryptionParameters = self.encryptionParameters else {
+        guard let rootPath = self.rootPath, let accountManager = self.accountManager, let encryptionParameters = self.encryptionParameters else {
             return []
         }
         
@@ -1205,18 +1300,21 @@ private final class WidgetIntentHandler {
         let _ = ((self.allAccounts.get()
         |> castError(Error.self)
         |> take(1)
+        |> mapToSignal { accounts -> Signal<[(AccountRecordId, PeerId, Bool)], Error> in
+            return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(accounts.map { $0.0.int64 }))
+            |> map { visible in accounts.filter { visible.contains($0.0.int64) } }
+            |> castError(Error.self)
+        }
         |> mapToSignal { accounts -> Signal<[Friend], Error> in
+            let activeAccounts = accounts.filter { $0.2 }
             var accountResults: [Signal<[Friend], Error>] = []
-            
-            for (accountId, accountPeerId, isActive) in accounts {
-                if !isActive {
-                    continue
-                }
+
+            for (accountId, accountPeerId, _) in activeAccounts {
                 accountResults.append(accountTransaction(rootPath: rootPath, id: accountId, encryptionParameters: encryptionParameters, isReadOnly: true, useCopy: false, transaction: { postbox, transaction -> [Friend] in
                     var peers: [Peer] = []
                     
                     for id in _internal_getRecentPeers(transaction: transaction) {
-                        if let peer = transaction.getPeer(id), !(peer is TelegramSecretChat), !peer.isDeleted {
+                        if !widgetArchiveShouldRedact(transaction: transaction, peerId: id), let peer = transaction.getPeer(id), !(peer is TelegramSecretChat), !peer.isDeleted {
                             peers.append(peer)
                         }
                         if peers.count >= 8 {
@@ -1235,12 +1333,16 @@ private final class WidgetIntentHandler {
             }
             
             return combineLatest(accountResults)
-            |> map { accountResults -> [Friend] in
-                var combinedResult: [Friend] = []
-                for result in accountResults {
-                    combinedResult.append(contentsOf: result)
+            |> mapToSignal { accountResults -> Signal<[Friend], Error> in
+                return widgetVisibleAccountIds(accountManager: accountManager, candidates: Set(activeAccounts.map { $0.0.int64 }))
+                |> map { currentVisible -> [Friend] in
+                    var combinedResult: [Friend] = []
+                    for (account, result) in zip(activeAccounts, accountResults) where currentVisible.contains(account.0.int64) {
+                        combinedResult.append(contentsOf: result)
+                    }
+                    return combinedResult
                 }
-                return combinedResult
+                |> castError(Error.self)
             }
         }).start(next: { result in
             resultItems = result
@@ -1250,7 +1352,10 @@ private final class WidgetIntentHandler {
         }))
         
         semaphore.wait()
-        
+
+        if isAppLockedFailClosed(rootPath: rootPath) {
+            return []
+        }
         if resultItems.count > 8 {
             resultItems = Array(resultItems.dropLast(resultItems.count - 8))
         }

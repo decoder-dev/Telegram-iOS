@@ -4,6 +4,7 @@ import Intents
 import SwiftSignalKit
 import Postbox
 import TelegramCore
+import TelegramUIPreferences
 @testable import IntentsExtensionLib
 
 /// "Read my messages" without any filter: the unread scan over the chat list, run against a
@@ -25,6 +26,7 @@ final class UnreadMessagesScanTests: XCTestCase {
         // A fresh store carries the seed configuration's chat-list hole until the first
         // chat-list fetch replaces it; the chat list is not readable beneath that hole.
         self.transaction { transaction in
+            transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 1, peerId: self.me.id, state: nil, invalidatedChannels: []))
             if let hole = telegramPostboxSeedConfiguration.initializeChatListWithHole.topLevel {
                 transaction.replaceChatListHole(groupId: .root, index: hole.index, hole: nil)
             }
@@ -172,6 +174,123 @@ final class UnreadMessagesScanTests: XCTestCase {
 
         XCTAssertEqual(messages.map { $0.content }, ["call mum"], self.storeState([self.me]))
         XCTAssertNil(messages.first?.groupName)
+    }
+
+    private func putProtection(_ settings: ChatArchiveSettings) {
+        self.transaction { transaction in
+            transaction.setPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, value: PreferencesEntry(settings))
+        }
+    }
+
+    func testProtectedRootAndSavedAreExcludedBeforeHistoryAndReadAloud() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "synthetic private")], readUpTo: 0)
+        self.seed(chat: self.bob, author: self.bob, messages: [(20, "synthetic visible")], readUpTo: 0)
+        self.seed(chat: self.me, peers: [], messages: [
+            self.stored(30, in: self.me, from: self.me, text: "synthetic private reminder", timestamp: 1_700_000_001, flags: [.WasScheduled, .CountedAsIncoming])
+        ], readUpTo: 0, unread: 1)
+        let candidates: Set<PeerId> = [self.alice.id, self.bob.id, self.me.id]
+        XCTAssertEqual(self.store.first(siriUnreadAllowedPeerIds(postbox: self.postbox, accountPeerId: self.me.id, candidates: candidates)), candidates)
+        XCTAssertEqual(self.scan().count, 3)
+        var settings = ChatArchiveSettings.default
+        settings.isPasswordConfigured = true
+        settings.locksArchive = false
+        settings.locksSavedMessages = true
+        settings.individuallyLockedPeers = [self.alice.id]
+        self.putProtection(settings)
+        XCTAssertEqual(self.store.first(siriUnreadAllowedPeerIds(postbox: self.postbox, accountPeerId: self.me.id, candidates: candidates)), [self.bob.id])
+        // The exact scan must not even construct a protected peer's history view.
+        let requested = Atomic<Set<PeerId>>(value: [])
+        let postbox = self.postbox
+        let scan = unreadMessages(views: UnreadMessagesViews(
+            postbox: postbox,
+            accountPeerId: self.me.id,
+            chatList: postbox.tailChatListView(groupId: .root, count: 20, summaryComponents: ChatListEntrySummaryComponents()) |> take(1) |> map { $0.0 },
+            history: { peerId, fixedCombinedReadStates in
+                let _ = requested.modify { $0.union([peerId]) }
+                return postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: 10, fixedCombinedReadStates: fixedCombinedReadStates, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: .combinedLocation) |> take(1) |> map { $0.0 }
+            }
+        ))
+        XCTAssertEqual(self.store.first(scan)?.map { $0.content }, ["synthetic visible"])
+        XCTAssertEqual(requested.with { $0 }, [self.bob.id])
+        let ids = [MessageId(peerId: self.alice.id, namespace: Namespaces.Message.Cloud, id: 10),
+                   MessageId(peerId: self.me.id, namespace: Namespaces.Message.Cloud, id: 30)]
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: false)), [])
+    }
+
+    func testFinalPublicationReauthorizesAfterPeerLockedDuringScan() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "synthetic initially visible")], readUpTo: 0)
+        let ids = [MessageId(peerId: self.alice.id, namespace: Namespaces.Message.Cloud, id: 10)]
+        let allowed = self.store.first(siriUnreadAllowedPeerIds(postbox: self.postbox, accountPeerId: self.me.id, candidates: [self.alice.id]))
+        XCTAssertEqual(allowed, [self.alice.id])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: true))?.map { $0.content }, ["synthetic initially visible"])
+        var settings = ChatArchiveSettings.default
+        settings.isPasswordConfigured = true
+        settings.locksArchive = false
+        settings.locksSavedMessages = false
+        settings.individuallyLockedPeers = [self.alice.id]
+        self.putProtection(settings)
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: true)), [])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: false)), [])
+        self.putProtection(.default)
+        self.transaction { transaction in
+            transaction.updateCurrentPeerNotificationSettings([self.alice.id: TelegramPeerNotificationSettings.defaultSettings.withUpdatedMuteState(.muted(until: Int32.max))])
+        }
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: true)), [])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: false))?.count, 1)
+        self.transaction { transaction in
+            transaction.updateCurrentPeerNotificationSettings([self.alice.id: TelegramPeerNotificationSettings.defaultSettings])
+        }
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: true))?.count, 1)
+        self.transaction { transaction in
+            transaction.resetIncomingReadStates([self.alice.id: [Namespaces.Message.Cloud: .idBased(maxIncomingReadId: 10, maxOutgoingReadId: 0, maxKnownId: 10, count: 0, markedUnread: false)]])
+        }
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: true)), [])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: false))?.count, 1)
+    }
+
+    func testMalformedProtectionAndWrongAccountFailClosed() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "synthetic private")], readUpTo: 0)
+        let ids = [MessageId(peerId: self.alice.id, namespace: Namespaces.Message.Cloud, id: 10)]
+        XCTAssertEqual(self.store.first(siriUnreadAllowedPeerIds(postbox: self.postbox, accountPeerId: self.bob.id, candidates: [self.alice.id])), [])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.bob.id, ids: ids, requireUnread: false)), [])
+        XCTAssertEqual(self.scan().count, 1)
+        struct WrongSchema: Encodable {
+            let testMarker: Int32 = 1
+        }
+        self.transaction { transaction in
+            transaction.setPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, value: PreferencesEntry(WrongSchema()))
+        }
+        XCTAssertEqual(self.store.first(siriUnreadAllowedPeerIds(postbox: self.postbox, accountPeerId: self.me.id, candidates: [self.alice.id])), [])
+        XCTAssertEqual(self.scan(), [])
+        XCTAssertEqual(self.store.first(siriMessagesForPublication(postbox: self.postbox, accountPeerId: self.me.id, ids: ids, requireUnread: false)), [])
+    }
+
+    func testExternalProtectionWriteInvalidatesCachedExtensionPreferences() throws {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "synthetic external-change fixture")], readUpTo: 0)
+        // Two independently opened SQLite connections to the same disposable
+        // account. The reader remains live as an extension across owner writes.
+        let reader = try TestPostbox(name: "unread-cross-store", sharedBasePath: self.store.basePath, isMainProcess: false)
+        defer { reader.close() }
+        let id = MessageId(peerId: self.alice.id, namespace: Namespaces.Message.Cloud, id: 10)
+        func assertVisible(_ visible: Bool, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(reader.first(siriUnreadAllowedPeerIds(postbox: reader.postbox, accountPeerId: self.me.id, candidates: [self.alice.id])), visible ? [self.alice.id] : [], file: file, line: line)
+            XCTAssertEqual(reader.first(siriMessagesForPublication(postbox: reader.postbox, accountPeerId: self.me.id, ids: [id], requireUnread: true))?.count, visible ? 1 : 0, file: file, line: line)
+            XCTAssertEqual(reader.transaction { widgetArchiveShouldRedact(transaction: $0, peerId: self.alice.id) }, !visible, file: file, line: line)
+        }
+        assertVisible(true) // caches the absent policy
+        var settings = ChatArchiveSettings.default
+        settings.isPasswordConfigured = true
+        settings.locksArchive = false
+        settings.locksSavedMessages = false
+        settings.individuallyLockedPeers = [self.alice.id]
+        self.putProtection(settings) // owner commits while extension is alive
+        assertVisible(false)
+        self.transaction { transaction in
+            transaction.setPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings, value: nil)
+        }
+        assertVisible(true) // invalidates the cached protected hit too
+        self.putProtection(settings)
+        assertVisible(false)
     }
 
     /// The store as the scan would see it, for failure messages.

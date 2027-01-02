@@ -1116,3 +1116,43 @@ public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id>
     }
     return peerIds
 }
+
+/// Widget timelines and system widget configuration outlive the app's unlock session.
+/// Consult the persisted account's protection in the actual metadata transaction;
+/// an unreadable existing policy is not an unlocked/default policy.
+public func widgetArchiveShouldRedact(transaction: Transaction, peerId: EnginePeer.Id) -> Bool {
+    guard transaction.getState() is AuthorizedAccountState else {
+        return true
+    }
+    if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings),
+       entry.get(ChatArchiveSettings.self) == nil {
+        return true
+    }
+    // Includes individual peers, Saved Messages and actual Archive membership.
+    // Never use the main app's session-unlocked exception from an extension.
+    return archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+}
+
+/// A missing record is a fresh installation. A present record can authorize export
+/// only when both persisted ID arrays are well-formed and unambiguous. Bound work
+/// for malformed stores independently of account count (the product supports far fewer).
+public func storedVisibleAccountIdsForExtension(entry: PreferencesEntry?, candidates: Set<Int64>) -> Set<Int64> {
+    guard let entry else { return candidates }
+    guard let fields = entry.strictInt64ArrayFields(named: ["hidden", "owners"], maximumCount: 4096),
+          let hiddenIds = fields["hidden"], let owners = fields["owners"], hiddenIds.count == owners.count else {
+        return []
+    }
+    let hidden = Set(hiddenIds)
+    guard hidden.count == hiddenIds.count, hidden.isDisjoint(with: owners) else { return [] }
+    return candidates.subtracting(hidden)
+}
+
+/// A fresh persisted visible-account read for a single widget operation. Old
+/// configured account IDs and cached chooser account lists cannot authorize
+/// export after an account was hidden; malformed settings omit every candidate.
+public func widgetVisibleAccountIds(accountManager: AccountManager<TelegramAccountManagerTypes>, candidates: Set<Int64>) -> Signal<Set<Int64>, NoError> {
+    return accountManager.transaction { transaction in
+        return storedVisibleAccountIdsForExtension(entry: transaction.getSharedData(ApplicationSpecificSharedDataKeys.hiddenAccountsSettings), candidates: candidates)
+    }
+    |> take(1)
+}

@@ -1600,6 +1600,7 @@ swift_library(
         ":IntentsExtensionLib",
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/AvatarPlaceholderColors",
         "//submodules/AvatarPlaceholderColors:AvatarPlaceholderColorsTestSupport",

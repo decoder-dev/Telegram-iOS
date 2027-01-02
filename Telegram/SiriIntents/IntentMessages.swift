@@ -29,20 +29,57 @@ func intentMessageIsReadable(_ message: Message, accountPeerId: PeerId) -> Bool 
     return message.id.peerId == accountPeerId && message.flags.contains(.WasScheduled)
 }
 
+/// A live account's authorized Postbox state and its persisted protection, not
+/// a presentation/session unlock, decide whether a peer can be read by Siri.
+private func siriReadPeerPermitted(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId) -> Bool {
+    guard let state = transaction.getState() as? AuthorizedAccountState, state.peerId == accountPeerId,
+          unreadMessagesIncludePeer(peerId) else {
+        return false
+    }
+    if let entry = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings),
+       entry.get(ChatArchiveSettings.self) == nil {
+        return false
+    }
+    return !archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+}
+
+/// Do not construct a protected peer's history view or trigger its hole fill.
+func siriUnreadAllowedPeerIds(postbox: Postbox, accountPeerId: PeerId, candidates: Set<PeerId>) -> Signal<Set<PeerId>, NoError> {
+    return postbox.transaction { transaction in
+        return Set(candidates.filter {
+            siriReadPeerPermitted(transaction: transaction, accountPeerId: accountPeerId, peerId: $0)
+        })
+    }
+}
+
+/// Resolve current data only after checking current policy in the same transaction.
+/// A peer may become protected, read, deleted or edited while Siri waits on history.
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
-func getMessages(account: Account, ids: [MessageId]) -> Signal<[INMessage], NoError> {
-    return account.postbox.transaction { transaction -> [INMessage] in
+func siriMessagesForPublication(postbox: Postbox, accountPeerId: PeerId, ids: [MessageId], requireUnread: Bool) -> Signal<[INMessage], NoError> {
+    return postbox.transaction { transaction -> [INMessage] in
         var messages: [INMessage] = []
-        for id in ids {
-            // Chats in a password-locked Archive stay out of Siri, as in contact resolution.
-            if archiveNotificationShouldRedact(transaction: transaction, peerId: id.peerId) {
+        var seen = Set<MessageId>()
+        for id in ids where seen.insert(id).inserted {
+            guard siriReadPeerPermitted(transaction: transaction, accountPeerId: accountPeerId, peerId: id.peerId),
+                  let telegramMessage = transaction.getMessage(id),
+                  intentMessageIsReadable(telegramMessage, accountPeerId: accountPeerId) else {
                 continue
             }
-            guard let telegramMessage = transaction.getMessage(id) else {
-                continue
-            }
-            if !intentMessageIsReadable(telegramMessage, accountPeerId: account.peerId) {
-                continue
+            if requireUnread {
+                guard transaction.getPeerChatListIndex(id.peerId)?.0 == .root,
+                      let state = transaction.getCombinedPeerReadState(id.peerId), state.count != 0,
+                      state.states.contains(where: { $0.0 == id.namespace }),
+                      !state.isIncomingMessageIndexRead(telegramMessage.index),
+                      let peer = transaction.getPeer(id.peerId) else {
+                    continue
+                }
+                // Reapply the actual chat-list mute policy. A chat muted during
+                // the scan must not be spoken in the unfiltered unread response.
+                let notificationsPeerId = peer.notificationSettingsPeerId ?? peer.id
+                guard let notificationPeer = transaction.getPeer(notificationsPeerId),
+                      !resolvedIsRemovedFromTotalUnreadCount(globalSettings: transaction.getGlobalNotificationSettings(), peer: notificationPeer, peerSettings: transaction.getPeerNotificationSettings(id: notificationsPeerId)) else {
+                    continue
+                }
             }
             if let message = messageWithTelegramMessage(telegramMessage) {
                 messages.append(message)
@@ -50,6 +87,11 @@ func getMessages(account: Account, ids: [MessageId]) -> Signal<[INMessage], NoEr
         }
         return messages.sorted { $0.dateSent!.compare($1.dateSent!) == .orderedDescending }
     }
+}
+
+@available(iOSApplicationExtension 10.0, iOS 10.0, *)
+func getMessages(account: Account, ids: [MessageId]) -> Signal<[INMessage], NoError> {
+    return siriMessagesForPublication(postbox: account.postbox, accountPeerId: account.peerId, ids: ids, requireUnread: false)
 }
 
 /// Which chats "read my messages" looks at: private chats, groups and channels. Secret chats
@@ -103,6 +145,7 @@ func firstSettledValue<T>(_ signal: Signal<T, NoError>, isSettled: @escaping (T)
 
 /// The views the unread scan reads: the main chat list, and one chat's newest messages.
 struct UnreadMessagesViews {
+    var postbox: Postbox
     var accountPeerId: PeerId
     var chatList: Signal<ChatListView, NoError>
     var history: (PeerId, MessageHistoryViewReadState?) -> Signal<MessageHistoryView, NoError>
@@ -118,6 +161,7 @@ private let unreadMessagesSettleTimeout: Double = 3.0
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
 func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
+        postbox: account.postbox,
         accountPeerId: account.peerId,
         chatList: firstSettledValue(account.viewTracker.tailChatListView(groupId: .root, count: 20) |> map { $0.0 }, isSettled: { view in
             return !view.entries.contains(where: { entry in
@@ -137,6 +181,7 @@ func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
 func unreadMessages(postbox: Postbox, accountPeerId: PeerId) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
+        postbox: postbox,
         accountPeerId: accountPeerId,
         chatList: postbox.tailChatListView(groupId: .root, count: 20, summaryComponents: ChatListEntrySummaryComponents()) |> take(1) |> map { $0.0 },
         history: { peerId, fixedCombinedReadStates in
@@ -150,77 +195,48 @@ func unreadMessages(views: UnreadMessagesViews) -> Signal<[INMessage], NoError> 
     return views.chatList
     |> take(1)
     |> mapToSignal { view -> Signal<[INMessage], NoError> in
-        var signals: [Signal<[INMessage], NoError>] = []
-        // What the scan decided about each chat, for the extension's log: this is the only
-        // way to see why "read my messages" came back empty on a device.
-        var considered: [String] = []
+        var candidates: [(PeerId, CombinedPeerReadState)] = []
         var holes = 0
+        var excluded = 0
         for entry in view.entries {
             guard case let .MessageEntry(entryData) = entry else {
                 holes += 1
                 continue
             }
-            let index = entryData.index
-            let peerId = index.messageIndex.id.peerId
-            let readState = entryData.readState
-            let isMuted = entryData.isRemovedFromTotalUnreadCount
-            
-            if !unreadMessagesIncludePeer(peerId) {
-                considered.append("\(peerId): excluded namespace")
+            let peerId = entryData.index.messageIndex.id.peerId
+            guard unreadMessagesIncludePeer(peerId), !entryData.isRemovedFromTotalUnreadCount,
+                  let readState = entryData.readState, readState.state.count != 0 else {
+                excluded += 1
                 continue
             }
-            
-            var hasUnread = false
-            var fixedCombinedReadStates: MessageHistoryViewReadState?
-            if let readState = readState {
-                hasUnread = readState.state.count != 0
-                fixedCombinedReadStates = .peer([peerId: readState.state])
-            }
-            
-            guard !isMuted, hasUnread else {
-                considered.append("\(peerId): \(isMuted ? "muted" : "no unread") (readState: \(readState.map { "\($0.state)" } ?? "nil"))")
-                continue
-            }
-            considered.append("\(peerId): scanning")
-            
-            signals.append(views.history(peerId, fixedCombinedReadStates)
-            |> take(1)
-            |> map { view -> [INMessage] in
-                var messages: [INMessage] = []
-                var unreadEntries = 0
-                var unconvertible = 0
-                for entry in view.entries {
-                    if !intentMessageIsReadable(entry.message, accountPeerId: views.accountPeerId) {
-                        continue
-                    }
-                    var isRead = true
-                    if let readState = readState {
-                        isRead = readState.state.isIncomingMessageIndexRead(entry.message.index)
-                    }
-                    
-                    if !isRead {
-                        unreadEntries += 1
-                        if let message = messageWithTelegramMessage(entry.message) {
-                            messages.append(message)
-                        } else {
-                            unconvertible += 1
-                        }
-                    }
-                }
-                Logger.shared.log("SiriIntents", "unreadMessages \(peerId): history entries: \(view.entries.count), isLoading: \(view.isLoading), holeLater: \(view.holeLater), unread: \(unreadEntries), unconvertible: \(unconvertible), read state: \(readState.map { "\($0.state)" } ?? "nil")")
-                return messages
-            })
+            candidates.append((peerId, readState.state))
         }
-        Logger.shared.log("SiriIntents", "unreadMessages chat list: \(view.entries.count) entries, \(holes) holes; \(considered.joined(separator: "; "))")
-        
-        if signals.isEmpty {
-            return .single([])
-        } else {
+        return siriUnreadAllowedPeerIds(postbox: views.postbox, accountPeerId: views.accountPeerId, candidates: Set(candidates.map { $0.0 }))
+        |> mapToSignal { allowed -> Signal<[INMessage], NoError> in
+            var signals: [Signal<[MessageId], NoError>] = []
+            for (peerId, readState) in candidates where allowed.contains(peerId) {
+                signals.append(views.history(peerId, .peer([peerId: readState]))
+                |> take(1)
+                |> map { view -> [MessageId] in
+                    // Keep only IDs from the settled history. Do not convert a stale
+                    // message body, sender, or group name to an OS Intents object.
+                    let ids = view.entries.compactMap { entry -> MessageId? in
+                        guard intentMessageIsReadable(entry.message, accountPeerId: views.accountPeerId),
+                              !readState.isIncomingMessageIndexRead(entry.message.index) else {
+                            return nil
+                        }
+                        return entry.message.id
+                    }
+                    Logger.shared.log("SiriIntents", "unreadMessages history entries: \(view.entries.count), loading: \(view.isLoading), holeLater: \(view.holeLater), unread candidates: \(ids.count)")
+                    return ids
+                })
+            }
+            // Metadata-only diagnostics: no peer/message IDs, bodies, or read-marker values.
+            Logger.shared.log("SiriIntents", "unreadMessages chat list: \(view.entries.count) entries, \(holes) holes, \(excluded) ineligible, \(candidates.count - signals.count) protected/unavailable, \(signals.count) scanned")
+            guard !signals.isEmpty else { return .single([]) }
             return combineLatest(signals)
-            |> map { results -> [INMessage] in
-                let messages = results.flatMap { $0 }.sorted { $0.dateSent!.compare($1.dateSent!) == .orderedDescending }
-                Logger.shared.log("SiriIntents", "unreadMessages result: \(messages.count) messages")
-                return messages
+            |> mapToSignal { results -> Signal<[INMessage], NoError> in
+                return siriMessagesForPublication(postbox: views.postbox, accountPeerId: views.accountPeerId, ids: results.flatMap { $0 }, requireUnread: true)
             }
         }
     }

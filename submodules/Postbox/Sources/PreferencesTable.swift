@@ -55,7 +55,15 @@ final class PreferencesTable: Table {
     }
     
     override func clearMemoryCache() {
+        // Postbox calls this after detecting another process's committed
+        // transaction. Both cached entries and cached misses must be invalidated.
+        // Ordinary transactions keep their cache and pending writes are preserved.
         assert(self.updatedEntryKeys.isEmpty)
+        if self.updatedEntryKeys.isEmpty {
+            self.cachedEntries.removeAll()
+        } else {
+            self.cachedEntries = self.cachedEntries.filter { self.updatedEntryKeys.contains($0.key) }
+        }
     }
     
     override func beforeCommit() {

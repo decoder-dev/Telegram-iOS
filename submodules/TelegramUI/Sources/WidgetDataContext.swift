@@ -74,6 +74,16 @@ private final class WidgetReloadManager {
         }
     }
     
+    /// Newly-protected configured peers should not wait for the ordinary 25-minute
+    /// background throttle. WidgetKit still owns its reload budget and old snapshots.
+    func requestPrivacyReload() {
+        self.isReloadRequested = true
+        if !self.inForeground {
+            self.lastBackgroundReload = CFAbsoluteTimeGetCurrent()
+        }
+        self.performReloadIfNeeded()
+    }
+
     private func performReloadIfNeeded() {
         if !self.isReloadRequested {
             return
@@ -90,8 +100,19 @@ private final class WidgetReloadManager {
     }
 }
 
+private struct WidgetPeerAddress: Hashable {
+    let accountId: AccountRecordId
+    let peerId: EnginePeer.Id
+}
+
+private struct WidgetReloadProjection: Equatable {
+    let peers: [WidgetDataPeer]
+    let restricted: Set<WidgetPeerAddress>
+}
+
 final class WidgetDataContext {
     private let reloadManager: WidgetReloadManager
+    private var previousRestrictedPeers = Set<WidgetPeerAddress>()
     
     private var disposable: Disposable?
     private var widgetPresentationDataDisposable: Disposable?
@@ -182,8 +203,9 @@ final class WidgetDataContext {
                 return true
             })
         )
-        |> mapToSignal { peerIdsByAccount, accounts -> Signal<[WidgetDataPeer], NoError> in
-            var accountSignals: [Signal<[WidgetDataPeer], NoError>] = []
+        |> mapToSignal { peerIdsByAccount, accounts -> Signal<WidgetReloadProjection, NoError> in
+            var accountSignals: [Signal<WidgetReloadProjection, NoError>] = []
+            var unavailablePeers = Set<WidgetPeerAddress>()
             
             for (accountId, peerIds) in peerIdsByAccount {
                 var accountValue: Account?
@@ -194,6 +216,9 @@ final class WidgetDataContext {
                     }
                 }
                 guard let account = accountValue else {
+                    // The caller supplies visible accounts only. A hidden/logged-out or
+                    // otherwise unavailable account must invalidate configured peers too.
+                    unavailablePeers.formUnion(peerIds.map { WidgetPeerAddress(accountId: accountId, peerId: $0) })
                     continue
                 }
                 if peerIds.isEmpty {
@@ -207,11 +232,18 @@ final class WidgetDataContext {
                     TelegramEngine(account: account).data.subscribe(
                         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
                     ),
-                    TelegramEngine(account: account).messages.chatList(group: .archive, count: 100)
+                    // Observe exact configured peer membership, including deep Archive rows
+                    // that never appear in an arbitrary first-100 archive window.
+                    TelegramEngine(account: account).data.subscribe(EngineDataMap(
+                        peerIds.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)
+                    ))
                 )
-                |> mapToSignal { topMessages, _, _ -> Signal<[WidgetDataPeer], NoError> in
-                    return account.postbox.transaction { transaction -> [WidgetDataPeer] in
-                        let locked = archiveLockedPeerIds(transaction: transaction)
+                |> mapToSignal { topMessages, _, _ -> Signal<WidgetReloadProjection, NoError> in
+                    return account.postbox.transaction { transaction -> WidgetReloadProjection in
+                        // Include protection of all configured peers even if they have
+                        // no top message (the real widget can still show their names).
+                        let locked = Set(peerIds.filter { widgetArchiveShouldRedact(transaction: transaction, peerId: $0) })
+                        let restricted = Set(locked.map { WidgetPeerAddress(accountId: accountId, peerId: $0) })
                         var result: [WidgetDataPeer] = []
                         for (peerId, message) in topMessages {
                             if locked.contains(peerId) {
@@ -250,34 +282,48 @@ final class WidgetDataContext {
                         result.sort(by: { lhs, rhs in
                             return lhs.id < rhs.id
                         })
-                        return result
+                        return WidgetReloadProjection(peers: result, restricted: restricted)
                     }
                 })
             }
-            
+
+            let unavailable = unavailablePeers
             return combineLatest(queue: queue, accountSignals)
-            |> map { lists -> [WidgetDataPeer] in
+            |> map { lists -> WidgetReloadProjection in
                 var result: [WidgetDataPeer] = []
+                var restricted = unavailable
                 for list in lists {
-                    result.append(contentsOf: list)
+                    result.append(contentsOf: list.peers)
+                    restricted.formUnion(list.restricted)
                 }
                 result.sort(by: { lhs, rhs in
                     return lhs.id < rhs.id
                 })
-                return result
+                return WidgetReloadProjection(peers: result, restricted: restricted)
             }
         }
         |> distinctUntilChanged
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            self?.reloadManager.requestReload()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] projection in
+            guard let self else { return }
+            let newlyRestricted = !projection.restricted.subtracting(self.previousRestrictedPeers).isEmpty
+            self.previousRestrictedPeers = projection.restricted
+            if newlyRestricted {
+                self.reloadManager.requestPrivacyReload()
+            } else {
+                self.reloadManager.requestReload()
+            }
         })
-        
+
         self.appLockDisposable = (appLockContext.isCurrentlyLocked
         |> distinctUntilChanged
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            self?.reloadManager.requestReload()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] locked in
+            if locked {
+                self?.reloadManager.requestPrivacyReload()
+            } else {
+                self?.reloadManager.requestReload()
+            }
         })
-        
+
         self.widgetPresentationDataDisposable = (presentationData
         |> map { presentationData -> WidgetPresentationData in
             return WidgetPresentationData(

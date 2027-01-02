@@ -1382,10 +1382,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             |> map { activeAccounts, hiddenSettings -> [AccountContext] in
                 return activeAccounts.accounts.map { $0.1 }.filter { !hiddenSettings.isHidden($0.account.id.int64) }
             }
-            self.widgetDataContext = WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: visibleAccountContexts
-            |> map { contexts in
-                return contexts.map { $0.account }
-            }, presentationData: self.presentationData, appLockContext: self.appLockContext as! AppLockContextImpl)
+            // WidgetKit retains system snapshots independently of the app. Observe the
+            // raw persisted policy, not the compatibility-decoded visible account list:
+            // a newly malformed record must invalidate already-configured widget peers.
+            let widgetAccounts = combineLatest(self.activeAccountContexts, accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]))
+            |> map { activeAccounts, sharedData -> [Account] in
+                let accounts = activeAccounts.accounts.map { $0.1.account }
+                let candidates = Set(accounts.map { $0.id.int64 })
+                let visible = storedVisibleAccountIdsForExtension(entry: sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings], candidates: candidates)
+                return accounts.filter { visible.contains($0.id.int64) }
+            }
+            self.widgetDataContext = WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: widgetAccounts, presentationData: self.presentationData, appLockContext: self.appLockContext as! AppLockContextImpl)
             
             let enableSpotlight = accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.intentsSettings]))
             |> map { sharedData -> Bool in
