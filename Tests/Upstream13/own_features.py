@@ -761,6 +761,20 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
                          'let accepted = commit(output,', 'if !accepted {', 'preview.attach(to: host, asset: asset)'):
             self.assertIn(required, action)
         self.assertLess(action.index('guard let host else { return true }'), action.index('BananaRoundVideoPreview('))
+        # Both authorization callbacks are preserved by the picker (including its child album
+        # picker), and the live shape callback is passed into the explicit preview.
+        configure = picker.split('public func configureRoundVideo(', 1)[1].split('public var openCamera:', 1)[0]
+        for required in ('canSend: @escaping () -> Bool', 'canChooseShape: @escaping () -> Bool = { false }',
+                         'self.roundVideoCanChooseShape = canChooseShape', 'self.roundVideoCanSend = canSend',
+                         'self.roundVideoCommit = commit'):
+            self.assertIn(required, configure)
+        self.assertIn('mediaPicker.configureRoundVideo(canSend: canSend, canChooseShape: strongSelf.roundVideoCanChooseShape, commit: commit)', picker)
+        self.assertIn('BananaRoundVideoPreview(presentationData: self.presentationData, canChooseShape: controller.roundVideoCanChooseShape,', action)
+        preview_commit = action.split('}, commit: { [weak self, weak host] output in', 1)[1]
+        self.assertIn('self.isActiveRoundVideoPreview(host: host)', preview_commit)
+        self.assertIn('self.roundVideoAction(id: id, host: nil), let commit = controller.roundVideoCommit else { return false }', preview_commit)
+        self.assertLess(preview_commit.index('self.roundVideoAction(id: id, host: nil)'), preview_commit.index('let accepted = commit(output,'))
+        self.assertRegex(preview_commit, r'if !accepted \{\s*controller.completed = false\s*controller.isDismissing = false')
         self.assertIn('self.roundVideoAccountIsCurrent = value.primary == accountId', picker)
         self.assertIn('self.roundVideoPreview?.cancelFromGallery()', picker)
 
@@ -786,6 +800,16 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
                          'if let result, self.commit(result)', 'self.committed = true'):
             self.assertIn(required, send)
         self.assertEqual(preview.count('self.commit(result)'), 1)
+        # Non-circle output requires both wire/native proof and the supplied live account
+        # entitlement; revalidate it before starting export and again after export, before commit.
+        self.assertIn('self.canChooseShape = { BananaGalleryShapeSanitizer.nativeExportVerified && TelegramMediaVideoDisplayMetadata.supportsOutgoingShapes && canChooseShape() }', preview)
+        shape_guard = 'guard selectedShape == .circle || self.canChooseShape() else {'
+        self.assertEqual(send.count(shape_guard), 2)
+        self.assertLess(send.index(shape_guard), send.index('session.exportAsynchronously'))
+        self.assertLess(send.index('guard self.validate() else {'), send.rindex(shape_guard))
+        self.assertLess(send.rindex(shape_guard), send.index('self.commit(result)'))
+        self.assertIn('guard BananaGalleryShapeSanitizer.install(shape: selectedShape, on: composition) else {', send)
+        self.assertIn('if selectedShape == .circle || (events != nil && thumbnail != nil) {', send)
         self.assertEqual(send.count('session.exportAsynchronously'), 1)
         self.assertLess(send.index('self.isExplicitSendTargetVisible(in: host), self.validate()'), send.index('session.exportAsynchronously'))
         self.assertLess(send.index('guard self.validate() else {'), send.index('self.commit(result)'))
@@ -804,13 +828,47 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
                          'state.interfaceState.replyMessageSubject == reply, state.currentSendAsPeerId == sendAs',
                          'peer.id.namespace != Namespaces.Peer.SecretChat',
                          'channel.hasBannedPermission(.banSendInstantVideos) == nil',
-                         'controller.configureRoundVideo(canSend: canSend, commit:',
                          'guard let self, canSend(), output.duration > 0, output.duration <= 60',
                          'output.dimensions.width == output.dimensions.height, output.size > 0',
                          'fromTempPath: output.path', 'let media = output.media(resource: resource, previewRepresentations: previews)',
                          'mediaReference: .standalone(media: media)', 'isFile: false',
                          'self.enqueuePreparedMediaMessages(.single([prepared]), count: 1'):
             self.assertIn(required, binding)
+        # The new shape entitlement is a separate callback, not a replacement for canSend.
+        # Check the precise binding and closure bodies (upstream live config + actual Premium,
+        # purchase restriction, no dual camera, and only an open shapes entitlement).
+        configure_shape = 'controller.configureRoundVideo(canSend: canSend, canChooseShape: { [weak self] in'
+        commit_boundary = '}, commit: { [weak self] output, completion in'
+        self.assertEqual(binding.count('controller.configureRoundVideo('), 1)
+        self.assertIn(configure_shape, binding)
+        ordinary, shape_and_commit = binding.split(configure_shape, 1)
+        self.assertNotIn('DualVideoMessageAvailability.isRecordingEnabled', ordinary)
+        self.assertNotIn('self.context.isPremium,', ordinary)
+        self.assertIn('let canSend: () -> Bool = { [weak self] in', ordinary)
+        self.assertIn(commit_boundary, shape_and_commit)
+        shape_policy, commit = shape_and_commit.split(commit_boundary, 1)
+        shape_policy = ''.join(re.sub(r'//[^\n]*', '', shape_policy).split())
+        expected_policy = '''
+            guard let self, canSend(), DualVideoMessageAvailability.isRecordingEnabled(context: self.context) else { return false }
+            let configuration = self.context.currentAppConfiguration.with { $0 }
+            return DualVideoMessageFeatures.resolve(
+                killswitchValue: configuration.data?[DualVideoMessageFeatures.killswitchKey],
+                isPremium: self.context.isPremium,
+                isPurchaseBlocked: PremiumConfiguration.with(appConfiguration: configuration).isPremiumDisabled,
+                isDualSupported: false
+            ).shapes == .open
+        '''
+        self.assertEqual(shape_policy, ''.join(expected_policy.split()))
+        # These existing commit requirements must occur INSIDE the actual send callback,
+        # not just somewhere nearby in the attachment controller.
+        for required in ('guard let self, canSend(), output.duration > 0, output.duration <= 60',
+                         'output.dimensions.width == output.dimensions.height, output.size > 0 else { return false }',
+                         'fromTempPath: output.path', 'let media = output.media(resource: resource, previewRepresentations: previews)',
+                         'mediaReference: .standalone(media: media)', 'isFile: false',
+                         'self.enqueuePreparedMediaMessages(.single([prepared]), count: 1'):
+            self.assertIn(required, commit)
+        self.assertLess(commit.index('guard let self, canSend()'), commit.index('fromTempPath: output.path'))
+        self.assertLess(commit.index('fromTempPath: output.path'), commit.index('self.enqueuePreparedMediaMessages('))
         self.assertEqual(binding.count('enqueuePreparedMediaMessages('), 1)
         self.assertLess(binding.index('fromTempPath: output.path'), binding.index('self.enqueuePreparedMediaMessages('))
         recording = read('submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift')
