@@ -10,7 +10,7 @@ on:
         description: macOS runner for regression fixtures
         type: choice
         options: [xcode-27, macos-26, macos-26-intel, macos-15]
-        default: xcode-27
+        default: macos-26-intel
       parse_only:
         description: Scan all changed Swift files for syntax errors
         type: boolean
@@ -157,8 +157,9 @@ jobs:
 
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.parse_only && !inputs.portable_only) }}
-    # Push: self-hosted xcode-27 (M4). Hosted macos-26 ARM is capacity-starved.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
+    # Host-only regression: Intel acquired a runner when xcode-27 and macos-26
+    # could not. The separate native simulator workflows still require ARM64.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
