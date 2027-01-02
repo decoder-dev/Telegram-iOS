@@ -176,6 +176,9 @@ final class StoryItemContentComponent: Component {
         private let imageView: StoryItemImageView
         private let overlaysView: StoryItemOverlaysView
         private var videoNode: UniversalVideoNode?
+        private let liveCallPolicyWait = MetaDisposable()
+        private var waitingForLiveCallPolicy = false
+        private var rejectedLiveCallId: Int64?
         private(set) var mediaStreamCall: PresentationGroupCallImpl?
         // Donutgram: in ghost mode a live story is joined only once the viewer agrees.
         private var bananaLiveStreamJoinConfirmed: Bool = false
@@ -312,6 +315,7 @@ final class StoryItemContentComponent: Component {
             self.currentProgressTimer?.invalidate()
             self.videoProgressDisposable?.dispose()
             self.currentFetchPriority?.disposable.dispose()
+            self.liveCallPolicyWait.dispose()
             self.liveCallStateDisposable?.dispose()
             self.liveCallStatsDisposable?.dispose()
         }
@@ -470,6 +474,31 @@ final class StoryItemContentComponent: Component {
                 if let current = self.mediaStreamCall {
                     mediaStreamCall = current
                 } else {
+                    guard let manager = component.context.sharedContext.callManager, self.rejectedLiveCallId != liveStream.call.id else { return }
+                    if !manager.callProxyPolicyHasLoaded {
+                        if !self.waitingForLiveCallPolicy {
+                            self.waitingForLiveCallPolicy = true
+                            let requestedPeer = component.peer.id
+                            let requestedStory = component.item.id
+                            let context = component.context
+                            // This passive viewer must not replace a pending explicit call intent.
+                            self.liveCallPolicyWait.set((manager.callProxyPolicyReady
+                            |> timeout(5.0, queue: .mainQueue(), alternate: .single(false))
+                            |> deliverOnMainQueue).start(next: { [weak self, weak manager, weak context] ready in
+                                guard let self else { return }
+                                self.waitingForLiveCallPolicy = false
+                                guard ready, let manager, let context, self.component?.context === context,
+                                      self.component?.peer.id == requestedPeer, self.component?.item.id == requestedStory,
+                                      self.progressMode.isCentral else { return }
+                                manager.performWithReadyCallPolicy(context: context) { [weak self] _ in
+                                    guard let self, self.component?.peer.id == requestedPeer,
+                                          self.component?.item.id == requestedStory, self.progressMode.isCentral else { return }
+                                    self.initializeVideoIfReady(update: true)
+                                }
+                            }))
+                        }
+                        return
+                    }
                     let initialCall = EngineGroupCallDescription(
                         id: liveStream.call.id,
                         accessHash: liveStream.call.accessHash,
@@ -479,7 +508,7 @@ final class StoryItemContentComponent: Component {
                         isStream: true
                     )
                     let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 })
-                    mediaStreamCall = PresentationGroupCallImpl(
+                    guard let created = PresentationGroupCallImpl(
                         accountContext: component.context,
                         audioSession: component.context.sharedContext.mediaManager.audioSession,
                         callKitIntegration: nil,
@@ -509,7 +538,11 @@ final class StoryItemContentComponent: Component {
                         sharedAudioContext: nil,
                         unmuteByDefault: false,
                         isRtmpStream: liveStream.kind == .rtmp
-                    )
+                    ) else {
+                        self.rejectedLiveCallId = liveStream.call.id
+                        return
+                    }
+                    mediaStreamCall = created
                     self.mediaStreamCall = mediaStreamCall
                     
                     if update && !self.isUpdating {
@@ -521,6 +554,7 @@ final class StoryItemContentComponent: Component {
         
         override func setProgressMode(mode: StoryContentItem.ProgressMode, isCentral: Bool) {
             if self.progressMode.mode != mode || self.progressMode.isCentral != isCentral {
+                if !isCentral { self.rejectedLiveCallId = nil }
                 self.progressMode = (mode, isCentral)
                 self.updateProgressMode(update: true)
                 

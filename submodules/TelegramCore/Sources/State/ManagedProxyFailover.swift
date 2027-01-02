@@ -298,13 +298,12 @@ private final class ProxyFailoverContext {
         self.lastRotateAt = now
         let _ = updateProxySettingsInteractively(accountManager: self.accountManager, { current in
             var current = current
-            if current.servers.contains(best) {
-                current.activeServer = best
-                current.enabled = true
-                if !best.connection.isWebProxy, case .mtp = best.connection {
-                    current.useForCalls = false
-                }
-            }
+            // A completed probe must neither revive a disabled proxy nor replace a
+            // newer selection, and moving to MTProxy must never clear call privacy.
+            let eligible = current.manualRotationEligibleServers
+            guard current.enabled, current.autoRotateProxies, !current.autoFetchPublicMtProxy,
+                  current.activeServer == active, eligible.contains(active), eligible.contains(best) else { return current }
+            current.activeServer = best
             return current
         }).start()
     }

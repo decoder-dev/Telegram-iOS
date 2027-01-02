@@ -24,6 +24,138 @@ final class CallSetupDiagnosticsTests: XCTestCase {
             audioControlAvailable: available, sharedAudioContext: true, outgoing: true)
     }
 
+    func testExternalReplacementBindsExactObservedSetAndExcludesOnlyOwnUUID() {
+        let old = UUID()
+        let newer = UUID()
+        let own = UUID()
+        let consent = ExternalCallConsentIdentity(hasManagedCall: false, activeSystemCalls: [old])
+        XCTAssertTrue(consent.matches(activeSystemCalls: [old]))
+        XCTAssertTrue(consent.matches(activeSystemCalls: [old, own], ownSystemCall: own))
+        XCTAssertFalse(consent.matches(activeSystemCalls: [newer, own], ownSystemCall: own))
+        XCTAssertFalse(consent.matches(activeSystemCalls: [old, newer], ownSystemCall: own))
+        XCTAssertFalse(consent.matches(activeSystemCalls: [own], ownSystemCall: own))
+        XCTAssertFalse(consent.matches(activeSystemCalls: []))
+        let idle = ExternalCallConsentIdentity(hasManagedCall: false, activeSystemCalls: [])
+        XCTAssertTrue(idle.matches(activeSystemCalls: [own], ownSystemCall: own))
+        XCTAssertFalse(idle.matches(activeSystemCalls: [newer, own], ownSystemCall: own))
+    }
+
+    func testPrivateSystemAuthorizationCannotBeReboundOrReusedAfterCancellation() {
+        let own = UUID()
+        let unrelated = UUID()
+        var permitted = true
+        var invalidations = 0
+        var observed: [UUID?] = []
+        let authorization = CallKitOutgoingAuthorization(check: { uuid in
+            observed.append(uuid)
+            return permitted
+        }, invalidate: { invalidations += 1 })
+        XCTAssertTrue(authorization.permits())
+        XCTAssertNil(observed.last!)
+        XCTAssertTrue(authorization.bindSystemCallId(own))
+        XCTAssertTrue(authorization.ownsSystemCall(own))
+        XCTAssertTrue(authorization.permits(systemCallId: own))
+        XCTAssertFalse(authorization.bindSystemCallId(unrelated))
+        XCTAssertFalse(authorization.permits(systemCallId: unrelated))
+        permitted = false
+        XCTAssertFalse(authorization.permits())
+        permitted = true
+        authorization.invalidate()
+        authorization.invalidate()
+        XCTAssertEqual(invalidations, 1)
+        XCTAssertFalse(authorization.permits(systemCallId: own))
+    }
+
+    func testForwardedSystemStartTicketsRejectLateEndResetAndSupersededCompletion() {
+        let ended = UUID()
+        let other = UUID()
+        var tickets = CallKitOutgoingStartTickets()
+        let oldTicket = tickets.forward(ended)
+        let otherTicket = tickets.forward(other)
+        XCTAssertTrue(tickets.cancel(ended))
+        XCTAssertFalse(tickets.consume(ended, ticket: oldTicket))
+        XCTAssertFalse(tickets.matches(ended, ticket: oldTicket))
+        XCTAssertTrue(tickets.matches(other, ticket: otherTicket))
+        XCTAssertTrue(tickets.contains(other))
+        XCTAssertTrue(tickets.consume(other, ticket: otherTicket))
+        let beforeReset = tickets.forward(ended)
+        tickets.reset()
+        XCTAssertFalse(tickets.consume(ended, ticket: beforeReset))
+        let staleTicket = tickets.forward(ended)
+        let newTicket = tickets.forward(ended)
+        XCTAssertFalse(tickets.consume(ended, ticket: staleTicket))
+        XCTAssertTrue(tickets.consume(ended, ticket: newTicket))
+        XCTAssertFalse(tickets.consume(ended, ticket: newTicket))
+    }
+
+    func testSystemOriginatedLifetimeDoesNotRequireUIForegroundButStopsOnEnd() {
+        let call = UUID()
+        var tickets = CallKitOutgoingStartTickets()
+        let ticket = tickets.forward(call)
+        let authorization = CallKitOutgoingAuthorization(isUIIntent: false, check: { _ in
+            return tickets.matches(call, ticket: ticket)
+        }, invalidate: {})
+        XCTAssertFalse(authorization.isUIIntent)
+        XCTAssertTrue(authorization.bindSystemCallId(call))
+        XCTAssertTrue(authorization.permits())
+        tickets.cancel(call)
+        XCTAssertFalse(authorization.permits(systemCallId: call))
+    }
+
+    func testDelayedReplacementCannotEndAnotherCallOrSupersedeNewIntent() {
+        var revision = CallReplacementRevision()
+        let alert = revision.value
+        // A refused confirmation must not consume a newer or eligible request.
+        XCTAssertFalse(revision.claim(expected: alert, sameOwner: false, sameRoute: true, mayEndCurrent: true, hasCurrent: true))
+        XCTAssertFalse(revision.claim(expected: alert, sameOwner: true, sameRoute: false, mayEndCurrent: true, hasCurrent: true))
+        XCTAssertFalse(revision.claim(expected: alert, sameOwner: true, sameRoute: true, mayEndCurrent: false, hasCurrent: true))
+        XCTAssertEqual(revision.value, alert)
+        revision.changed() // New call (including another call with the same peer).
+        revision.changed() // It ended; an idle slot does not restore that old consent.
+        XCTAssertFalse(revision.claim(expected: alert, sameOwner: true, sameRoute: true, mayEndCurrent: true, hasCurrent: false))
+        let newAlert = revision.value
+        XCTAssertTrue(revision.claim(expected: newAlert, sameOwner: true, sameRoute: true, mayEndCurrent: true, hasCurrent: true))
+        XCTAssertFalse(revision.claim(expected: newAlert, sameOwner: true, sameRoute: true, mayEndCurrent: true, hasCurrent: true))
+    }
+
+    func testDeferredForegroundCallCannotResumeAfterOwnerOrForegroundLoss() {
+        for (owner, foreground) in [(false, true), (true, false), (false, false)] {
+            var pending = ForegroundCallIntentState(deadline: 60)
+            XCTAssertFalse(pending.permits(now: 0, sameManager: true))
+            pending.observe(sameOwner: true, foreground: true)
+            XCTAssertTrue(pending.permits(now: 1, sameManager: true))
+            pending.observe(sameOwner: owner, foreground: foreground)
+            XCTAssertFalse(pending.permits(now: 2, sameManager: true))
+            pending.observe(sameOwner: true, foreground: true)
+            XCTAssertFalse(pending.permits(now: 3, sameManager: true))
+        }
+        var valid = ForegroundCallIntentState(deadline: 60)
+        valid.observe(sameOwner: true, foreground: true)
+        XCTAssertFalse(valid.permits(now: 1, sameManager: false))
+        XCTAssertTrue(valid.permits(now: 59.99, sameManager: true))
+        XCTAssertFalse(valid.permits(now: 60, sameManager: true))
+        valid.cancel()
+        XCTAssertFalse(valid.permits(now: 1, sameManager: true))
+    }
+
+    func testColdCallAdmissionAwaitsFirstAuthoritativeProxySnapshot() {
+        for corrupt in [false, true] {
+            let state = CallProxyPolicyState()
+            var admissions: [CallMediaProxyRoute] = []
+            let subscription = state.whenLoaded.start(next: { _ in
+                admissions.append(.resolve(settings: state.settings))
+            })
+            XCTAssertFalse(state.loaded)
+            XCTAssertTrue(admissions.isEmpty)
+            state.receive(corrupt ? nil : .defaultSettings)
+            XCTAssertTrue(state.loaded)
+            XCTAssertEqual(admissions, [corrupt ? .unavailable : .allowed(nil)])
+            state.receive(.defaultSettings)
+            XCTAssertEqual(admissions.count, 1)
+            subscription.dispose()
+        }
+    }
+
     func testSignalingAndMediaStayDistinctAndDeduplicate() {
         var diagnostics = CallSetupDiagnostics()
         XCTAssertEqual(record(.requesting(ringing: false), available: true, diagnostics: &diagnostics),

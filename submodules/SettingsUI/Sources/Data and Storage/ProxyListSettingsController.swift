@@ -522,20 +522,22 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
         switch activeServer.connection {
             case .socks5:
                 entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
-                entries.append(.useForCallsInfo(theme, strings.SocksProxySetup_UseForCallsHelp))
+                entries.append(.useForCallsInfo(theme, ForkProxyDescriptionStrings.socks5))
             case .web:
-                // The toggle governs the SOCKS5 bridge: with the relay-side capability the call
-                // resolves to the sidecar's loopback SOCKS5 endpoint, without it the call stays
-                // direct — which is what the help text says. MTProxy stays hidden: tgcalls cannot
-                // use it and there is no bridge for it.
+                // With opt-in enabled a missing WEB bridge blocks the call.
                 entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
                 entries.append(.useForCallsInfo(theme, ForkWebProxyStrings.callsNote))
             case .vless:
                 entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
-                let vlessCallsInfo = russian ? "Звонки идут через встроенный VLESS-туннель (без P2P-утечек)." : "Calls go through the embedded VLESS tunnel (no P2P leaks)."
+                let vlessCallsInfo = russian ? "Если включено, для звонка нужен готовый локальный туннель выбранного VLESS-профиля и совместимый режим звонка. Иначе звонок не начнётся. Если выключено, звонки используют системную сеть." : "When enabled, calls require the selected VLESS profile’s local tunnel and a supported call mode. Otherwise the call is blocked. When disabled, calls use the system network."
                 entries.append(.useForCallsInfo(theme, vlessCallsInfo))
             case .mtp:
-                break
+                let title = russian ? "Требовать прокси для звонков" : "Require a proxy for calls"
+                let help = russian
+                    ? "MTProxy работает только с сообщениями. Если включено, звонки не начнутся. Если выключено, звонки используют системную сеть."
+                    : "MTProxy only carries messages. When enabled, calls are blocked. When disabled, calls use the system network."
+                entries.append(.useForCalls(theme, title, proxySettings.useForCalls && proxySettings.requireCallProxyAcrossTypes))
+                entries.append(.useForCallsInfo(theme, help))
         }
     }
 
@@ -636,7 +638,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     }, toggleUseForCalls: { value in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
-            current.useForCalls = value
+            current.setCallProxyRequired(value)
             return current
         }).start()
     }, toggleUseLocalDNS: { value in

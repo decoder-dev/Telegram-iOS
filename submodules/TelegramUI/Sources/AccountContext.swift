@@ -912,12 +912,20 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func scheduleGroupCall(peerId: EnginePeer.Id, parentController: ViewController) {
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self, weak parentController] in
+            guard let self, let parentController else { return }
+            self.scheduleGroupCall(peerId: peerId, parentController: parentController)
+        }) == true { return }
         let _ = self.sharedContext.callManager?.scheduleGroupCall(context: self, peerId: peerId, endCurrentIfAny: true, parentController: parentController)
     }
     
     public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription) {
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
+            self?.joinGroupCall(peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, activeCall: activeCall)
+        }) == true { return }
         let callResult = self.sharedContext.callManager?.joinGroupCall(context: self, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: false)
         if let callResult = callResult, case let .alreadyInProgress(currentCallType) = callResult {
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
                 self.sharedContext.navigateToCurrentCall()
             } else {
@@ -962,6 +970,7 @@ public final class AccountContextImpl: AccountContext {
                                 guard let strongSelf = self else {
                                     return
                                 }
+                                guard stillConsented() else { return }
                                 let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
                             })]), on: .root)
                         default:
@@ -975,6 +984,7 @@ public final class AccountContextImpl: AccountContext {
                                 guard let strongSelf = self else {
                                     return
                                 }
+                                guard stillConsented() else { return }
                                 let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
                             })]), on: .root)
                         }
@@ -988,6 +998,9 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool) {
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
+            self?.joinConferenceCall(call: call, isVideo: isVideo, unmuteByDefault: unmuteByDefault)
+        }) == true { return }
         guard let callManager = self.sharedContext.callManager else {
             return
         }
@@ -1008,6 +1021,7 @@ public final class AccountContextImpl: AccountContext {
             unmuteByDefault: unmuteByDefault
         )
         if case let .alreadyInProgress(currentCallType) = result {
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
             let dataInput: Signal<EnginePeer?, NoError>
             if case let .peer(currentPeerId) = currentCallType, let currentPeerId {
                 dataInput = self.engine.data.get(
@@ -1040,6 +1054,7 @@ public final class AccountContextImpl: AccountContext {
                             guard let self else {
                                 return
                             }
+                            guard stillConsented() else { return }
                             let _ = callManager.joinConferenceCall(
                                 accountContext: self,
                                 initialCall: EngineGroupCallDescription(
@@ -1064,6 +1079,7 @@ public final class AccountContextImpl: AccountContext {
                             guard let self else {
                                 return
                             }
+                            guard stillConsented() else { return }
                             let _ = callManager.joinConferenceCall(
                                 accountContext: self,
                                 initialCall: EngineGroupCallDescription(
@@ -1089,6 +1105,7 @@ public final class AccountContextImpl: AccountContext {
                         guard let self else {
                             return
                         }
+                        guard stillConsented() else { return }
                         let _ = callManager.joinConferenceCall(
                             accountContext: self,
                             initialCall: EngineGroupCallDescription(
@@ -1141,6 +1158,9 @@ public final class AccountContextImpl: AccountContext {
     }
 
     private func performRequestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
+        if self.sharedContext.callManager?.deferCallUntilProxyPolicyLoads(context: self, { [weak self] in
+            self?.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+        }) == true { return }
         guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
             Logger.shared.log("CallTap", "performRequestCall: no call manager")
             return
@@ -1148,6 +1168,7 @@ public final class AccountContextImpl: AccountContext {
         Logger.shared.log("CallTap", "performRequestCall: manager answered \(callResult)")
         
         if case let .alreadyInProgress(currentCallType) = callResult {
+            guard let stillConsented = self.sharedContext.callManager?.replacementConsent(context: self) else { return }
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
                 completion()
                 self.sharedContext.navigateToCurrentCall()
@@ -1189,7 +1210,9 @@ public final class AccountContextImpl: AccountContext {
                                 guard let strongSelf = self else {
                                     return
                                 }
-                                let _ = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true)
+                                guard stillConsented() else { return }
+                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true),
+                                      case .requested = result else { return }
                                 completion()
                             })]), on: .root)
                         default:
@@ -1197,7 +1220,9 @@ public final class AccountContextImpl: AccountContext {
                                 guard let strongSelf = self else {
                                     return
                                 }
-                                let _ = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true)
+                                guard stillConsented() else { return }
+                                guard let result = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true),
+                                      case .requested = result else { return }
                                 completion()
                             })]), on: .root)
                         }
@@ -1207,7 +1232,7 @@ public final class AccountContextImpl: AccountContext {
                     }
                 })
             }
-        } else {
+        } else if case .requested = callResult {
             completion()
         }
     }

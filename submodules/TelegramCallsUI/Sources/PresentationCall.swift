@@ -40,6 +40,7 @@ public final class PresentationCallImpl: PresentationCall {
     public let peer: EnginePeer?
     
     private let serializedData: String?
+    private var rejectedChangedProxy = false
     private let proxyServer: ProxyServerSettings?
     private let auxiliaryServers: [OngoingCallContext.AuxiliaryServer]
     private let currentNetworkType: NetworkType
@@ -58,6 +59,15 @@ public final class PresentationCallImpl: PresentationCall {
     private var ongoingContextIsFailedDisposable: Disposable?
     private var ongoingContextIsDroppedDisposable: Disposable?
     private var didDropCall = false
+    private var userEndedCall = false
+    private var receivedAnswerSubmitted = false
+    var mayAcknowledgeSystemAnswer: Bool {
+        guard isIntegratedWithCallKit, !isOutgoing, !isMovedToConference, !userEndedCall, let sessionState else { return false }
+        switch sessionState.state {
+        case .ringing, .accepting, .active: return true
+        default: return false
+        }
+    }
     private var requestedVideoAspect: Float?
     private var reception: Int32?
     private var receptionDisposable: Disposable?
@@ -926,7 +936,8 @@ public final class PresentationCallImpl: PresentationCall {
                         return
                     }
                     
-                    let conferenceCall = PresentationGroupCallImpl(
+                    guard self.mayStartMediaOnOriginalRoute() else { return }
+                    guard let conferenceCall = PresentationGroupCallImpl(
                         accountContext: self.context,
                         audioSession: self.audioSession,
                         callKitIntegration: self.callKitIntegration,
@@ -950,8 +961,11 @@ public final class PresentationCallImpl: PresentationCall {
                         conferenceSourceId: self.internalId,
                         isConference: true,
                         beginWithVideo: false,
-                        sharedAudioContext: self.sharedAudioContext
-                    )
+                        sharedAudioContext: self.sharedAudioContext, admittedRoute: .allowed(self.proxyServer)
+                    ) else {
+                        self.callSessionManager.drop(internalId: self.internalId, reason: .disconnect, debugLog: .single(nil))
+                        return
+                    }
                     self.conferenceCallImpl = conferenceCall
                     conferenceCall.upgradedConferenceCall = self
                     
@@ -1113,7 +1127,8 @@ public final class PresentationCallImpl: PresentationCall {
                                         return
                                     }
                                     
-                                    let conferenceCallContext = PresentationGroupCallImpl(
+                                    guard self.mayStartMediaOnOriginalRoute() else { return }
+                                    guard let conferenceCallContext = PresentationGroupCallImpl(
                                         accountContext: self.context,
                                         audioSession: self.audioSession,
                                         callKitIntegration: self.callKitIntegration,
@@ -1137,8 +1152,11 @@ public final class PresentationCallImpl: PresentationCall {
                                         conferenceSourceId: self.internalId,
                                         isConference: true,
                                         beginWithVideo: false,
-                                        sharedAudioContext: self.sharedAudioContext
-                                    )
+                                        sharedAudioContext: self.sharedAudioContext, admittedRoute: .allowed(self.proxyServer)
+                                    ) else {
+                                        self.callSessionManager.drop(internalId: self.internalId, reason: .disconnect, debugLog: .single(nil))
+                                        return
+                                    }
                                     self.conferenceCallContext = conferenceCallContext
                                     
                                     conferenceCallContext.setIsMuted(action: self.isMutedValue ? .muted(isPushToTalkActive: false) : .unmuted)
@@ -1257,6 +1275,7 @@ public final class PresentationCallImpl: PresentationCall {
                                 })
                             }
                         } else {
+                            guard self.mayStartMediaOnOriginalRoute() else { return }
                             let updatedConnections = connections
                             
                             let contextAudioSessionActive: Signal<Bool, NoError>
@@ -1565,8 +1584,8 @@ public final class PresentationCallImpl: PresentationCall {
         self.answer(fromCallKitAction: false)
     }
         
-    func answer(fromCallKitAction: Bool) {
-        if self.isMovedToConference {
+    func answer(fromCallKitAction: Bool, stillCurrent: @escaping () -> Bool = { true }) {
+        if self.isMovedToConference || self.userEndedCall || self.receivedAnswerSubmitted || !stillCurrent() {
             return
         }
         let (presentationData, present, openSettings) = self.getDeviceAccessData()
@@ -1576,7 +1595,8 @@ public final class PresentationCallImpl: PresentationCall {
         }, openSettings: {
             openSettings()
         }, { [weak self] value in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, !strongSelf.isMovedToConference, !strongSelf.userEndedCall, !strongSelf.receivedAnswerSubmitted,
+                  (!fromCallKitAction || strongSelf.mayAcknowledgeSystemAnswer), stillCurrent() else {
                 return
             }
             if value {
@@ -1586,10 +1606,12 @@ public final class PresentationCallImpl: PresentationCall {
                     }, openSettings: {
                         openSettings()
                     }, { [weak strongSelf] value in
-                        guard let strongSelf else {
+                        guard let strongSelf, !strongSelf.isMovedToConference, !strongSelf.userEndedCall, !strongSelf.receivedAnswerSubmitted,
+                  (!fromCallKitAction || strongSelf.mayAcknowledgeSystemAnswer), stillCurrent() else {
                             return
                         }
                         if value {
+                            strongSelf.receivedAnswerSubmitted = true
                             if strongSelf.incomingConferenceSource != nil {
                                 strongSelf.conferenceStateValue = .preparing
                                 strongSelf.isAcceptingIncomingConference = true
@@ -1615,6 +1637,7 @@ public final class PresentationCallImpl: PresentationCall {
                         }
                     })
                 } else {
+                    strongSelf.receivedAnswerSubmitted = true
                     if strongSelf.incomingConferenceSource != nil {
                         strongSelf.conferenceStateValue = .preparing
                         strongSelf.isAcceptingIncomingConference = true
@@ -1646,6 +1669,7 @@ public final class PresentationCallImpl: PresentationCall {
         if self.isMovedToConference {
             return .single(true)
         }
+        self.userEndedCall = true
         let debugLogValue = Promise<String?>()
 
         self.callSessionManager.drop(internalId: self.internalId, reason: .hangUp, debugLog: debugLogValue.get())
@@ -1663,6 +1687,7 @@ public final class PresentationCallImpl: PresentationCall {
         if self.isMovedToConference {
             return
         }
+        self.userEndedCall = true
         self.callSessionManager.drop(internalId: self.internalId, reason: .busy, debugLog: .single(nil))
         let debugLog = Promise<String?>()
         if let conferenceCallContext = self.conferenceCallContext {
@@ -1761,6 +1786,18 @@ public final class PresentationCallImpl: PresentationCall {
                 ongoingContext.disableVideo()
             }
         }
+    }
+
+    private func mayStartMediaOnOriginalRoute() -> Bool {
+        guard !self.rejectedChangedProxy else { return false }
+        guard let manager = self.context.sharedContext.callManager,
+              manager.resolvedCallProxyRoute() == .allowed(self.proxyServer) else {
+            self.rejectedChangedProxy = true
+            self.callSessionManager.drop(internalId: self.internalId, reason: .disconnect, debugLog: .single(nil))
+            presentUnavailableCallProxy(self.context)
+            return false
+        }
+        return true
     }
 
     private func resetScreencastContext() {

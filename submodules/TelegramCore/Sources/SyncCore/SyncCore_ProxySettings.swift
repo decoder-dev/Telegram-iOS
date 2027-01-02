@@ -117,15 +117,54 @@ public struct ProxyServerSettings: Codable, Equatable, Hashable {
     }
 }
 
-/// SOCKS5 settings pointing at the WEB sidecar's local SOCKS5 bridge — for consumers that speak
-/// SOCKS5 but not MTProto (tgcalls). Non-nil only while a WEB proxy is active AND its relay has
-/// advertised arbitrary stream targets; callers must fall back to their un-proxied behavior on
-/// nil rather than fail.
-public func webProxySidecarCallProxySettings() -> ProxyServerSettings? {
-    guard let bridge = WebProxyManager.shared.activeSocksBridgeEndpoint else {
-        return nil
+/// Only an explicitly permitted system route may be represented by a nil engine proxy.
+/// A required route without a supported transport never enters the media engine.
+public enum CallMediaProxyRoute: Equatable {
+    case allowed(ProxyServerSettings?)
+    case unavailable
+
+    public static func resolve(settings: ProxySettings?) -> Self {
+        return resolve(settings: settings, bridge: { selected in
+            switch selected.connection {
+            case .web:
+                guard let configuration = selected.legacyWebProxyConfiguration,
+                      let endpoint = WebProxyManager.shared.socksBridgeEndpoint(for: configuration) else { return nil }
+                return ProxyServerSettings(host: endpoint.host, port: Int32(endpoint.port), connection: .socks5(username: endpoint.username, password: endpoint.password))
+            case .vless:
+                guard let profile = selected.vlessProxyURL,
+                      let endpoint = VlessManager.shared.loopbackEndpoint(for: profile) else { return nil }
+                return ProxyServerSettings(host: endpoint.host, port: Int32(clamping: endpoint.port), connection: .socks5(username: endpoint.user, password: endpoint.password))
+            default:
+                return nil
+            }
+        })
     }
-    return ProxyServerSettings(host: bridge.host, port: Int32(bridge.port), connection: .socks5(username: bridge.username, password: bridge.password))
+
+    static func resolve(settings: ProxySettings?, bridge: (ProxyServerSettings) -> ProxyServerSettings?) -> Self {
+        guard let settings, settings.callRouteFlagsValid else { return .unavailable }
+        guard settings.enabled && settings.useForCalls else { return .allowed(nil) }
+        guard let selected = settings.activeServer else { return .unavailable }
+
+        let candidate: ProxyServerSettings?
+        switch selected.connection {
+        case .mtp:
+            return settings.requireCallProxyAcrossTypes ? .unavailable : .allowed(nil)
+        case .socks5:
+            candidate = selected
+        case .web, .vless:
+            candidate = bridge(selected)
+        }
+        // Remote SOCKS is not a verified egress in the pinned call engines. Never
+        // promote it to managed, attempt DNS resolution, or hand an absent route to tgcalls.
+        guard let candidate, candidate.host == "127.0.0.1", (1...65535).contains(candidate.port),
+              case let .socks5(username, password) = candidate.connection,
+              let username, let password, validCredential(username), validCredential(password) else { return .unavailable }
+        return .allowed(candidate)
+    }
+
+    private static func validCredential(_ value: String) -> Bool {
+        return !value.isEmpty && value.utf8.count <= 255 && !value.utf8.contains(0)
+    }
 }
 
 /// Android-style wait-before-probe values for manual proxy rotation (`ProxyRotationController`).
@@ -146,10 +185,17 @@ public struct ProxySettings: Codable, Equatable {
         let autoRotate: Bool
     }
 
+    // Call admission must distinguish invalid present policy bits from stored false.
+    // Other readers and the on-disk format keep their existing compatibility behavior.
+    fileprivate var callRouteFlagsValid = true
     private var savedProxySelection: SavedProxySelection?
     public var enabled: Bool
     public var servers: [ProxyServerSettings]
     public var activeServer: ProxyServerSettings?
+    /// Legacy MTProxy never offered a call toggle. An absent key is not evidence of
+    /// consent to block calls there. Set only by an explicit choice or while carrying
+    /// an effective call-proxy requirement across a selection change.
+    public private(set) var requireCallProxyAcrossTypes = false
     public var useForCalls: Bool
     /// Resolve SOCKS/MTProxy hostnames via system DNS (skip Google DoH-first).
     public var useLocalDNSForProxyHosts: Bool
@@ -194,10 +240,22 @@ public struct ProxySettings: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
 
+        let validBit: (StringCodingKey) -> Bool = { key in
+            guard container.contains(key) else { return true }
+            guard let value = try? container.decode(Int32.self, forKey: key) else { return false }
+            return value == 0 || value == 1
+        }
+        let storedRequirement = (try? container.decode(Int32.self, forKey: "requireCallProxyAcrossTypesV1")) ?? 0
+        let storedUseForCalls = (try? container.decode(Int32.self, forKey: "useForCalls")) ?? 0
+        let invalidMarker = (try? container.decode(Int32.self, forKey: "invalidCallProxyPolicyV1")) ?? 0
+        self.callRouteFlagsValid = validBit("enabled") && validBit("useForCalls") && validBit("requireCallProxyAcrossTypesV1")
+            && validBit("invalidCallProxyPolicyV1") && invalidMarker == 0
+            && !(storedRequirement != 0 && storedUseForCalls == 0)
         self.enabled = ((try? container.decode(Int32.self, forKey: "enabled")) ?? 0) != 0
         self.servers = try container.decode([ProxyServerSettings].self, forKey: "servers")
         self.activeServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "activeServer")
-        self.useForCalls = ((try? container.decode(Int32.self, forKey: "useForCalls")) ?? 0) != 0
+        self.useForCalls = storedUseForCalls != 0
+        self.requireCallProxyAcrossTypes = storedRequirement != 0
         self.useLocalDNSForProxyHosts = ((try? container.decode(Int32.self, forKey: "useLocalDNSForProxyHosts")) ?? 0) != 0
         self.autoRotateProxies = ((try? container.decode(Int32.self, forKey: "autoRotateProxies")) ?? 0) != 0
         self.proxyRotationTimeoutIndex = (try? container.decode(Int32.self, forKey: "proxyRotationTimeoutIndex")) ?? ProxyRotationTimeouts.defaultIndex
@@ -223,6 +281,14 @@ public struct ProxySettings: Codable, Equatable {
         try container.encode(self.servers, forKey: "servers")
         try container.encodeIfPresent(self.activeServer, forKey: "activeServer")
         try container.encode((self.useForCalls ? 1 : 0) as Int32, forKey: "useForCalls")
+        if !self.callRouteFlagsValid {
+            // Preserve quarantine when unrelated settings are saved. Only an
+            // explicitly chosen call policy clears this marker.
+            try container.encode(1 as Int32, forKey: "invalidCallProxyPolicyV1")
+        }
+        if self.requireCallProxyAcrossTypes {
+            try container.encode(1 as Int32, forKey: "requireCallProxyAcrossTypesV1")
+        }
         try container.encode((self.useLocalDNSForProxyHosts ? 1 : 0) as Int32, forKey: "useLocalDNSForProxyHosts")
         try container.encode((self.autoRotateProxies ? 1 : 0) as Int32, forKey: "autoRotateProxies")
         try container.encode(self.proxyRotationTimeoutIndex, forKey: "proxyRotationTimeoutIndex")
@@ -235,6 +301,31 @@ public struct ProxySettings: Codable, Equatable {
         try container.encode((self.webSocketFallbackToDirect ? 1 : 0) as Int32, forKey: "webSocketFallbackToDirect")
     }
     
+    static var unreadableCallPolicyFallback: Self {
+        var settings = Self.defaultSettings
+        settings.callRouteFlagsValid = false
+        return settings
+    }
+
+    public mutating func setCallProxyRequired(_ required: Bool) {
+        self.useForCalls = required
+        self.requireCallProxyAcrossTypes = required
+        self.callRouteFlagsValid = true
+    }
+
+    mutating func preserveCallRequirement(from previous: ProxySettings) {
+        guard self.enabled && self.useForCalls, self.activeServer != previous.activeServer,
+              previous.enabled && previous.useForCalls, let previousServer = previous.activeServer else { return }
+        switch previousServer.connection {
+        case .mtp:
+            break
+        case .socks5, .web, .vless:
+            // E.g. a SOCKS proxy silently rotates to MTProxy or passes through an
+            // empty selection while waiting for an automatic server.
+            self.requireCallProxyAcrossTypes = true
+        }
+    }
+
     public var effectiveActiveServer: ProxyServerSettings? {
         if self.enabled, let activeServer = self.activeServer {
             return activeServer

@@ -244,8 +244,9 @@ public func isValidVlessProxyURL(_ url: String) -> Bool {
 public func updateProxySettingsInteractively(transaction: AccountManagerModifier<TelegramAccountManagerTypes>, _ f: @escaping (ProxySettings) -> ProxySettings) -> Bool {
     var hasChanges = false
     transaction.updateSharedData(SharedDataKeys.proxySettings, { current in
-        let previous = current?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
-        let updated = f(previous)
+        let previous = current.map { $0.get(ProxySettings.self) ?? .unreadableCallPolicyFallback } ?? .defaultSettings
+        var updated = f(previous)
+        updated.preserveCallRequirement(from: previous)
         hasChanges = previous != updated
         return PreferencesEntry(updated)
     })

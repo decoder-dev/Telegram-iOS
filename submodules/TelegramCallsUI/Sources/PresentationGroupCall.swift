@@ -847,6 +847,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     
     public let isStream: Bool
     private let streamPeerId: EnginePeer.Id?
+    private let callProxyRoute: CallMediaProxyRoute
     private let sharedAudioContext: SharedCallAudioContext?
     
     public let isConference: Bool
@@ -884,7 +885,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private var pendingForbiddenInvitePeers: [EnginePeer] = []
     private var pendingForbiddenInvitePeersTimer: SwiftSignalKit.Timer?
 
-    public init(
+    public init?(
         accountContext: AccountContext,
         audioSession: ManagedAudioSession,
         callKitIntegration: CallKitIntegration?,
@@ -903,8 +904,17 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         beginWithVideo: Bool,
         sharedAudioContext: SharedCallAudioContext?,
         unmuteByDefault: Bool? = nil,
-        isRtmpStream: Bool = false
+        isRtmpStream: Bool = false,
+        admittedRoute: CallMediaProxyRoute? = nil
     ) {
+        let route = accountContext.sharedContext.callManager?.resolvedCallProxyRoute() ?? .unavailable
+        guard case let .allowed(callProxy) = route, admittedRoute == nil || admittedRoute == route,
+              !(isRtmpStream && callProxy != nil) else {
+            // Before any media, message context, microphone access, audio setup or invitation.
+            presentUnavailableCallProxy(accountContext)
+            return nil
+        }
+        self.callProxyRoute = route
         self.account = accountContext.account
         self.accountContext = accountContext
         self.audioSession = audioSession
@@ -1025,7 +1035,6 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
         
         self.sharedAudioContext = sharedAudioContext
-        
         if !self.isStream {
             // While a voice message records during the call (concurrent audio session only), the call mutes itself.
             // Any `.muted` mode counts as muted: a push-to-talk user is left in push-to-talk (restoring `.unmuted`
@@ -1212,13 +1221,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 captureKitSource,
                 IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination")
             ])
-            screencastIPCContext = ScreencastInProcessIPCContext(source: source, capturesInApp: true, isConference: self.isConference, e2eContext: self.e2eContext, proxyServer: self.accountContext.sharedContext.callManager?.resolvedCallProxyServer())
+            screencastIPCContext = ScreencastInProcessIPCContext(source: source, capturesInApp: true, isConference: self.isConference, e2eContext: self.e2eContext, proxyServer: callProxy)
             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
-        } else if useIPCContext {
+        } else if useIPCContext && callProxy == nil {
+            // The extension-side media engine has no proxy input. Keep protected shares in process.
             screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)
             let _ = try? "ipc".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         } else {
-            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext, proxyServer: self.accountContext.sharedContext.callManager?.resolvedCallProxyServer())
+            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext, proxyServer: callProxy)
             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         }
         self.screencastIPCContext = screencastIPCContext
@@ -1778,6 +1788,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
 
     private func updateSessionState(internalState: InternalState, audioSessionControl: ManagedAudioSessionControl?) {
+        guard !self.markedAsCanBeRemoved, case let .allowed(callProxy) = self.callProxyRoute else { return }
         let previousControl = self.audioSessionControl
         self.audioSessionControl = audioSessionControl
         
@@ -1874,6 +1885,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             if let current = self.genericCallContext {
                 genericCallContext = current
             } else {
+                guard self.admitOriginalMediaRoute() else { return }
                 // `isRtmpStream`, not `callInfo.isStream`: the fast join's call info says `isStream` for every stream call.
                 if case .streamPlayer = GroupCallMediaPath.choose(isRtmp: self.isRtmpStream) {
                     let streamPlayer = GroupCallStreamPlayer(context: self.accountContext, audioSession: self.audioSession, rejoinNeeded: { [weak self] in
@@ -1987,7 +1999,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                             }
                             self.onMutedSpeechActivityDetected?(value)
                         }
-                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, proxyServer: self.accountContext.sharedContext.callManager?.resolvedCallProxyServer()))
+                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, proxyServer: callProxy))
                     
                     let isEffectivelyMuted: Bool
                     switch self.isMutedValue {
@@ -2173,6 +2185,15 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         return
                     }
                     
+                    guard self.admitOriginalMediaRoute() else { return }
+                    // A normal voice chat may negotiate a listener/broadcast mode after
+                    // joining. Its parts are fetched by TelegramEngine, not the call socket
+                    // factory. It must not become an alternate path for protected media.
+                    if case .broadcast = joinCallResult.connectionMode, self.callProxyRoute != .allowed(nil) {
+                        presentUnavailableCallProxy(self.accountContext)
+                        let _ = self.leave(terminateIfPossible: false)
+                        return
+                    }
                     self.currentReference = .id(id: joinCallResult.callInfo.id, accessHash: joinCallResult.callInfo.accessHash)
                     
                     let clientParams = joinCallResult.jsonParams
@@ -3588,7 +3609,20 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.videoCapturer?.switchVideoInput(isFront: self.useFrontCamera)
     }
 
+    private func admitOriginalMediaRoute() -> Bool {
+        guard !self.markedAsCanBeRemoved else { return false }
+        guard let manager = self.accountContext.sharedContext.callManager,
+              manager.resolvedCallProxyRoute() == self.callProxyRoute,
+              case .allowed = self.callProxyRoute else {
+            presentUnavailableCallProxy(self.accountContext)
+            self.markAsCanBeRemoved()
+            return false
+        }
+        return true
+    }
+
     private func requestScreencast() {
+        guard self.admitOriginalMediaRoute() else { return }
         guard let callInfo = self.internalState.callInfo else {
             return
         }
@@ -3610,9 +3644,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             self.screencastJoinDisposable.set((joinPayload
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] joinPayload in
-                guard let self else {
-                    return
-                }
+                guard let self, let current = self.screencastIPCContext,
+                      current === screencastIPCContext, self.internalState.callInfo?.id == callInfo.id,
+                      self.admitOriginalMediaRoute() else { return }
 
                 self.requestDisposable.set((self.accountContext.engine.calls.joinGroupCallAsScreencast(
                     callId: callInfo.id,
@@ -3620,9 +3654,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     joinPayload: joinPayload.0
                 )
                 |> deliverOnMainQueue).start(next: { [weak self] joinCallResult in
-                    guard let self, let screencastIPCContext = self.screencastIPCContext else {
-                        return
-                    }
+                    guard let self, let current = self.screencastIPCContext,
+                          current === screencastIPCContext, self.internalState.callInfo?.id == callInfo.id,
+                          self.admitOriginalMediaRoute() else { return }
                     screencastIPCContext.setJoinResponse(clientParams: joinCallResult.jsonParams)
                     
                 }, error: { _ in

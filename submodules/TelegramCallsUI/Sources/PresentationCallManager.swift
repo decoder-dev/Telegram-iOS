@@ -14,6 +14,146 @@ import CallKit
 import PhoneNumberFormat
 import OverlayStatusController
 
+/// A rejection contains no peer or endpoint information and is presented only in
+/// the current foreground account. In particular, do not expose incoming calls on lock screens.
+func presentUnavailableCallProxy(_ context: AccountContext) {
+    let eligibility = combineLatest(queue: Queue.mainQueue(), context.sharedContext.activeAccountContexts,
+        context.sharedContext.applicationBindings.applicationInForeground)
+    |> take(1)
+    |> timeout(0.5, queue: Queue.mainQueue(), alternate: .complete())
+    let _ = eligibility.startStandalone(next: { [weak context] accounts, foreground in
+        guard let context, foreground, accounts.primary === context else { return }
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        let text = data.strings.baseLanguageCode.hasPrefix("ru")
+            ? "Звонок не начат: для выбранных настроек нет поддерживаемого маршрута. Приложение не будет звонить в обход прокси."
+            : "Call unavailable: these settings have no supported call route. The app will not bypass your proxy."
+        context.sharedContext.presentGlobalController(textAlertController(context: context, title: nil, text: text, actions: [
+            TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})
+        ]), nil)
+    })
+}
+
+/// Main-queue only. Never conflate "first snapshot hasn't arrived" with an actual
+/// unreadable snapshot (nil), or with an authoritatively absent entry (defaults).
+final class CallProxyPolicyState {
+    private(set) var loaded = false
+    private(set) var settings: ProxySettings?
+    private let ready = ValuePromise<Bool>(false, ignoreRepeated: true)
+    var whenLoaded: Signal<Bool, NoError> {
+        return self.ready.get() |> filter { $0 } |> take(1)
+    }
+    func receive(_ settings: ProxySettings?) {
+        self.settings = settings
+        self.loaded = true
+        self.ready.set(true)
+    }
+}
+
+/// A user-initiated call may wait for a previous call to leave, microphone consent,
+/// or a peer lookup. A single transient loss of foreground/ownership revokes the
+/// old intent even if the app subsequently returns to the account. Incoming and
+/// existing CallKit/media sessions deliberately do not use this UI-only lease.
+struct ForegroundCallIntentState {
+    let deadline: TimeInterval
+    private(set) var observed = false
+    private(set) var revoked = false
+
+    init(deadline: TimeInterval) {
+        self.deadline = deadline
+    }
+
+    mutating func observe(sameOwner: Bool, foreground: Bool) {
+        self.observed = true
+        if !sameOwner || !foreground { self.revoked = true }
+    }
+
+    mutating func cancel() { self.revoked = true }
+
+    func permits(now: TimeInterval, sameManager: Bool) -> Bool {
+        return self.observed && !self.revoked && sameManager && now < self.deadline
+    }
+}
+
+/// A change to *either* the live call identity or an accepted pending request
+/// invalidates confirmations previously shown for this manager, including ABA.
+struct CallReplacementRevision {
+    private(set) var value: UInt64 = 0
+
+    mutating func changed() { self.value &+= 1 }
+
+    mutating func claim(expected: UInt64, sameOwner: Bool, sameRoute: Bool,
+                        mayEndCurrent: Bool, hasCurrent: Bool) -> Bool {
+        guard sameOwner, sameRoute, self.value == expected, mayEndCurrent || !hasCurrent else { return false }
+        self.changed()
+        return true
+    }
+}
+
+/// System call identity is not represented by the managed-call revision. An
+/// explicit confirmation for one external CallKit call cannot authorize a newer
+/// external call. The app's own newly allocated CallKit UUID is the sole exclusion.
+struct ExternalCallConsentIdentity {
+    let original: Set<UUID>?
+
+    init(hasManagedCall: Bool, activeSystemCalls: Set<UUID>) {
+        self.original = hasManagedCall ? nil : activeSystemCalls
+    }
+
+    func matches(activeSystemCalls: Set<UUID>, ownSystemCall: UUID? = nil) -> Bool {
+        guard let original else { return true }
+        var unrelated = activeSystemCalls
+        if let ownSystemCall { unrelated.remove(ownSystemCall) }
+        return unrelated == original
+    }
+}
+
+private final class ForegroundGroupCallIntent {
+    private weak var context: AccountContext?
+    private weak var manager: PresentationCallManager?
+    private var state: ForegroundCallIntentState
+    private let observation = MetaDisposable()
+    let endingPrevious = MetaDisposable()
+
+    init(context: AccountContext, manager: PresentationCallManager, maximumAge: Double = 60.0) {
+        self.context = context
+        self.manager = manager
+        self.state = ForegroundCallIntentState(deadline: ProcessInfo.processInfo.systemUptime + maximumAge)
+        self.observation.set(combineLatest(queue: .mainQueue(), context.sharedContext.activeAccountContexts,
+            context.sharedContext.applicationBindings.applicationInForeground).start(next: { [weak self, weak context] accounts, foreground in
+            guard let self, let context else { return }
+            self.state.observe(sameOwner: accounts.primary === context, foreground: foreground)
+        }))
+        Queue.mainQueue().after(maximumAge, { [weak self] in self?.cancel() })
+    }
+
+    deinit { self.observation.dispose(); self.endingPrevious.dispose() }
+
+    func cancel() {
+        self.state.cancel()
+        self.observation.dispose()
+        self.endingPrevious.dispose()
+    }
+
+    func isCurrent() -> Bool {
+        guard let context = self.context, let manager = self.manager, let current = context.sharedContext.callManager else { return false }
+        return self.state.permits(now: ProcessInfo.processInfo.systemUptime, sameManager: current === manager)
+    }
+
+    /// Fresh authoritative owners, not merely a previously cached foreground bit.
+    func confirmed() -> Signal<Bool, NoError> {
+        guard let context = self.context else { return .single(false) }
+        return combineLatest(queue: .mainQueue(), context.sharedContext.activeAccountContexts,
+            context.sharedContext.applicationBindings.applicationInForeground)
+        |> take(1)
+        |> map { [weak self, weak context] accounts, foreground -> Bool in
+            guard let self, let context else { return false }
+            self.state.observe(sameOwner: accounts.primary === context, foreground: foreground)
+            return self.isCurrent()
+        }
+        |> timeout(0.5, queue: .mainQueue(), alternate: .single(false))
+    }
+}
+
 private func callKitIntegrationIfEnabled(_ integration: CallKitIntegration?, settings: VoiceCallSettings?) -> CallKitIntegration?  {
     let enabled = settings?.enableSystemIntegration ?? true
     return enabled ? integration : nil
@@ -109,7 +249,109 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     // Kept apart from `startCallDisposable`: a known kind answers synchronously, inside the join that it then holds.
     private let groupCallKindLookup = GroupCallKindLookup()
     
-    private var proxyServer: ProxyServerSettings?
+    private let callProxyPolicy = CallProxyPolicyState()
+    private let pendingProxyAdmission = MetaDisposable()
+    private var foregroundGroupCallIntent: ForegroundGroupCallIntent?
+
+    private var callRevision = CallReplacementRevision()
+    private var pendingPrivateRequest: (context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, authorization: CallKitOutgoingAuthorization, startedAt: TimeInterval)?
+
+    private func activeSystemCallIds() -> Set<UUID> {
+        return Set(CXCallObserver().calls.filter { !$0.hasEnded }.map { $0.uuid })
+    }
+
+    public func replacementConsent(context: AccountContext) -> () -> Bool {
+        let revision = self.callRevision.value
+        let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: self.currentManagedCallKind != nil, activeSystemCalls: self.activeSystemCallIds())
+        // An unobserved cold policy is distinct from a loaded, rejected route.
+        let capturedRoute = self.callProxyPolicyHasLoaded ? self.resolvedCallProxyRoute() : nil
+        let lease = ForegroundGroupCallIntent(context: context, manager: self)
+        return { [weak self] in
+            guard let self, lease.isCurrent(), self.callRevision.value == revision,
+                  externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()) else { return false }
+            let currentRoute = self.resolvedCallProxyRoute()
+            guard case .allowed = currentRoute else { return false }
+            return capturedRoute.map { $0 == currentRoute } ?? self.callProxyPolicyHasLoaded
+        }
+    }
+
+    public func claimConferenceCreation(context: AccountContext, stillConsented: () -> Bool) -> (() -> Bool)? {
+        guard stillConsented() else { return nil }
+        let route = self.resolvedCallProxyRoute()
+        guard case .allowed = route else { return nil }
+        let owner = ForegroundGroupCallIntent(context: context, manager: self)
+        let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: self.currentManagedCallKind != nil, activeSystemCalls: self.activeSystemCallIds())
+        guard owner.isCurrent() else { return nil }
+        // This accepted pending request supersedes old confirmations, not any
+        // active call. Actual replacement still requires subsequent join admission.
+        self.callRevision.changed()
+        self.foregroundGroupCallIntent?.cancel()
+        self.pendingPrivateRequest = nil
+        let revision = self.callRevision.value
+        return { [weak self] in
+            guard let self, owner.isCurrent(), self.callRevision.value == revision,
+                  self.resolvedCallProxyRoute() == route,
+                  externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()) else { return false }
+            return true
+        }
+    }
+
+    private var currentManagedCallKind: CallAlreadyInProgressType? {
+        if let group = self.currentGroupCallValue {
+            switch group {
+            case let .conferenceSource(call): return .peer(call.peerId)
+            case let .group(call): return .peer(call.peerId)
+            }
+        }
+        if let call = self.currentCall { return .peer(call.peerId) }
+        return nil
+    }
+
+    /// Refused/obsolete callers do not cancel another account's pending intent.
+    /// The revision covers both active identities and accepted pending replacements.
+    private func admitGroupTransition(_ intent: ForegroundGroupCallIntent, route: CallMediaProxyRoute,
+                                     canEndCurrent: Bool, begin: @escaping () -> Void) {
+        let revision = self.callRevision.value
+        let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: self.currentManagedCallKind != nil, activeSystemCalls: self.activeSystemCallIds())
+        let _ = intent.confirmed().startStandalone(next: { [weak self] confirmed in
+            guard confirmed, let self, case .allowed = route else { return }
+            let owner = intent.isCurrent() && externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds())
+            let sameRoute = self.resolvedCallProxyRoute() == route
+            let occupied = self.currentManagedCallKind != nil
+            guard self.callRevision.claim(expected: revision, sameOwner: owner, sameRoute: sameRoute,
+                                          mayEndCurrent: canEndCurrent, hasCurrent: occupied) else { return }
+            self.foregroundGroupCallIntent?.cancel()
+            self.pendingPrivateRequest = nil
+            self.foregroundGroupCallIntent = intent
+            let previousGroup = self.currentGroupCallValue
+            let previousCall = self.currentCall
+            let resume: () -> Void = { [weak self] in
+                guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent,
+                      self.resolvedCallProxyRoute() == route,
+                      externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()),
+                      self.currentCall == nil || self.currentCall === previousCall,
+                      self.currentGroupCallValue == nil || self.currentGroupCallValue == previousGroup else { return }
+                begin()
+            }
+            // No async gap between the affirmative snapshot and these destructive effects.
+            let ended: Signal<Bool, NoError>
+            if let group = previousGroup {
+                switch group {
+                case let .conferenceSource(call): ended = call.hangUp()
+                case let .group(call): ended = call.leave(terminateIfPossible: false)
+                }
+            } else if let call = previousCall {
+                self.callKitIntegration?.dropCall(uuid: call.internalId)
+                ended = call.hangUp()
+            } else {
+                resume()
+                return
+            }
+            intent.endingPrevious.set((ended |> filter { $0 } |> take(1)
+                |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
+                |> deliverOnMainQueue).start(next: { _ in resume() }))
+        })
+    }
     private var proxyServerDisposable: Disposable?
     
     private var callSettings: VoiceCallSettings?
@@ -140,21 +382,21 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         self.isMediaPlaying = isMediaPlaying
         self.resumeMediaPlayback = resumeMediaPlayback
         
-        var startCallImpl: ((AccountContext, UUID, EnginePeer.Id?, String, Bool) -> Signal<Bool, NoError>)?
-        var answerCallImpl: ((UUID) -> Void)?
+        var startCallImpl: ((AccountContext, UUID, EnginePeer.Id?, String, Bool, CallKitOutgoingAuthorization?) -> Signal<Bool, NoError>)?
+        var answerCallImpl: ((UUID, @escaping () -> Bool) -> Bool)?
         var endCallImpl: ((UUID) -> Signal<Bool, NoError>)?
-        var setCallMutedImpl: ((UUID, Bool) -> Void)?
+        var setCallMutedImpl: ((UUID, Bool) -> Bool)?
         var audioSessionActivationChangedImpl: ((Bool) -> Void)?
         
         self.callKitIntegration = CallKitIntegration.shared
-        self.callKitIntegration?.setup(startCall: { context, uuid, maybePeerId, handle, isVideo in
+        self.callKitIntegration?.setup(startCall: { context, uuid, maybePeerId, handle, isVideo, authorization in
             if let startCallImpl = startCallImpl {
-                return startCallImpl(context, uuid, maybePeerId, handle, isVideo)
+                return startCallImpl(context, uuid, maybePeerId, handle, isVideo, authorization)
             } else {
                 return .single(false)
             }
-        }, answerCall: { uuid in
-            answerCallImpl?(uuid)
+        }, answerCall: { uuid, stillRequested in
+            return answerCallImpl?(uuid, stillRequested) ?? false
         }, endCall: { uuid in
             if let endCallImpl = endCallImpl {
                 return endCallImpl(uuid)
@@ -162,7 +404,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 return .single(false)
             }
         }, setCallMuted: { uuid, isMuted in
-            setCallMutedImpl?(uuid, isMuted)
+            return setCallMutedImpl?(uuid, isMuted) ?? false
         }, audioSessionActivationChanged: { value in
             audioSessionActivationChangedImpl?(value)
         })
@@ -200,8 +442,8 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             }
         }
         
-        self.ringingStatesDisposable = (combineLatest(ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess)
-        |> mapToSignal { ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess -> Signal<([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)], Bool), NoError> in
+        self.ringingStatesDisposable = (combineLatest(ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess, self.callProxyPolicy.whenLoaded)
+        |> mapToSignal { ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess, _ -> Signal<([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)], Bool), NoError> in
             if ringingStatesByAccount.isEmpty {
                 return .single(([], enableCallKit && enabledMicrophoneAccess))
             } else {
@@ -239,7 +481,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             self?.ringingStatesUpdated(ringingStates, enableCallKit: enableCallKit)
         })
         
-        startCallImpl = { [weak self] context, uuid, maybePeerId, handle, isVideo in
+        startCallImpl = { [weak self] context, uuid, maybePeerId, handle, isVideo, authorization in
             guard let strongSelf = self else {
                 return .single(false)
             }
@@ -254,45 +496,61 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 return .single(false)
             }
             
-            return strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, internalId: uuid)
+            guard authorization?.permits(systemCallId: uuid) ?? true else { return .single(false) }
+            return strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, internalId: uuid, authorization: authorization)
             |> take(1)
             |> map { result -> Bool in
                 return result
             }
         }
         
-        answerCallImpl = { [weak self] uuid in
-            if let strongSelf = self {
-                strongSelf.currentCall?.answer(fromCallKitAction: true)
-            }
+        answerCallImpl = { [weak self] uuid, stillRequested in
+            guard stillRequested(), let self, let call = self.currentCall, call.internalId == uuid,
+                  call.mayAcknowledgeSystemAnswer else { return false }
+            // Incoming calls may legitimately be answered from a locked/background device.
+            // Protect the object identity and provider request, not the foreground account.
+            call.answer(fromCallKitAction: true, stillCurrent: { [weak self, weak call] in
+                guard let self, let call else { return false }
+                return self.currentCall === call && stillRequested()
+            })
+            return true
         }
-        
+
         endCallImpl = { [weak self] uuid in
-            guard let self else {
-                return .single(false)
-            }
-            
-            if let currentGroupCall = self.currentGroupCall {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    return conferenceSource.hangUp()
-                case let .group(groupCall):
-                    return groupCall.leave(terminateIfPossible: false)
+            guard let self else { return .single(false) }
+            if let group = self.currentGroupCall {
+                switch group {
+                case let .conferenceSource(call) where call.isIntegratedWithCallKit && call.internalId == uuid:
+                    return call.hangUp()
+                case let .group(call) where call.isConference && call.conferenceSource == uuid &&
+                        (call as? PresentationGroupCallImpl)?.isIntegratedWithCallKit == true:
+                    return call.leave(terminateIfPossible: false)
+                default: break
                 }
             }
-            if let currentCall = self.currentCall {
-                return currentCall.hangUp()
-            } else {
-                return .single(false)
-            }
+            guard let call = self.currentCall, call.isIntegratedWithCallKit, call.internalId == uuid else { return .single(false) }
+            return call.hangUp()
         }
-        
+
         setCallMutedImpl = { [weak self] uuid, isMuted in
-            if let strongSelf = self, let currentCall = strongSelf.currentCall {
-                currentCall.setIsMuted(isMuted)
+            guard let self else { return false }
+            if let group = self.currentGroupCall {
+                switch group {
+                case let .conferenceSource(call) where call.isIntegratedWithCallKit && call.internalId == uuid:
+                    call.setIsMuted(isMuted)
+                    return true
+                case let .group(call) where call.isConference && call.conferenceSource == uuid &&
+                        (call as? PresentationGroupCallImpl)?.isIntegratedWithCallKit == true:
+                    call.setIsMuted(action: isMuted ? .muted(isPushToTalkActive: false) : .unmuted)
+                    return true
+                default: break
+                }
             }
+            guard let call = self.currentCall, call.isIntegratedWithCallKit, call.internalId == uuid else { return false }
+            call.setIsMuted(isMuted)
+            return true
         }
-        
+
         audioSessionActivationChangedImpl = { [weak self] value in
             if value {
                 self?.audioSession.callKitActivatedAudioSession()
@@ -303,12 +561,10 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         
         self.proxyServerDisposable = (accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
         |> deliverOnMainQueue).start(next: { [weak self] sharedData in
-            if let strongSelf = self, let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
-                if settings.enabled && settings.useForCalls {
-                    strongSelf.proxyServer = settings.activeServer
-                } else {
-                    strongSelf.proxyServer = nil
-                }
+            if let entry = sharedData.entries[SharedDataKeys.proxySettings] {
+                self?.callProxyPolicy.receive(entry.get(ProxySettings.self))
+            } else {
+                self?.callProxyPolicy.receive(.defaultSettings)
             }
         })
         
@@ -320,26 +576,35 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         })
     }
     
-    /// The proxy a call (1-1 or group) should actually dial, resolved at call-creation time. A
-    /// WEB proxy cannot be spoken to by tgcalls, but the sidecar exposes a loopback SOCKS5
-    /// bridge when the relay supports arbitrary stream targets; without that bridge the call
-    /// stays direct, exactly as before. Reading the bridge live (not from the settings
-    /// subscription) matters: it can appear after the settings change, once the relay's WELCOME
-    /// arrives. Group calls resolve this at join time and route their media through the same
-    /// managed SOCKS5 bridge (no P2P/STUN leak).
-    public func resolvedCallProxyServer() -> ProxyServerSettings? {
-        guard let proxyServer = self.proxyServer, case .web = proxyServer.connection else {
-            return self.proxyServer
-        }
-        return webProxySidecarCallProxySettings()
+    /// A foreground UI request made during startup is retried, not rejected as a bad
+    /// proxy. Keep only the newest intent and never replay it for a switched account.
+    public func deferCallUntilProxyPolicyLoads(context: AccountContext, _ action: @escaping () -> Void) -> Bool {
+        guard !self.callProxyPolicy.loaded else { return false }
+        let eligible = combineLatest(queue: Queue.mainQueue(), self.callProxyPolicy.whenLoaded, context.sharedContext.activeAccountContexts, context.sharedContext.applicationBindings.applicationInForeground)
+        |> take(1)
+        |> timeout(5.0, queue: .mainQueue(), alternate: .complete())
+        self.pendingProxyAdmission.set(eligible.start(next: { [weak context] _, accounts, foreground in
+            guard let context, foreground, accounts.primary === context else { return }
+            action()
+        }))
+        return true
     }
-    
+
+    public var callProxyPolicyHasLoaded: Bool { return self.callProxyPolicy.loaded }
+    public var callProxyPolicyReady: Signal<Bool, NoError> { return self.callProxyPolicy.whenLoaded }
+
+    public func resolvedCallProxyRoute() -> CallMediaProxyRoute {
+        return .resolve(settings: self.callProxyPolicy.settings)
+    }
+
     deinit {
         self.currentCallDisposable.dispose()
         self.ringingStatesDisposable?.dispose()
         self.removeCurrentCallDisposable.dispose()
         self.removeCurrentGroupCallDisposable.dispose()
         self.startCallDisposable.dispose()
+        self.pendingProxyAdmission.dispose()
+        self.foregroundGroupCallIntent?.cancel()
         self.proxyServerDisposable?.dispose()
         self.callSettingsDisposable?.dispose()
         self.callToConferenceDisposable?.dispose()
@@ -372,6 +637,12 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     if strongSelf.currentUpgradedToConferenceCallId == firstState.2.id {
                         return
                     }
+                    guard case let .allowed(callProxy) = strongSelf.resolvedCallProxyRoute() else {
+                        strongSelf.callKitIntegration?.dropCall(uuid: firstState.2.id)
+                        firstState.0.account.callSessionManager.drop(internalId: firstState.2.id, reason: .hangUp, debugLog: .single(nil))
+                        return
+                    }
+
 
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
                     let experimentalSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) ?? .defaultSettings
@@ -390,7 +661,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.resolvedCallProxyServer(),
+                        proxyServer: callProxy,
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -419,6 +690,12 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     if strongSelf.currentUpgradedToConferenceCallId == firstState.2.id {
                         return
                     }
+                    guard case let .allowed(callProxy) = strongSelf.resolvedCallProxyRoute() else {
+                        strongSelf.callKitIntegration?.dropCall(uuid: firstState.2.id)
+                        firstState.0.account.callSessionManager.drop(internalId: firstState.2.id, reason: .hangUp, debugLog: .single(nil))
+                        return
+                    }
+
 
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
                     let experimentalSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) ?? .defaultSettings
@@ -437,7 +714,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.resolvedCallProxyServer(),
+                        proxyServer: callProxy,
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -463,6 +740,22 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     }
     
     public func requestCall(context: AccountContext, peerId: EnginePeer.Id, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {
+        let route = self.resolvedCallProxyRoute()
+        guard case .allowed = route else {
+            presentUnavailableCallProxy(context)
+            return .unavailable
+        }
+        if let pending = self.pendingPrivateRequest, pending.context === context,
+           pending.peerId == peerId, pending.isVideo == isVideo,
+           ProcessInfo.processInfo.systemUptime - pending.startedAt < 6.0,
+           pending.authorization.permits() {
+            // Keep the provider's one in-flight start for a repeated tap by the same owner.
+            return .requested
+        }
+        let previousCall = self.currentCall
+        let previousGroup = self.currentGroupCallValue
+        let activeSystemCalls = self.activeSystemCallIds()
+        let externalIdentity = ExternalCallConsentIdentity(hasManagedCall: previousCall != nil || previousGroup != nil, activeSystemCalls: activeSystemCalls)
         var alreadyInCallType: CallAlreadyInProgressType?
         
         if let call = self.currentCall {
@@ -475,7 +768,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 alreadyInCallType = .peer(groupCall.peerId)
             }
         } else {
-            if CXCallObserver().calls.contains(where: { $0.hasEnded == false }) {
+            if !activeSystemCalls.isEmpty {
                 alreadyInCallType = .external
             }
         }
@@ -484,12 +777,34 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             Logger.shared.log("CallTap", "manager: refused, a call is already in progress")
             return .alreadyInProgress(alreadyInCallType)
         }
+        if endCurrentIfAny {
+            guard self.replacementConsent(context: context)() else { return .unavailable }
+        }
+        let intent = ForegroundGroupCallIntent(context: context, manager: self)
+        let revision = self.callRevision.value
+        guard self.callRevision.claim(expected: revision,
+                                      sameOwner: intent.isCurrent() && externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds()),
+                                      sameRoute: self.resolvedCallProxyRoute() == route,
+                                      mayEndCurrent: endCurrentIfAny, hasCurrent: alreadyInCallType != nil) else { return .unavailable }
+        self.foregroundGroupCallIntent?.cancel()
+        self.foregroundGroupCallIntent = intent
+        let authorization = CallKitOutgoingAuthorization(check: { [weak self] ownUUID in
+            guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent,
+                  self.resolvedCallProxyRoute() == route,
+                  self.currentCall == nil || self.currentCall === previousCall,
+                  self.currentGroupCallValue == nil || self.currentGroupCallValue == previousGroup,
+                  externalIdentity.matches(activeSystemCalls: self.activeSystemCallIds(), ownSystemCall: ownUUID) else { return false }
+            return true
+        }, invalidate: { intent.cancel() })
+        self.pendingPrivateRequest = (context, peerId, isVideo, authorization, ProcessInfo.processInfo.systemUptime)
+        Queue.mainQueue().after(60.0, { [weak self, weak authorization] in
+            guard let self, let authorization, self.pendingPrivateRequest?.authorization === authorization else { return }
+            self.pendingPrivateRequest = nil
+        })
         Logger.shared.log("CallTap", "manager: starting, callKit=\(callKitIntegrationIfEnabled(self.callKitIntegration, settings: self.callSettings) != nil) current=\(self.currentCall != nil)")
         if let _ = callKitIntegrationIfEnabled(self.callKitIntegration, settings: self.callSettings) {
             let begin: () -> Void = { [weak self] in
-                guard let strongSelf = self else {
-                    return
-                }
+                guard let strongSelf = self, authorization.permits() else { return }
                 strongSelf.cancelPendingGroupCallJoin()
                 let (presentationData, present, openSettings) = strongSelf.getDeviceAccessData()
                 
@@ -518,10 +833,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 |> runOn(Queue.mainQueue())
                 let postbox = context.account.postbox
                 strongSelf.startCallDisposable.set((accessEnabledSignal
+                |> deliverOnMainQueue
                 |> mapToSignal { accessEnabled -> Signal<(EnginePeer?, String?), NoError> in
-                    if !accessEnabled {
-                        return .single((nil, nil))
-                    }
+                    guard accessEnabled, authorization.permits() else { return .single((nil, nil)) }
                     return postbox.transaction { transaction -> (EnginePeer?, String?) in
                         var foundLocalId: String?
                         transaction.enumerateDeviceContactImportInfoItems({ _, value in
@@ -543,41 +857,43 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
                 }
                 |> deliverOnMainQueue).start(next: { peer, localContactId in
-                    guard let strongSelf = self, let peer = peer else {
-                        return
-                    }
+                    guard let strongSelf = self, let peer = peer, authorization.permits() else { return }
                     var phoneNumber: String?
                     if case let .user(peer) = peer, let phone = peer.phone {
                         phoneNumber = formatPhoneNumber(context: context, number: phone)
                     }
-                    strongSelf.callKitIntegration?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, localContactId: localContactId, isVideo: isVideo, displayTitle: peer.debugDisplayTitle, failed: { [weak self] in
-                        guard let strongSelf = self, strongSelf.currentCall == nil else {
-                            return
-                        }
+                    strongSelf.callKitIntegration?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, localContactId: localContactId, isVideo: isVideo, displayTitle: peer.debugDisplayTitle, authorization: authorization, failed: { [weak self] fallback in
+                        guard let strongSelf = self, fallback.permits() else { return .single(false) }
                         Logger.shared.log("PresentationCallManager", "CallKit refused the outgoing call, placing it without system integration")
-                        let _ = strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, bypassCallKit: true).start()
+                        return strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, bypassCallKit: true, authorization: fallback)
                     })
                 }))
             }
-            if let currentCall = self.currentCall {
+            guard authorization.permits() else { return .unavailable }
+            if let currentCall = previousCall {
                 self.callKitIntegration?.dropCall(uuid: currentCall.internalId)
-                self.startCallDisposable.set((currentCall.hangUp()
+                intent.endingPrevious.set((currentCall.hangUp()
+                |> filter { $0 }
+                |> take(1)
+                |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                 |> deliverOnMainQueue).start(next: { _ in
                     begin()
                 }))
-            } else if let currentGroupCall = self.currentGroupCallValue {
+            } else if let currentGroupCall = previousGroup {
                 switch currentGroupCall {
                 case let .conferenceSource(conferenceSource):
-                    self.startCallDisposable.set((conferenceSource.hangUp()
+                    intent.endingPrevious.set((conferenceSource.hangUp()
                     |> filter { $0 }
                     |> take(1)
+                    |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                     |> deliverOnMainQueue).start(next: { _ in
                         begin()
                     }))
                 case let .group(groupCall):
-                    self.startCallDisposable.set((groupCall.leave(terminateIfPossible: false)
+                    intent.endingPrevious.set((groupCall.leave(terminateIfPossible: false)
                     |> filter { $0 }
                     |> take(1)
+                    |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                     |> deliverOnMainQueue).start(next: { _ in
                         begin()
                     }))
@@ -587,30 +903,34 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             }
         } else {
             let begin: () -> Void = { [weak self] in
-                guard let strongSelf = self else {
-                    return
-                }
+                guard let strongSelf = self, authorization.permits() else { return }
                 strongSelf.cancelPendingGroupCallJoin()
-                let _ = strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo).start()
+                let _ = strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, authorization: authorization).start()
             }
-            if let currentCall = self.currentCall {
-                self.startCallDisposable.set((currentCall.hangUp()
+            guard authorization.permits() else { return .unavailable }
+            if let currentCall = previousCall {
+                intent.endingPrevious.set((currentCall.hangUp()
+                |> filter { $0 }
+                |> take(1)
+                |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                 |> deliverOnMainQueue).start(next: { _ in
                     begin()
                 }))
-            } else if let currentGroupCall = self.currentGroupCallValue {
+            } else if let currentGroupCall = previousGroup {
                 switch currentGroupCall {
                 case let .conferenceSource(conferenceSource):
-                    self.startCallDisposable.set((conferenceSource.hangUp()
+                    intent.endingPrevious.set((conferenceSource.hangUp()
                     |> filter { $0 }
                     |> take(1)
+                    |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                     |> deliverOnMainQueue).start(next: { _ in
                         begin()
                     }))
                 case let .group(groupCall):
-                    self.startCallDisposable.set((groupCall.leave(terminateIfPossible: false)
+                    intent.endingPrevious.set((groupCall.leave(terminateIfPossible: false)
                     |> filter { $0 }
                     |> take(1)
+                    |> timeout(60.0, queue: .mainQueue(), alternate: .complete())
                     |> deliverOnMainQueue).start(next: { _ in
                         begin()
                     }))
@@ -627,8 +947,35 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         peerId: EnginePeer.Id,
         isVideo: Bool,
         internalId: CallSessionInternalId = CallSessionInternalId(),
-        bypassCallKit: Bool = false
+        bypassCallKit: Bool = false,
+        authorization: CallKitOutgoingAuthorization? = nil
     ) -> Signal<Bool, NoError> {
+        // The nil path is for a genuine system-originated action, not an app
+        // UI replacement. It does not require foreground but may not take over
+        // an unrelated existing managed call.
+        let permits: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            if let authorization {
+                guard authorization.permits() else { return false }
+                if authorization.isUIIntent { return true }
+            }
+            return self.currentCall == nil && self.currentGroupCallValue == nil
+        }
+        guard permits() else { return .single(false) }
+        if !self.callProxyPolicy.loaded {
+            // CallKit's own entry point can precede both the app UI and the settings
+            // observer. Keep the same UUID/context and honor normal Signal cancellation.
+            return self.callProxyPolicy.whenLoaded
+            |> deliverOnMainQueue
+            |> mapToSignal { [weak self] _ -> Signal<Bool, NoError> in
+                guard let self else { return .single(false) }
+                return self.startCall(context: context, peerId: peerId, isVideo: isVideo, internalId: internalId, bypassCallKit: bypassCallKit, authorization: authorization)
+            }
+        }
+        guard case .allowed = self.resolvedCallProxyRoute() else {
+            presentUnavailableCallProxy(context)
+            return .single(false)
+        }
         let (presentationData, present, openSettings) = self.getDeviceAccessData()
         
         let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
@@ -658,18 +1005,19 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         let networkType = context.account.networkType
         let accountManager = self.accountManager
         return accessEnabledSignal
+        |> deliverOnMainQueue
         |> mapToSignal { [weak self] accessEnabled -> Signal<Bool, NoError> in
-            if !accessEnabled {
-                return .single(false)
-            }
+            guard accessEnabled, permits() else { return .single(false) }
             
             let areVideoCallsAvailable = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.AreVideoCallsAvailable(id: peerId))
             
             let request = areVideoCallsAvailable
-            |> mapToSignal { areVideoCallsAvailable -> Signal<CallSessionInternalId, NoError> in
+            |> deliverOnMainQueue
+            |> mapToSignal { areVideoCallsAvailable -> Signal<CallSessionInternalId?, NoError> in
+                guard permits() else { return .single(nil) }
                 let isVideoPossible: Bool = areVideoCallsAvailable
-                
                 return context.account.callSessionManager.request(peerId: peerId, isVideo: isVideo, enableVideo: isVideoPossible, internalId: internalId)
+                |> map(Optional.init)
             }
             
             return (combineLatest(queue: .mainQueue(),
@@ -688,12 +1036,24 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 areVideoCallsAvailable
             )
             |> deliverOnMainQueue
-            |> beforeNext { internalId, currentNetworkType, isContact, preferences, sharedData, areVideoCallsAvailable in
-                if let strongSelf = self, accessEnabled {
-                    if let currentCall = strongSelf.currentCall {
-                        currentCall.rejectBusy()
+            |> map { internalId, currentNetworkType, isContact, preferences, sharedData, areVideoCallsAvailable -> Bool in
+                if let strongSelf = self, accessEnabled, let internalId {
+                    guard permits() else {
+                        // Only our own just-issued request may be cancelled here.
+                        if authorization?.ownsSystemCall(internalId) == true {
+                            strongSelf.callKitIntegration?.dropCall(uuid: internalId)
+                        }
+                        context.account.callSessionManager.drop(internalId: internalId, reason: .hangUp, debugLog: .single(nil))
+                        return false
                     }
-
+                    guard case let .allowed(callProxy) = strongSelf.resolvedCallProxyRoute() else {
+                        strongSelf.callKitIntegration?.dropCall(uuid: internalId)
+                        context.account.callSessionManager.drop(internalId: internalId, reason: .hangUp, debugLog: .single(nil))
+                        presentUnavailableCallProxy(context)
+                        return false
+                    }
+                    // Authorization already bound any preceding managed call;
+                    // never reject a newly current unrelated call at promotion.
                     let configuration = preferences.0?.get(VoipConfiguration.self) ?? .defaultValue
                     let appConfiguration = preferences.1?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
                     
@@ -717,7 +1077,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: true,
                         incomingConferenceSource: nil,
                         peer: nil,
-                        proxyServer: strongSelf.resolvedCallProxyServer(),
+                        proxyServer: callProxy,
                         auxiliaryServers: [],
                         currentNetworkType: currentNetworkType,
                         updatedNetworkType: context.account.networkType,
@@ -728,16 +1088,17 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         preferredVideoCodec: nil
                     )
                     strongSelf.updateCurrentCall(call)
+                    return true
                 }
+                return false
             })
-            |> mapToSignal { value -> Signal<Bool, NoError> in
-                return .single(true)
-            }
         }
     }
     
     private func updateCurrentCall(_ value: PresentationCallImpl?) {
         if value != nil {
+            self.pendingPrivateRequest = nil
+            self.foregroundGroupCallIntent?.cancel()
             self.cancelPendingGroupCallJoin()
         }
         let wasEmpty = self.currentCallValue == nil
@@ -747,6 +1108,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
         
         if self.currentCallValue !== value {
+            self.callRevision.changed()
             self.currentCallValue = value
             
             self.callToConferenceDisposable?.dispose()
@@ -795,7 +1157,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
     }
     
-    private func updateCurrentGroupCall(_ value: VideoChatCall?) {
+    private func updateCurrentGroupCall(_ value: VideoChatCall?, admittedIntent: ForegroundGroupCallIntent? = nil) {
         if value != nil {
             self.cancelPendingGroupCallJoin()
         }
@@ -806,6 +1168,11 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
         
         if self.currentGroupCallValue != value {
+            self.callRevision.changed()
+            if value != nil && self.foregroundGroupCallIntent !== admittedIntent {
+                self.pendingPrivateRequest = nil
+                self.foregroundGroupCallIntent?.cancel()
+            }
             if case let .group(groupCall) = self.currentGroupCallValue, let conferenceSourceId = groupCall.conferenceSource {
                 groupCall.accountContext.account.callSessionManager.drop(internalId: conferenceSourceId, reason: .hangUp, debugLog: .single(nil))
                 (groupCall as! PresentationGroupCallImpl).callKitIntegration?.dropCall(uuid: conferenceSourceId)
@@ -884,7 +1251,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
     }
     
-    private func requestScheduleGroupCall(accountContext: AccountContext, peerId: EnginePeer.Id, internalId: CallSessionInternalId = CallSessionInternalId(), parentController: ViewController) -> Signal<Bool, NoError> {
+    private func requestScheduleGroupCall(accountContext: AccountContext, peerId: EnginePeer.Id, internalId: CallSessionInternalId = CallSessionInternalId(), parentController: ViewController, intent: ForegroundGroupCallIntent, admittedRoute: CallMediaProxyRoute) -> Signal<Bool, NoError> {
         let (presentationData, present, openSettings) = self.getDeviceAccessData()
         
         let isVideo = false
@@ -919,7 +1286,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         )
         |> deliverOnMainQueue
         |> mapToSignal { [weak self, weak parentController] accessEnabled, peer -> Signal<Bool, NoError> in
-            guard let self else {
+            guard let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
                 return .single(false)
             }
             
@@ -933,6 +1300,8 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             }
             
             if let parentController {
+                let sheetRevision = self.callRevision.value
+                let sheetOwner = ForegroundGroupCallIntent(context: accountContext, manager: self, maximumAge: 600.0)
                 parentController.push(ScheduleVideoChatSheetScreen(
                     context: accountContext,
                     scheduleAction: { [weak self] timestamp in
@@ -940,28 +1309,41 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                             return
                         }
                         
-                        let call = PresentationGroupCallImpl(
-                            accountContext: accountContext,
-                            audioSession: self.audioSession,
-                            callKitIntegration: nil,
-                            getDeviceAccessData: self.getDeviceAccessData,
-                            initialCall: nil,
-                            internalId: internalId,
-                            peerId: peerId,
-                            isChannel: isChannel,
-                            invite: nil,
-                            joinAsPeerId: nil,
-                            isStream: false,
-                            streamPeerId: nil,
-                            keyPair: nil,
-                            conferenceSourceId: nil,
-                            isConference: false,
-                            beginWithVideo: false,
-                            sharedAudioContext: nil
-                        )
-                        call.schedule(timestamp: timestamp)
+                        // A fresh tap on an old sheet is not permission to replace a live/newer call.
+                        guard sheetOwner.isCurrent(), self.callRevision.value == sheetRevision, self.foregroundGroupCallIntent === intent,
+                              self.currentManagedCallKind == nil, self.resolvedCallProxyRoute() == admittedRoute else { return }
+                        let scheduledIntent = ForegroundGroupCallIntent(context: accountContext, manager: self)
+                        self.admitGroupTransition(scheduledIntent, route: admittedRoute, canEndCurrent: false, begin: { [weak self] in
+                            guard let self, scheduledIntent.isCurrent(), self.foregroundGroupCallIntent === scheduledIntent,
+                                  self.currentManagedCallKind == nil, self.resolvedCallProxyRoute() == admittedRoute else { return }
+                            guard let call = PresentationGroupCallImpl(
+                                accountContext: accountContext,
+                                audioSession: self.audioSession,
+                                callKitIntegration: nil,
+                                getDeviceAccessData: self.getDeviceAccessData,
+                                initialCall: nil,
+                                internalId: internalId,
+                                peerId: peerId,
+                                isChannel: isChannel,
+                                invite: nil,
+                                joinAsPeerId: nil,
+                                isStream: false,
+                                streamPeerId: nil,
+                                keyPair: nil,
+                                conferenceSourceId: nil,
+                                isConference: false,
+                                beginWithVideo: false,
+                                sharedAudioContext: nil,
+                                admittedRoute: admittedRoute
+                            ) else { return }
+                            guard scheduledIntent.isCurrent(), self.foregroundGroupCallIntent === scheduledIntent else {
+                                let _ = call.leave(terminateIfPossible: false)
+                                return
+                            }
+                            call.schedule(timestamp: timestamp)
                         
-                        self.updateCurrentGroupCall(.group(call))
+                            self.updateCurrentGroupCall(.group(call), admittedIntent: scheduledIntent)
+                        })
                     }
                 ))
             }
@@ -971,53 +1353,23 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     }
     
     public func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult {
+        let admittedRoute = self.resolvedCallProxyRoute()
+        guard case .allowed = admittedRoute else {
+            presentUnavailableCallProxy(context)
+            return .unavailable
+        }
+        if !endCurrentIfAny, let kind = self.currentManagedCallKind { return .alreadyInProgress(kind) }
+        let intent = ForegroundGroupCallIntent(context: context, manager: self)
         let begin: () -> Void = { [weak self, weak parentController] in
-            self?.cancelPendingGroupCallJoin()
-            guard let parentController else {
-                return
-            }
-            let _ = self?.requestScheduleGroupCall(accountContext: context, peerId: peerId, parentController: parentController).start()
+            guard let self, let parentController, self.foregroundGroupCallIntent === intent else { return }
+            self.cancelPendingGroupCallJoin()
+            let _ = intent.confirmed().startStandalone(next: { [weak self, weak parentController] confirmed in
+                guard confirmed, let self, let parentController, intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return }
+                let _ = self.requestScheduleGroupCall(accountContext: context, peerId: peerId, parentController: parentController, intent: intent, admittedRoute: admittedRoute).start()
+            })
         }
-        
-        if let currentGroupCall = self.currentGroupCallValue {
-            if endCurrentIfAny {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    self.startCallDisposable.set((conferenceSource.hangUp()
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
-                    }))
-                case let .group(groupCall):
-                    self.startCallDisposable.set((groupCall.leave(terminateIfPossible: false)
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
-                    }))
-                }
-            } else {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    return .alreadyInProgress(.peer(conferenceSource.peerId))
-                case let .group(groupCall):
-                    return .alreadyInProgress(.peer(groupCall.peerId))
-                }
-            }
-        } else if let currentCall = self.currentCall {
-            if endCurrentIfAny {
-                self.callKitIntegration?.dropCall(uuid: currentCall.internalId)
-                self.startCallDisposable.set((currentCall.hangUp()
-                |> deliverOnMainQueue).start(next: { _ in
-                    begin()
-                }))
-            } else {
-                return .alreadyInProgress(.peer(currentCall.peerId))
-            }
-        } else {
-            begin()
-        }
+
+        self.admitGroupTransition(intent, route: admittedRoute, canEndCurrent: endCurrentIfAny, begin: begin)
         return .success
     }
     
@@ -1027,6 +1379,13 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     }
     
     public func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool) -> JoinGroupCallManagerResult {
+        let admittedRoute = self.resolvedCallProxyRoute()
+        guard case let .allowed(proxy) = admittedRoute, !(initialCall.isStream == true && proxy != nil) else {
+            presentUnavailableCallProxy(context)
+            return .unavailable
+        }
+        if !endCurrentIfAny, let kind = self.currentManagedCallKind { return .alreadyInProgress(kind) }
+        let intent = ForegroundGroupCallIntent(context: context, manager: self)
         let begin: () -> Void = { [weak self] in
             guard let self else {
                 return
@@ -1054,7 +1413,11 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     }
                 }
             }, completion: { [weak self] isStream in
-                guard let self else {
+                guard let self, intent.isCurrent() else {
+                    return
+                }
+                guard self.resolvedCallProxyRoute() == admittedRoute, !(isStream && proxy != nil) else {
+                    presentUnavailableCallProxy(context)
                     return
                 }
                 let resolvedCall = EngineGroupCallDescription(
@@ -1067,56 +1430,18 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 )
                 if let requestJoinAsPeerId = requestJoinAsPeerId, !isStream {
                     requestJoinAsPeerId({ [weak self] joinAsPeerId in
-                        guard let self else {
+                        guard let self, intent.isCurrent() else {
                             return
                         }
-                        self.startCallDisposable.set(self.startGroupCall(accountContext: context, peerId: peerId, invite: invite, joinAsPeerId: joinAsPeerId, initialCall: resolvedCall).startStrict())
+                        self.startCallDisposable.set(self.startGroupCall(accountContext: context, peerId: peerId, invite: invite, joinAsPeerId: joinAsPeerId, initialCall: resolvedCall, admittedRoute: admittedRoute, intent: intent).startStrict())
                     })
                 } else {
-                    self.startCallDisposable.set(self.startGroupCall(accountContext: context, peerId: peerId, invite: invite, joinAsPeerId: nil, initialCall: resolvedCall).startStrict())
+                    self.startCallDisposable.set(self.startGroupCall(accountContext: context, peerId: peerId, invite: invite, joinAsPeerId: nil, initialCall: resolvedCall, admittedRoute: admittedRoute, intent: intent).startStrict())
                 }
             })
         }
         
-        if let currentGroupCall = self.currentGroupCallValue {
-            if endCurrentIfAny {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    self.startCallDisposable.set((conferenceSource.hangUp()
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
-                    }))
-                case let .group(groupCall):
-                    self.startCallDisposable.set((groupCall.leave(terminateIfPossible: false)
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
-                    }))
-                }
-            } else {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    return .alreadyInProgress(.peer(conferenceSource.peerId))
-                case let .group(groupCall):
-                    return .alreadyInProgress(.peer(groupCall.peerId))
-                }
-            }
-        } else if let currentCall = self.currentCall {
-            if endCurrentIfAny {
-                self.callKitIntegration?.dropCall(uuid: currentCall.internalId)
-                self.startCallDisposable.set((currentCall.hangUp()
-                |> deliverOnMainQueue).start(next: { _ in
-                    begin()
-                }))
-            } else {
-                return .alreadyInProgress(.peer(currentCall.peerId))
-            }
-        } else {
-            begin()
-        }
+        self.admitGroupTransition(intent, route: admittedRoute, canEndCurrent: endCurrentIfAny, begin: begin)
         return .joined
     }
     
@@ -1126,6 +1451,8 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         invite: String?,
         joinAsPeerId: EnginePeer.Id?,
         initialCall: EngineGroupCallDescription,
+        admittedRoute: CallMediaProxyRoute,
+        intent: ForegroundGroupCallIntent,
         internalId: CallSessionInternalId = CallSessionInternalId()
     ) -> Signal<Bool, NoError> {
         // Joining must not require the microphone: a video chat is joined muted and a live stream never records.
@@ -1137,17 +1464,22 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                 return .single(false)
             }
 
-            strongSelf.createGroupCall(
-                accountContext: accountContext,
-                peerId: peerId,
-                peer: peer,
-                initialCall: initialCall,
-                internalId: internalId,
-                invite: invite,
-                joinAsPeerId: joinAsPeerId
-            )
-        
-            return .single(true)
+            return intent.confirmed()
+            |> map { [weak strongSelf] confirmed -> Bool in
+                guard confirmed, let strongSelf, intent.isCurrent(),
+                      strongSelf.foregroundGroupCallIntent === intent else { return false }
+                return strongSelf.createGroupCall(
+                    accountContext: accountContext,
+                    peerId: peerId,
+                    peer: peer,
+                    initialCall: initialCall,
+                    internalId: internalId,
+                    invite: invite,
+                    joinAsPeerId: joinAsPeerId,
+                    admittedRoute: admittedRoute,
+                    intent: intent
+                )
+            }
         }
     }
     
@@ -1158,14 +1490,17 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         initialCall: EngineGroupCallDescription,
         internalId: CallSessionInternalId,
         invite: String?,
-        joinAsPeerId: EnginePeer.Id?
-    ) {
+        joinAsPeerId: EnginePeer.Id?,
+        admittedRoute: CallMediaProxyRoute,
+        intent: ForegroundGroupCallIntent
+    ) -> Bool {
+        guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return false }
         var isChannel = false
         if let peer = peer, case let .channel(channel) = peer, case .broadcast = channel.info {
             isChannel = true
         }
                 
-        let call = PresentationGroupCallImpl(
+        guard let call = PresentationGroupCallImpl(
             accountContext: accountContext,
             audioSession: self.audioSession,
             callKitIntegration: nil,
@@ -1183,9 +1518,15 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             isConference: false,
             beginWithVideo: false,
             sharedAudioContext: nil,
-            isRtmpStream: initialCall.isStream ?? false
-        )
-        self.updateCurrentGroupCall(.group(call))
+            isRtmpStream: initialCall.isStream ?? false,
+            admittedRoute: admittedRoute
+        ) else { return false }
+        guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
+            let _ = call.leave(terminateIfPossible: false)
+            return false
+        }
+        self.updateCurrentGroupCall(.group(call), admittedIntent: intent)
+        return true
     }
     
     public func joinConferenceCall(
@@ -1195,115 +1536,105 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         beginWithVideo: Bool,
         invitePeerIds: [EnginePeer.Id],
         endCurrentIfAny: Bool,
-        unmuteByDefault: Bool
+        unmuteByDefault: Bool,
+        onAdmitted: (() -> Void)?
     ) -> JoinGroupCallManagerResult {
+        let admittedRoute = self.resolvedCallProxyRoute()
+        guard case .allowed = admittedRoute else {
+            presentUnavailableCallProxy(accountContext)
+            return .unavailable
+        }
+        if !endCurrentIfAny, let kind = self.currentManagedCallKind { return .alreadyInProgress(kind) }
+        let intent = ForegroundGroupCallIntent(context: accountContext, manager: self)
         let createCall: (Bool) -> Void = { [weak self] unmuteByDefault in
             guard let self else {
                 return
             }
             
-            let keyPair: TelegramKeyPair
-            guard let keyPairValue = TelegramE2EEncryptionProviderImpl.shared.generateKeyPair() else {
-                return
-            }
-            keyPair = keyPairValue
-            
-            let call = PresentationGroupCallImpl(
-                accountContext: accountContext,
-                audioSession: self.audioSession,
-                callKitIntegration: nil,
-                getDeviceAccessData: self.getDeviceAccessData,
-                initialCall: (initialCall, reference),
-                internalId: CallSessionInternalId(),
-                peerId: nil,
-                isChannel: false,
-                invite: nil,
-                joinAsPeerId: nil,
-                isStream: false,
-                streamPeerId: nil,
-                keyPair: keyPair,
-                conferenceSourceId: nil,
-                isConference: true,
-                beginWithVideo: beginWithVideo,
-                sharedAudioContext: nil,
-                unmuteByDefault: unmuteByDefault
-            )
-            for peerId in invitePeerIds {
-                let _ = call.invitePeer(peerId, isVideo: beginWithVideo)
-            }
-            self.updateCurrentGroupCall(.group(call))
+            let _ = intent.confirmed().startStandalone(next: { [weak self] confirmed in
+                guard confirmed, let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return }
+                guard self.resolvedCallProxyRoute() == admittedRoute else {
+                    presentUnavailableCallProxy(accountContext)
+                    return
+                }
+                guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return }
+                let keyPair: TelegramKeyPair
+                guard let keyPairValue = TelegramE2EEncryptionProviderImpl.shared.generateKeyPair() else {
+                    return
+                }
+                keyPair = keyPairValue
+
+                guard let call = PresentationGroupCallImpl(
+                    accountContext: accountContext,
+                    audioSession: self.audioSession,
+                    callKitIntegration: nil,
+                    getDeviceAccessData: self.getDeviceAccessData,
+                    initialCall: (initialCall, reference),
+                    internalId: CallSessionInternalId(),
+                    peerId: nil,
+                    isChannel: false,
+                    invite: nil,
+                    joinAsPeerId: nil,
+                    isStream: false,
+                    streamPeerId: nil,
+                    keyPair: keyPair,
+                    conferenceSourceId: nil,
+                    isConference: true,
+                    beginWithVideo: beginWithVideo,
+                    sharedAudioContext: nil,
+                    unmuteByDefault: unmuteByDefault, admittedRoute: admittedRoute
+                ) else { return }
+                for peerId in invitePeerIds {
+                    guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
+                        let _ = call.leave(terminateIfPossible: false)
+                        return
+                    }
+                    let _ = call.invitePeer(peerId, isVideo: beginWithVideo)
+                }
+                guard intent.isCurrent(), self.foregroundGroupCallIntent === intent else {
+                    let _ = call.leave(terminateIfPossible: false)
+                    return
+                }
+                self.updateCurrentGroupCall(.group(call), admittedIntent: intent)
+                if intent.isCurrent(), self.foregroundGroupCallIntent === intent { onAdmitted?() }
+            })
         }
         let begin: () -> Void = { [weak self] in
-            guard let self else {
+            guard let self, self.foregroundGroupCallIntent === intent else {
                 return
             }
-            self.cancelPendingGroupCallJoin()
-            // Joining with the microphone on asks for access before the call's audio starts; without it the call still
-            // joins, muted. A grant here keeps the microphone on, as the call was started with it on; only a grant asked
-            // for mid-call leaves the call muted (GroupCallMicrophoneAccessGate). A newer start (startCallDisposable)
-            // supersedes a pending request.
-            if unmuteByDefault && DeviceAccess.isMicrophoneAccessAuthorized() != true {
-                let (presentationData, present, openSettings) = self.getDeviceAccessData()
-                let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
-                    DeviceAccess.authorizeAccess(to: .microphone(.voiceCall), presentationData: presentationData, present: { c, a in
-                        present(c, a)
-                    }, openSettings: {
-                        openSettings()
-                    }, { value in
-                        subscriber.putNext(value)
-                        subscriber.putCompletion()
-                    })
-                    return EmptyDisposable
-                }
-                |> runOn(Queue.mainQueue())
-                self.startCallDisposable.set((accessEnabledSignal
-                |> deliverOnMainQueue).startStrict(next: { value in
-                    createCall(value)
-                }))
-            } else {
-                createCall(unmuteByDefault)
-            }
-        }
-        
-        if let currentGroupCall = self.currentGroupCallValue {
-            if endCurrentIfAny {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    self.startCallDisposable.set((conferenceSource.hangUp()
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
+            let _ = intent.confirmed().startStandalone(next: { [weak self] confirmed in
+                guard confirmed, let self, intent.isCurrent(), self.foregroundGroupCallIntent === intent else { return }
+                self.cancelPendingGroupCallJoin()
+                // Joining with the microphone on asks for access before the call's audio starts; without it the call still
+                // joins, muted. A grant here keeps the microphone on, as the call was started with it on; only a grant asked
+                // for mid-call leaves the call muted (GroupCallMicrophoneAccessGate). A newer start (startCallDisposable)
+                // supersedes a pending request.
+                if unmuteByDefault && DeviceAccess.isMicrophoneAccessAuthorized() != true {
+                    let (presentationData, present, openSettings) = self.getDeviceAccessData()
+                    let accessEnabledSignal: Signal<Bool, NoError> = Signal { subscriber in
+                        DeviceAccess.authorizeAccess(to: .microphone(.voiceCall), presentationData: presentationData, present: { c, a in
+                            present(c, a)
+                        }, openSettings: {
+                            openSettings()
+                        }, { value in
+                            subscriber.putNext(value)
+                            subscriber.putCompletion()
+                        })
+                        return EmptyDisposable
+                    }
+                    |> runOn(Queue.mainQueue())
+                    self.startCallDisposable.set((accessEnabledSignal
+                    |> deliverOnMainQueue).startStrict(next: { value in
+                        createCall(value)
                     }))
-                case let .group(groupCall):
-                    self.startCallDisposable.set((groupCall.leave(terminateIfPossible: false)
-                    |> filter { $0 }
-                    |> take(1)
-                    |> deliverOnMainQueue).start(next: { _ in
-                        begin()
-                    }))
+                } else {
+                    createCall(unmuteByDefault)
                 }
-            } else {
-                switch currentGroupCall {
-                case let .conferenceSource(conferenceSource):
-                    return .alreadyInProgress(.peer(conferenceSource.peerId))
-                case let .group(groupCall):
-                    return .alreadyInProgress(.peer(groupCall.peerId))
-                }
-            }
-        } else if let currentCall = self.currentCall {
-            if endCurrentIfAny {
-                self.callKitIntegration?.dropCall(uuid: currentCall.internalId)
-                self.startCallDisposable.set((currentCall.hangUp()
-                |> deliverOnMainQueue).start(next: { _ in
-                    begin()
-                }))
-            } else {
-                return .alreadyInProgress(.peer(currentCall.peerId))
-            }
-        } else {
-            begin()
+            })
         }
+
+        self.admitGroupTransition(intent, route: admittedRoute, canEndCurrent: endCurrentIfAny, begin: begin)
         return .joined
     }
 }

@@ -1,0 +1,111 @@
+import Foundation
+enum NoError {}
+final class MetaDisposable {func dispose(){};func set(_ d:MetaDisposable){}}
+final class DisposableSet{func add(_ d:MetaDisposable){};func remove(_ d:MetaDisposable){}}
+struct Signal<A,B>{let result:A;static func single(_ v:A)->Self{.init(result:v)}
+func start(next:((A)->Void)?=nil)->MetaDisposable{next?(result);return MetaDisposable()}}
+precedencegroup Pipeline{associativity:left}
+infix operator |> : Pipeline
+func |> <A,B>(v:A,f:(A)->B)->B{f(v)}
+func deliverOnMainQueue<A,B>(_ s:Signal<A,B>)->Signal<A,B>{s}
+func afterDisposed<A,B>(_ f:@escaping()->Void)->(Signal<A,B>)->Signal<A,B>{{s in s}}
+enum AccessKind {case microphone(Usage),camera(Usage)}
+enum Usage{case voiceCall,videoCall}
+enum DeviceAccess {static var mic:((Bool)->Void)?,camera:((Bool)->Void)?
+static func authorizeAccess(to kind:AccessKind,presentationData:Int,present:(Int,Int)->Void,openSettings:()->Void,_ complete:@escaping(Bool)->Void){
+switch kind {case .microphone:mic=complete;case .camera:camera=complete}}}
+enum CallState {case ringing,accepting,active,dropping,terminated}
+enum Media {case video,audio}
+enum ConferenceState {case preparing}
+struct CallSession {let id:UUID,stableId:Int?,isOutgoing:Bool,type:Media,state:CallState,isVideoPossible:Bool}
+final class PrivateSession {var accepted:[UUID]=[];func accept(internalId:UUID){accepted.append(internalId)}}
+final class System {func answerCall(uuid:UUID){}}
+final class Personal {let internalId=UUID();var isIntegratedWithCallKit=true,isOutgoing=false,isMovedToConference=false,isVideo=false
+var userEndedCall=false,receivedAnswerSubmitted=false
+lazy var sessionState:CallSession? = .init(id:internalId,stableId:nil,isOutgoing:false,type:.audio,state:.ringing,isVideoPossible:true)
+let callSessionManager=PrivateSession();var callKitIntegration:System?;var incomingConferenceSource:Int?,conferenceStateValue:ConferenceState?,isAcceptingIncomingConference=false,sessionStateDisposable:MetaDisposable?,conferenceStableId:Int?,audioSessionControl:Int?
+var ended=0,mute:[Bool]=[];func hangUp()->Signal<Bool,NoError>{ended+=1;userEndedCall=true;return .single(true)}
+func setIsMuted(_ b:Bool){mute.append(b)}
+func getDeviceAccessData()->(Int,(Int,Int)->Void,()->Void){(1,{_,_ in},{})}
+func updateSessionState(sessionState:CallSession,callContextState:Int?,reception:Int?,audioSessionControl:Int?){self.sessionState=sessionState}
+// @@CANANSWER
+// @@ANSWER
+}
+enum Mute:Equatable {case muted(isPushToTalkActive:Bool),unmuted}
+protocol GroupType:AnyObject {var conferenceSource:UUID?{get};var isConference:Bool{get};func leave(terminateIfPossible:Bool)->Signal<Bool,NoError>;func setIsMuted(action:Mute)}
+final class PresentationGroupCallImpl:GroupType {var conferenceSource:UUID?,isIntegratedWithCallKit=false,isConference=false,ended=0,mutes:[Mute]=[]
+func leave(terminateIfPossible:Bool)->Signal<Bool,NoError>{ended+=1;return .single(true)};func setIsMuted(action:Mute){mutes.append(action)}}
+enum Group {case conferenceSource(Personal),group(any GroupType)}
+final class Manager {var currentCall:Personal?,currentGroupCall:Group?
+var answerCallImpl:((UUID,@escaping ()->Bool)->Bool)?,endCallImpl:((UUID)->Signal<Bool,NoError>)?,setCallMutedImpl:((UUID,Bool)->Bool)?
+func wire(){
+// @@ACTIONS
+}}
+final class Logger {static let shared=Logger();func log(_ a:String,_ b:String){}}
+class Action {let callUUID:UUID,uuid=UUID();var accepted=false,failed=false;init(_ id:UUID){callUUID=id}
+func fulfill(){accepted=true};func fail(){failed=true}}
+final class CXAnswerCallAction:Action{}
+final class CXStartCallAction:Action{}
+final class Queue {
+    private static let shared=Queue()
+    var scheduled:[()->Void]=[]
+    static func mainQueue()->Queue {shared}
+    func after(_ delay:Double,_ work:@escaping()->Void) {scheduled.append(work)}
+    func flush(){let current=scheduled;scheduled.removeAll();current.forEach{$0()}}
+}
+final class CXSetMutedCallAction:Action {let isMuted=true}
+final class CXEndCallAction:Action{func fulfill(withDateEnded:Date){accepted=true}}
+enum EndReason { case failed }
+final class CXProvider {
+    var ended:[UUID]=[]
+    func reportCall(with uuid:UUID, endedAt:Date?, reason:EndReason){ended.append(uuid)}
+}
+struct StubObservedCall { let uuid:UUID; var hasEnded=false,hasConnected=false,isOutgoing=true }
+final class StubCallObserver { var calls:[StubObservedCall]=[] }
+final class StubCallController { let callObserver=StubCallObserver() }
+final class Coordinator {
+var pendingAnswerGrants:[UUID:UUID]=[:],currentStartCallAccount:(UUID,Int)?,currentStartCallPeerId:Int?,currentStartCallTimestamp:Double=0,uuidToPeerIdMapping:[UUID:Int]=[:],activeCalls=Set<UUID>(),alreadyReportedIncomingCalls=Set<UUID>()
+let disposableSet=DisposableSet()
+var answerCall:((UUID,@escaping ()->Bool)->Bool)?,endCall:((UUID)->Signal<Bool,NoError>)?,setCallMuted:((UUID,Bool)->Bool)?
+// @@PROVIDER
+// @@RESET
+}
+let manager=Manager();manager.wire();let bridge=Coordinator(),os=CXProvider();bridge.answerCall=manager.answerCallImpl;bridge.endCall=manager.endCallImpl;bridge.setCallMuted=manager.setCallMutedImpl
+var checks=0
+func check(_ condition:@autoclosure()->Bool,_ message:String){precondition(condition(),message);checks+=1}
+func answer(_ id:UUID)->CXAnswerCallAction{let a=CXAnswerCallAction(id);bridge.provider(os,perform:a);return a}
+func end(_ id:UUID)->CXEndCallAction{let a=CXEndCallAction(id);bridge.provider(os,perform:a);return a}
+func mute(_ id:UUID)->CXSetMutedCallAction{let a=CXSetMutedCallAction(id);bridge.provider(os,perform:a);return a}
+let old=UUID(),c=Personal();manager.currentCall=c
+check(answer(old).failed && DeviceAccess.mic==nil,"stale answer")
+check(end(old).failed && c.ended==0,"stale end")
+check(mute(old).failed && c.mute.isEmpty,"stale mute")
+check(mute(c.internalId).accepted && c.mute==[true],"mute uses call UUID, not action UUID")
+check(answer(c.internalId).accepted,"exact answer")
+DeviceAccess.mic?(true);check(c.callSessionManager.accepted==[c.internalId],"actual confirmed callback once")
+check(answer(c.internalId).accepted,"valid system echo");DeviceAccess.mic?(true);check(c.callSessionManager.accepted.count==1,"echo does not duplicate")
+let video=Personal();video.isVideo=true;manager.currentCall=video;check(answer(video.internalId).accepted,"video incoming")
+DeviceAccess.mic?(true);let oldCamera=DeviceAccess.camera;check(oldCamera != nil,"camera after microphone")
+let replacement=Personal();manager.currentCall=replacement;oldCamera?(true);check(video.callSessionManager.accepted.isEmpty && replacement.callSessionManager.accepted.isEmpty,"delayed camera after replacement")
+check(answer(replacement.internalId).accepted,"late mic waiting");bridge.providerDidReset(os);DeviceAccess.mic?(true);check(replacement.callSessionManager.accepted.isEmpty,"no delayed mic after reset")
+check(answer(replacement.internalId).accepted,"new exact answer");check(end(replacement.internalId).accepted,"exact end");DeviceAccess.mic?(true)
+check(replacement.callSessionManager.accepted.isEmpty && replacement.ended==1,"end wins over late answer");check(answer(replacement.internalId).failed,"already locally ending")
+let unintegrated=Personal();unintegrated.isIntegratedWithCallKit=false;manager.currentCall=unintegrated
+check(answer(unintegrated.internalId).failed && end(unintegrated.internalId).failed && mute(unintegrated.internalId).failed,"unsystem call")
+let outgoing=Personal();outgoing.isOutgoing=true;manager.currentCall=outgoing;check(answer(outgoing.internalId).failed,"outgoing not answerable")
+let group=PresentationGroupCallImpl();manager.currentGroupCall = .group(group);manager.currentCall=nil
+check(end(old).failed && mute(old).failed && group.ended==0,"no ordinary group match")
+let original=UUID();group.conferenceSource=original;group.isConference=true
+check(end(original).failed,"no inherited CallKit");group.isIntegratedWithCallKit=true
+check(end(old).failed && mute(old).failed,"stale conference identity")
+check(mute(original).accepted && group.mutes==[.muted(isPushToTalkActive:false)],"inherited conference mute")
+check(end(original).accepted && group.ended==1,"inherited conference end")
+let source=Personal();manager.currentGroupCall = .conferenceSource(source)
+check(end(old).failed && mute(old).failed && source.ended==0,"old source ignored")
+check(mute(source.internalId).accepted && end(source.internalId).accepted,"exact conference source")
+let pending=UUID();bridge.currentStartCallAccount=(pending,1);bridge.currentStartCallPeerId=42;bridge.activeCalls=[pending];bridge.uuidToPeerIdMapping[pending]=42
+check(end(old).failed && bridge.currentStartCallAccount?.0==pending,"unrelated end preserves pending watchdog owner")
+check(end(pending).accepted && bridge.currentStartCallAccount==nil && bridge.currentStartCallPeerId==nil && !bridge.activeCalls.contains(pending) && bridge.uuidToPeerIdMapping[pending]==nil,"no authenticated start owner remains for matching pending end")
+bridge.currentStartCallAccount=(UUID(),1);bridge.currentStartCallPeerId=14;bridge.activeCalls=[pending];bridge.uuidToPeerIdMapping[pending]=12
+bridge.providerDidReset(os);check(bridge.currentStartCallAccount==nil && bridge.activeCalls.isEmpty && bridge.uuidToPeerIdMapping.isEmpty && bridge.pendingAnswerGrants.isEmpty,"reset retires provider owners")
+print("PASS: \(checks) source-extracted Swift action/permission/ownership checks (synthetic; no real CallKit)")

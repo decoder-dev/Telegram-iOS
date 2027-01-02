@@ -2,6 +2,93 @@ import XCTest
 @testable import TelegramCore
 
 final class ProxySettingsTests: XCTestCase {
+    func testRequiredCallProxyNeverBecomesSystemOnMissingOrInvalidBridge() throws {
+        let remote = ProxyServerSettings(host: "proxy.example", port: 1080, connection: .socks5(username: "fixture", password: "fixture"))
+        let local = ProxyServerSettings(host: "127.0.0.1", port: 1080, connection: .socks5(username: "fixture", password: "fixture"))
+        let web = ProxyServerSettings(host: "relay.example", port: 443, connection: .web(secret: Data([1])))
+        let vless = ProxyServerSettings(host: "vless.example", port: 443, connection: .vless(secret: Data([1])))
+        func settings(_ selected: ProxyServerSettings?) -> ProxySettings {
+            return ProxySettings(enabled: true, servers: [], activeServer: selected, useForCalls: true)
+        }
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: nil, bridge: { _ in XCTFail(); return local }), .unavailable)
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(nil), bridge: { _ in XCTFail(); return local }), .unavailable)
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(remote), bridge: { _ in XCTFail(); return local }), .unavailable)
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(local), bridge: { _ in XCTFail(); return nil }), .allowed(local))
+        for selected in [web, vless] {
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(selected), bridge: { seen in XCTAssertEqual(seen, selected); return nil }), .unavailable)
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(selected), bridge: { _ in remote }), .unavailable)
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(selected), bridge: { seen in XCTAssertEqual(seen, selected); return local }), .allowed(local))
+        }
+        for (port, username, password) in [(0, "u", "p"), (65536, "u", "p"), (1080, "", "p"), (1080, "u", "x\0y"), (1080, String(repeating: "é", count: 128), "p")] {
+            let invalid = ProxyServerSettings(host: "127.0.0.1", port: Int32(port), connection: .socks5(username: username, password: password))
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(invalid), bridge: { _ in XCTFail(); return nil }), .unavailable)
+        }
+        var disabled = settings(web)
+        disabled.useForCalls = false
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: disabled, bridge: { _ in XCTFail(); return local }), .allowed(nil))
+        disabled.enabled = false
+        disabled.useForCalls = true
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: disabled, bridge: { _ in XCTFail(); return local }), .allowed(nil))
+        let messagingOnly = ProxyServerSettings(host: "relay.example", port: 443, connection: .mtp(secret: Data([1])))
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: settings(messagingOnly), bridge: { _ in XCTFail(); return local }), .allowed(nil))
+        let malformed = try JSONDecoder().decode(ProxySettings.self, from: Data(#"{"enabled":1,"useForCalls":"broken","servers":[]}"#.utf8))
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: malformed, bridge: { _ in XCTFail(); return nil }), .unavailable)
+    }
+
+    func testCallProxyRequirementSurvivesRotationWithoutChangingLegacyMTProxyDefault() throws {
+        let socks = ProxyServerSettings(host: "proxy.example", port: 1080, connection: .socks5(username: nil, password: nil))
+        let mtp = ProxyServerSettings(host: "relay.example", port: 443, connection: .mtp(secret: Data([1])))
+        let previous = ProxySettings(enabled: true, servers: [socks, mtp], activeServer: socks, useForCalls: true)
+        func route(_ value: ProxySettings) -> CallMediaProxyRoute { .resolve(settings: value, bridge: { _ in XCTFail(); return nil }) }
+        var changed = previous
+        changed.activeServer = mtp
+        // A decoded, historically MTProxy-only user's hidden global default is not an opt-in.
+        XCTAssertEqual(route(try JSONDecoder().decode(ProxySettings.self, from: JSONEncoder().encode(changed))), .allowed(nil))
+        changed.preserveCallRequirement(from: previous)
+        XCTAssertTrue(changed.useForCalls)
+        XCTAssertEqual(route(try JSONDecoder().decode(ProxySettings.self, from: JSONEncoder().encode(changed))), .unavailable)
+        changed.setCallProxyRequired(false)
+        XCTAssertEqual(route(changed), .allowed(nil))
+        changed.setCallProxyRequired(true)
+        XCTAssertEqual(route(changed), .unavailable)
+        changed.enabled = false
+        XCTAssertEqual(route(changed), .allowed(nil))
+        var off = previous
+        off.setCallProxyRequired(false)
+        changed = off
+        changed.activeServer = mtp
+        changed.preserveCallRequirement(from: off)
+        XCTAssertFalse(changed.useForCalls)
+        XCTAssertEqual(route(changed), .allowed(nil))
+    }
+
+    func testMalformedCallPolicyStaysBlockedAcrossUnrelatedWritesUntilExplicitRepair() throws {
+        func roundtrip(_ value: ProxySettings) throws -> ProxySettings {
+            try JSONDecoder().decode(ProxySettings.self, from: JSONEncoder().encode(value))
+        }
+        for fixture in [
+            #"{"enabled":1,"useForCalls":"broken","servers":[]}"#,
+            #"{"enabled":1,"requireCallProxyAcrossTypesV1":1,"servers":[]}"#,
+            #"{"enabled":1,"requireCallProxyAcrossTypesV1":1,"useForCalls":0,"servers":[]}"#,
+            #"{"enabled":0,"invalidCallProxyPolicyV1":"broken","servers":[]}"#,
+            #"{"enabled":2,"useForCalls":0,"servers":[]}"#,
+            #"{"enabled":1,"useForCalls":-1,"servers":[]}"#,
+            #"{"enabled":1,"requireCallProxyAcrossTypesV1":-1,"useForCalls":1,"servers":[]}"#,
+            #"{"enabled":0,"invalidCallProxyPolicyV1":2,"servers":[]}"#
+        ] {
+            var stored = try JSONDecoder().decode(ProxySettings.self, from: Data(fixture.utf8))
+            for _ in 0..<2 {
+                XCTAssertEqual(CallMediaProxyRoute.resolve(settings: stored), .unavailable)
+                stored.useLocalDNSForProxyHosts.toggle()
+                stored = try roundtrip(stored)
+            }
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: stored), .unavailable)
+            stored.setCallProxyRequired(false)
+            XCTAssertEqual(CallMediaProxyRoute.resolve(settings: try roundtrip(stored)), .allowed(nil))
+        }
+        XCTAssertEqual(CallMediaProxyRoute.resolve(settings: try roundtrip(.unreadableCallPolicyFallback)), .unavailable)
+    }
+
     func testExistingProxyDiscriminatorsRemainStable() throws {
         let socks = ProxyServerConnection.socks5(username: "user", password: "pass")
         let mtp = ProxyServerConnection.mtp(secret: Data(repeating: 1, count: 16))

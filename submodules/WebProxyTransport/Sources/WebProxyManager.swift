@@ -132,26 +132,22 @@ public final class WebProxyManager {
         return endpoint
     }
     
-    /// The sidecar's local SOCKS5 bridge (endpoint + per-start credentials), when the active
-    /// WEB relay has advertised arbitrary stream targets. For SOCKS5-only consumers that cannot
-    /// speak MTProto — tgcalls. Nil whenever any piece is missing; callers must treat nil as
-    /// "no bridge" and fall back to their direct behavior.
-    public var activeSocksBridgeEndpoint: WebProxySidecar.SocksBridgeEndpoint? {
-        // Snapshot under the lock, then leave it before touching the sidecar. The sidecar's
-        // failure handler takes this lock *from the sidecar's queue* on a carrier drop, so
-        // calling a queue.sync sidecar method while holding it deadlocks the two threads —
-        // call resolution parked on main exactly when the carrier dies is a watchdog kill.
-        // `sendKeepalivePing()` below follows the same discipline for the same reason.
+    /// Bind call credentials to the selected relay and the same sidecar generation.
+    public func socksBridgeEndpoint(for selected: LegacyWebProxyConfiguration) -> WebProxySidecar.SocksBridgeEndpoint? {
         self.lock.lock()
-        let sidecar = self.sidecar
-        let hasEndpoint = self.endpoint != nil
+        let candidate = self.sidecar
+        let matches = self.desiredConfiguration == selected && self.configuration == selected && self.endpoint != nil
         self.lock.unlock()
-        guard let sidecar = sidecar, hasEndpoint else {
-            return nil
-        }
-        return sidecar.socksBridgeEndpoint()
+        // The sidecar's queue may itself take the manager lock on a carrier failure.
+        // Never hold that lock across the sidecar's synchronous query.
+        guard matches, let candidate, let bridge = candidate.socksBridgeEndpoint() else { return nil }
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.sidecar === candidate, self.desiredConfiguration == selected,
+              self.configuration == selected, self.endpoint != nil else { return nil }
+        return bridge
     }
-    
+
     public var activeConfiguration: LegacyWebProxyConfiguration? {
         self.lock.lock()
         defer { self.lock.unlock() }

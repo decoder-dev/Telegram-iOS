@@ -634,8 +634,8 @@ public final class WebProxySidecar {
     // MARK: - SOCKS5 bridge
 
     /// The local SOCKS5 bridge endpoint, when the relay supports arbitrary stream targets and the
-    /// bridge listener is up. A nil result must make callers fall back to their direct behavior —
-    /// the bridge being absent must never fail anything.
+    /// bridge listener is up. Nil means no validated bridge; an opted-in call must
+    /// not interpret it as permission to use the system network.
     public func socksBridgeEndpoint() -> SocksBridgeEndpoint? {
         return self.queue.sync {
             guard let endpoint = self.socksEndpoint, let username = self.socksUsername, let password = self.socksPassword else {

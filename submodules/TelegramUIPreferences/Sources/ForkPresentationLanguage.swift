@@ -86,9 +86,9 @@ public enum ForkWebProxyStrings {
     /// of the "Use for calls" toggle when a WEB proxy is active. tgcalls cannot speak MTProto,
     /// so a WEB proxy routes calls through the sidecar's loopback SOCKS5 bridge — but only when
     /// the relay has advertised arbitrary stream targets (`docs/webproxy-socks-bridge.md`).
-    /// On relays without that capability the call goes direct, which is what the note says.
+    /// With the toggle enabled, an unavailable relay blocks calls, not ordinary messaging.
     public static var callsNote: String {
-        return ForkPresentationLanguage.prefersRussianStrings ? "Звонки проходят через WEB-прокси, только если релей поддерживает туннелирование звонков. Иначе во время звонка ваш IP-адрес виден серверам Telegram." : "Calls go through the WEB proxy only if the relay supports call tunneling. Otherwise your IP address is visible to Telegram servers during a call."
+        return ForkPresentationLanguage.prefersRussianStrings ? "Если включено, для звонков нужен готовый туннель WEB-прокси. Без него звонок не начнётся. Если выключено, звонки используют системную сеть." : "When enabled, calls require a ready WEB proxy tunnel. Without one the call will not start. When disabled, calls use the system network."
     }
 }
 
@@ -98,7 +98,7 @@ public enum ForkWebProxyStrings {
 /// label. Localized the same way as `ForkWebProxyStrings`.
 public enum ForkProxyDescriptionStrings {
     public static var socks5: String {
-        return ForkPresentationLanguage.prefersRussianStrings ? "Классический SOCKS5-прокси. Через него идёт трафик приложения, а звонки — если включить «Использовать для звонков»." : "A classic SOCKS5 proxy. Carries app traffic; calls too when 'Use for calls' is enabled."
+        return ForkPresentationLanguage.prefersRussianStrings ? "SOCKS5 передаёт трафик приложения. Для звонков поддерживается только локальный туннель с авторизацией. Если выбрать удалённый SOCKS5 для звонков, они не начнутся." : "SOCKS5 carries app traffic. Calls require an authenticated local tunnel. Selecting a remote SOCKS5 for calls blocks them."
     }
 
     public static var mtp: String {
@@ -110,7 +110,7 @@ public enum ForkProxyDescriptionStrings {
     }
 
     public static var vless: String {
-        return ForkPresentationLanguage.prefersRussianStrings ? "VLESS на основе Xray-core: TCP, WebSocket, gRPC, HTTPUpgrade и XHTTP; TLS/REALITY/MLKEM. Вставьте ссылку vless://. Соединения Telegram используют туннель, звонки — если включено «Использовать для звонков». Внешние сайты и Mini Apps могут использовать отдельные соединения." : "VLESS with an embedded Xray core: TCP, WebSocket, gRPC, HTTPUpgrade and XHTTP; TLS/REALITY/MLKEM. Paste a vless:// link. Telegram connections use the tunnel; calls do so when ‘Use for calls’ is enabled. External sites and Mini Apps may use separate connections."
+        return ForkPresentationLanguage.prefersRussianStrings ? "VLESS на основе Xray-core: TCP, WebSocket, gRPC, HTTPUpgrade и XHTTP; TLS/REALITY/MLKEM. Вставьте ссылку vless://. Для звонков с включённым прокси нужны готовый туннель и совместимый режим; иначе звонок не начнётся. Без этого параметра звонки используют системную сеть. Внешние сайты и Mini Apps могут использовать отдельные соединения." : "VLESS with an embedded Xray core: TCP, WebSocket, gRPC, HTTPUpgrade and XHTTP; TLS/REALITY/MLKEM. Paste a vless:// link. With call proxying enabled, calls require a ready tunnel and a supported mode or are blocked. With it off, calls use the system network. External sites and Mini Apps may use separate connections."
     }
 
     /// Short one-liners for the add-proxy action sheet.

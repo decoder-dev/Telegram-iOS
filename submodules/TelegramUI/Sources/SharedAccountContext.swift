@@ -2918,6 +2918,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private func createGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, completion: (() -> Void)? = nil) {
         parentController.view.endEditing(true)
         
+        guard let manager = context.sharedContext.callManager else { return }
+        let stillConsented = manager.replacementConsent(context: context)
+        manager.performWithReadyCallPolicy(context: context) { [weak self, weak context, weak parentController] manager in
+            guard let self, let context, let parentController, stillConsented(),
+                  let claimed = manager.claimConferenceCreation(context: context, stillConsented: stillConsented) else { return }
+            self.createAuthorizedGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, stillConsented: claimed, completion: completion)
+        }
+    }
+
+    private func createAuthorizedGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, stillConsented: @escaping () -> Bool, completion: (() -> Void)?) {
+        guard stillConsented() else { return }
         var cancelImpl: (() -> Void)?
         var signal = context.engine.calls.createConferenceCall()
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -2943,30 +2954,37 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             }
         }
         
+        guard stillConsented() else { progressDisposable.dispose(); return }
         let disposable = (signal
         |> deliverOnMainQueue).startStandalone(next: { [weak parentController] call in
-            guard let parentController else {
-                return
-            }
+            guard let parentController, stillConsented() else { return }
             
-            let openCall: () -> Void = {
-                let _ = context.sharedContext.callManager?.joinConferenceCall(
-                    accountContext: context,
-                    initialCall: EngineGroupCallDescription(
-                        id: call.callInfo.id,
-                        accessHash: call.callInfo.accessHash,
-                        title: call.callInfo.title,
-                        scheduleTimestamp: nil,
-                        subscribedToScheduled: false,
-                        isStream: false
-                    ),
-                    reference: .id(id: call.callInfo.id, accessHash: call.callInfo.accessHash),
-                    beginWithVideo: isVideo,
-                    invitePeerIds: peerIds,
-                    endCurrentIfAny: true,
-                    unmuteByDefault: true
-                )
-                completion?()
+            let openCall: () -> Void = { [weak context, weak parentController] in
+                guard let context, parentController != nil else { return }
+                context.sharedContext.callManager?.performWithReadyCallPolicy(context: context) { [weak context, weak parentController] manager in
+                    guard let context, parentController != nil else { return }
+                    guard stillConsented() else { return }
+                    let _ = manager.joinConferenceCall(
+                        accountContext: context,
+                        initialCall: EngineGroupCallDescription(
+                            id: call.callInfo.id,
+                            accessHash: call.callInfo.accessHash,
+                            title: call.callInfo.title,
+                            scheduleTimestamp: nil,
+                            subscribedToScheduled: false,
+                            isStream: false
+                        ),
+                        reference: .id(id: call.callInfo.id, accessHash: call.callInfo.accessHash),
+                        beginWithVideo: isVideo,
+                        invitePeerIds: peerIds,
+                        endCurrentIfAny: true,
+                        unmuteByDefault: true,
+                        onAdmitted: { [weak parentController] in
+                            guard parentController != nil else { return }
+                            completion?()
+                        }
+                    )
+                }
             }
             
             if !peerIds.isEmpty {

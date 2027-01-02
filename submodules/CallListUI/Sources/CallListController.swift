@@ -118,6 +118,7 @@ public final class CallListController: TelegramBaseController {
     private let createActionDisposable = MetaDisposable()
     private let clearDisposable = MetaDisposable()
     private var createConferenceCallDisposable: Disposable?
+    private var createConferenceCallRequestId: UUID?
     
     public init(
         context: AccountContext,
@@ -252,6 +253,18 @@ public final class CallListController: TelegramBaseController {
             return
         }
         
+        guard let manager = self.context.sharedContext.callManager else { return }
+        let stillConsented = manager.replacementConsent(context: self.context)
+        manager.performWithReadyCallPolicy(context: self.context) { [weak self] manager in
+            guard let self, stillConsented(), self.createConferenceCallDisposable == nil,
+                  let claimed = manager.claimConferenceCreation(context: self.context, stillConsented: stillConsented) else { return }
+            self.createAuthorizedGroupCall(peerIds: peerIds, isVideo: isVideo, stillConsented: claimed, completion: completion)
+        }
+    }
+
+    private func createAuthorizedGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, stillConsented: @escaping () -> Bool, completion: (() -> Void)?) {
+        guard stillConsented(), self.createConferenceCallDisposable == nil else { return }
+        let requestId = UUID()
         var cancelImpl: (() -> Void)?
         var signal = self.context.engine.calls.createConferenceCall()
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
@@ -277,43 +290,52 @@ public final class CallListController: TelegramBaseController {
             }
         }
         cancelImpl = { [weak self] in
-            guard let self else {
-                return
-            }
+            guard let self, self.createConferenceCallRequestId == requestId else { return }
+            self.createConferenceCallRequestId = nil
             self.createConferenceCallDisposable?.dispose()
             self.createConferenceCallDisposable = nil
         }
         
-        self.createConferenceCallDisposable?.dispose()
-        self.createConferenceCallDisposable = (signal
+        guard stillConsented() else { progressDisposable.dispose(); return }
+        let operation = MetaDisposable()
+        self.createConferenceCallRequestId = requestId
+        self.createConferenceCallDisposable = operation
+        operation.set((signal
         |> deliverOnMainQueue).startStrict(next: { [weak self] call in
-            guard let self else {
-                return
-            }
+            guard let self, self.createConferenceCallRequestId == requestId else { return }
+            self.createConferenceCallRequestId = nil
             self.createConferenceCallDisposable?.dispose()
             self.createConferenceCallDisposable = nil
+            guard stillConsented() else { return }
             
             let openCall: () -> Void = { [weak self] in
                 guard let self else {
                     return
                 }
-                let _ = self.context.sharedContext.callManager?.joinConferenceCall(
-                    accountContext: self.context,
-                    initialCall: EngineGroupCallDescription(
-                        id: call.callInfo.id,
-                        accessHash: call.callInfo.accessHash,
-                        title: call.callInfo.title,
-                        scheduleTimestamp: nil,
-                        subscribedToScheduled: false,
-                        isStream: false
-                    ),
-                    reference: .id(id: call.callInfo.id, accessHash: call.callInfo.accessHash),
-                    beginWithVideo: isVideo,
-                    invitePeerIds: peerIds,
-                    endCurrentIfAny: true,
-                    unmuteByDefault: true
-                )
-                completion?()
+                self.context.sharedContext.callManager?.performWithReadyCallPolicy(context: self.context) { [weak self] manager in
+                    guard let self else { return }
+                    guard stillConsented() else { return }
+                    let _ = manager.joinConferenceCall(
+                        accountContext: self.context,
+                        initialCall: EngineGroupCallDescription(
+                            id: call.callInfo.id,
+                            accessHash: call.callInfo.accessHash,
+                            title: call.callInfo.title,
+                            scheduleTimestamp: nil,
+                            subscribedToScheduled: false,
+                            isStream: false
+                        ),
+                        reference: .id(id: call.callInfo.id, accessHash: call.callInfo.accessHash),
+                        beginWithVideo: isVideo,
+                        invitePeerIds: peerIds,
+                        endCurrentIfAny: true,
+                        unmuteByDefault: true,
+                        onAdmitted: { [weak self] in
+                            guard self != nil else { return }
+                            completion?()
+                        }
+                    )
+                }
             }
             
             if !peerIds.isEmpty {
@@ -347,7 +369,17 @@ public final class CallListController: TelegramBaseController {
                 )
                 self.present(controller, in: .window(.root), with: nil)
             }
-        })
+        }, error: { [weak self] _ in
+            guard let self, self.createConferenceCallRequestId == requestId else { return }
+            self.createConferenceCallRequestId = nil
+            self.createConferenceCallDisposable?.dispose()
+            self.createConferenceCallDisposable = nil
+        }, completed: { [weak self] in
+            guard let self, self.createConferenceCallRequestId == requestId else { return }
+            self.createConferenceCallRequestId = nil
+            self.createConferenceCallDisposable?.dispose()
+            self.createConferenceCallDisposable = nil
+        }))
     }
     
     override public func loadDisplayNode() {

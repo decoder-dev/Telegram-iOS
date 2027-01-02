@@ -65,12 +65,15 @@ direct target, so client-side failover logic stays intact.
   CONNECTs are refused while the relay has not advertised the capability, and after a listener
   bind failure the bridge is simply absent — nothing else degrades.
 
-Consumer path: `WebProxyManager.activeSocksBridgeEndpoint` →
-`webProxySidecarCallProxySettings()` (TelegramCore) → `PresentationCallManager
-.resolvedCallProxyServer()`. A WEB proxy resolves to the bridge SOCKS5 settings for calls when
-the capability is up, and to **direct** (nil) when it is not — a missing bridge must never fail
-a call. Calls resolve this at call-creation time, not from the settings subscription, because
-the sidecar can become ready after the settings change.
+Call admission reads the selected configuration at creation and resolves its authenticated
+loopback bridge with `WebProxyManager.socksBridgeEndpoint(for:)`. With **Use for calls**
+enabled, the call does not start if the selected relay has no validated bridge; it is never
+silently routed over the system network. Turning **Use for calls** off leaves the system
+route (including a system VPN) unchanged. An unsupported media/extension path may also be
+unavailable; a capable bridge is necessary but not sufficient for call success.
+Admission applies to a new call, a newly created media context, and a late share
+or group-join response. A settings change does not migrate an already established
+call's sockets; end that call and start another to use a newly selected route.
 
 ## Security notes for the relay
 
@@ -120,12 +123,12 @@ Testing, in order:
    `relay <host> advertised arbitrary stream targets` (the sidecar logs this once per session).
 2. End-to-end: with the WEB proxy active and the capability advertised, place a call — it
    should connect through the relay (relay sees a CONNECT-shaped stream to Telegram call
-   infrastructure, not to the backing MTProxy). With the capability bit off, the same call goes
-   direct and the in-app "Use for calls" help says so.
+   infrastructure, not to the backing MTProxy). With the capability bit off, a call with "Use for calls" enabled
+   must not start or send media directly.
 3. Interop: old client build + new relay (empty OPENs only — must behave exactly as before),
-   new client + old relay (bridge absent, calls direct — the default today).
+   new client + old relay (bridge absent, opted-in calls blocked).
 4. Rollback drill: drop the flags byte, reconnect, confirm the client stops advertising the
-   bridge (SOCKS CONNECTs refused, `socksBridgeEndpoint()` nil, calls direct).
+   bridge (SOCKS CONNECTs refused, bridge absent, opted-in calls blocked).
 
 ## What is intentionally NOT in v1
 
