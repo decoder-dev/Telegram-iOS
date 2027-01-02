@@ -34,9 +34,10 @@ with open(path, "w") as f:
     f.write("\n")
 PY
 APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
-# The last published GitHub build was 4715. Codemagic's workflow counter starts at 1.
+# Published v13.5 build 4851 is the upgrade floor; a new Codemagic app
+# starts its project counter at one, independent of the old account's counter.
 : "${PROJECT_BUILD_NUMBER:?Missing Codemagic project build index}"
-BUILD_NUMBER="$((4715 + PROJECT_BUILD_NUMBER))"
+BUILD_NUMBER="$(python3 -c 'import sys; n = sys.argv[1]; assert n.isascii() and n.isdecimal() and 1 <= int(n) <= 1000000, "Invalid project build index"; print(4851 + int(n))' "$PROJECT_BUILD_NUMBER")"
 IPA_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-codemagic.ipa"
 set -euo pipefail
 mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$LIBXRAY_CACHE" artifacts build/artifacts

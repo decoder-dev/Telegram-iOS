@@ -950,6 +950,20 @@ public func updateChatArchiveSettings(engine: TelegramEngine, _ f: @escaping (Ch
     })
 }
 
+/// Irreversible visible-media export in the initially unprotected-account-only policy.
+/// Unlike presentation settings, malformed persisted protection is never a default/unlocked value.
+public func archiveSettingsPermitUnprotectedVisibleExport(engine: TelegramEngine) -> Signal<Bool, NoError> {
+    return engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
+    |> map { entry -> Bool in
+        if let entry {
+            guard let state = entry.get(ChatArchiveSettings.self), !state.isPasswordConfigured,
+                  state.legacyLockPasswordHash == nil, state.passwordVerifier == nil,
+                  state.individuallyLockedPeers.isEmpty else { return false }
+        }
+        return true
+    }
+}
+
 /// Whether Archive is password-protected for this account (Keychain, with prefs migration).
 public func archiveIsPasswordProtected(peerId: EnginePeer.Id, settings: ChatArchiveSettings) -> Bool {
     ArchivePasswordKeychain.noteBackupVerifier(settings.passwordVerifier, peerId: peerId)
@@ -995,6 +1009,19 @@ public func hiddenAccountsSettings(accountManager: AccountManager<TelegramAccoun
         return sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
     }
     |> distinctUntilChanged
+}
+
+/// Read the persisted hidden-account record without substituting .default on a decode failure.
+/// Callers still require the live resolved session and current primary account before export.
+public func storedHiddenAccountPermitsVisibleExport(accountManager: AccountManager<TelegramAccountManagerTypes>, accountId: Int64) -> Signal<Bool, NoError> {
+    return accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
+    |> map { snapshot -> Bool in
+        if let entry = snapshot.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings] {
+            guard let settings = entry.get(HiddenAccountsSettings.self) else { return false }
+            return !settings.isHidden(accountId)
+        }
+        return true
+    }
 }
 
 /// Changes the hidden accounts, dropping entries for accounts that are no longer signed in on the way.

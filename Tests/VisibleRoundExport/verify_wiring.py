@@ -9,7 +9,12 @@ screen=read("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreen.sw
 files=read("submodules/TelegramUI/Sources/SaveMediaToFiles.swift")
 chat=read("submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift")
 keychain=read("submodules/TelegramUIPreferences/Sources/ArchivePasswordKeychain.swift")
+preferences=read("submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift")
+build=read("submodules/SaveToCameraRoll/BUILD")
 checks = {
+    "no new Postbox ownership": "import Postbox" not in op and "//submodules/Postbox" not in build and "sharedData(keys:" not in op,
+    "engine wrappers for message and peer": "func matches(_ message: EngineMessage?)" in op and "peerAllowsExport(_ peer: EnginePeer?)" in op and "message.enginePeers[id.peerId]" in op and "candidate.matches(EngineMessage(message))" in op and "candidate.matches(message) && ExportCandidate.peerAllowsExport(peer)" in op,
+    "strict stored protection adapters": "archiveSettingsPermitUnprotectedVisibleExport(engine:context.engine)" in op and "storedHiddenAccountPermitsVisibleExport(accountManager:root.accountManager,accountId:a)" in op and "guard let settings = entry.get(HiddenAccountsSettings.self) else { return false }" in preferences and "!state.isPasswordConfigured" in preferences,
     "proof disabled": "private let composedExportHasNativeProof = false" in op,
     "gate pre native operation": op.index("guard composedExportHasNativeProof, let candidate") < op.index("let op=VisibleRoundExportOperation"),
     "only immutable direct file": "message.media.count == 1" in op and "current.isEqual(to:file)" in op and "current.resource.id == file.resource.id" in op,
@@ -17,7 +22,7 @@ checks = {
     "reject all expiry attributes": "AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute" in op,
     "monitor account/foreground/hidden": all(x in op for x in ["accounts.primary === self.context","applicationInForeground","hidden.isResolved","storedUnhidden","isPasscodeLocked"]),
     "exact Keychain absence": "SecItemCopyMatching(self.query(peerId: peerId) as CFDictionary, nil) == errSecItemNotFound" in keychain,
-    "archive mirror pending fence": "ArchiveProtectionPresentationFence.state(" in op and "fence.revision == nil || fence.committed" in op and "!state.isPasswordConfigured" in op,
+    "archive mirror pending fence": "ArchiveProtectionPresentationFence.state(" in op and "fence.revision == nil || fence.committed" in op and "!state.isPasswordConfigured" in preferences,
     "fresh recheck after HUD dismissal": "self.authorization() |> take(1)" in op and "status.dismiss(animated:false)" in op,
     "only original cache input stays in exporter": op.count("data.path")==3 and "DualRoundVideoSafeExporter.start(source:URL(fileURLWithPath:data.path)" in op,
     "no raw fallback branch": op.count("artifact.movieURL")==3 and "artifact.thumbnailURL" not in op and "fetchMediaData(" not in op and "copyItem(" not in op and "linkItem(" not in op,

@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import Display
-import Postbox
 import TelegramPresentationData
 import Photos
 import SwiftSignalKit
@@ -41,17 +40,20 @@ private struct ExportCandidate {
         self.reference=reference; self.file=file; self.events=events; self.id=id
     }
 
-    static func peerAllowsExport(_ peer: Peer?) -> Bool {
+    static func peerAllowsExport(_ peer: EnginePeer?) -> Bool {
         guard let peer else { return false }
-        if let group=peer as? TelegramGroup { return !group.flags.contains(.copyProtectionEnabled) }
-        if let channel=peer as? TelegramChannel { return !channel.flags.contains(.copyProtectionEnabled) }
-        return peer is TelegramUser
+        switch peer {
+        case .user: return true
+        case let .legacyGroup(group): return !group.flags.contains(.copyProtectionEnabled)
+        case let .channel(channel): return !channel.flags.contains(.copyProtectionEnabled)
+        case .community, .secretChat: return false
+        }
     }
 
-    func matches(_ message: Message?) -> Bool {
+    func matches(_ message: EngineMessage?) -> Bool {
         // Do not use the fork's isCopyProtected() helper, which can honor a bypass preference.
         guard let message, message.id == id, !message.flags.contains(.CopyProtected),
-              Self.peerAllowsExport(message.peers[id.peerId]), !message.shouldDrawSecretMediaBlur,
+              Self.peerAllowsExport(message.enginePeers[id.peerId]), !message.shouldDrawSecretMediaBlur,
               !message.containsSecretMedia, !message.flags.isSending, !message.flags.contains(.Failed),
               !message.attributes.contains(where:{ $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute }),
               !VideoRawExportPolicy.hasLegacyMarker(message.attributes), message.media.count == 1,
@@ -64,11 +66,13 @@ public func canPresentComposedRoundVideoExport(_ reference: AnyMediaReference) -
     return composedExportHasNativeProof && ExportCandidate(reference) != nil
 }
 
-public func composedRoundVideoMessageReference(_ messages: [Message]) -> AnyMediaReference? {
+// ShareControllerSubject still exposes the sanctioned transitional EngineRawMessage alias. Convert
+// once at this boundary; the actual eligibility/observation policy works on EngineMessage/EnginePeer.
+public func composedRoundVideoMessageReference(_ messages: [EngineRawMessage]) -> AnyMediaReference? {
     guard composedExportHasNativeProof, messages.count == 1, let message = messages.first,
           message.media.count == 1, let file = message.media.first as? TelegramMediaFile else { return nil }
     let reference = AnyMediaReference.message(message: MessageReference(message), media: file)
-    guard let candidate = ExportCandidate(reference), candidate.matches(message) else { return nil }
+    guard let candidate = ExportCandidate(reference), candidate.matches(EngineMessage(message)) else { return nil }
     return reference
 }
 
@@ -269,24 +273,10 @@ private final class VisibleRoundExportOperation {
     private func authorization() -> Signal<Bool,NoError> {
         let root=context.sharedContext
         let a=context.account.id.int64
-        let settings = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
-        |> map { entry -> Bool in
-            if let entry {
-                guard let state=entry.get(ChatArchiveSettings.self), !state.isPasswordConfigured,
-                      state.legacyLockPasswordHash == nil, state.passwordVerifier == nil, state.individuallyLockedPeers.isEmpty else { return false }
-            }
-            return true
-        }
+        let settings=archiveSettingsPermitUnprotectedVisibleExport(engine:context.engine)
         // Initially admit only known-unprotected accounts; never treat an unreadable Keychain item
         // as absent, nor an old Archive privacy mirror or temporary unlock as export authority.
-        let storedHidden = root.accountManager.sharedData(keys:[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
-        |> map { snapshot -> Bool in
-            if let entry=snapshot.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings] {
-                guard let settings=entry.get(HiddenAccountsSettings.self) else { return false }
-                return !settings.isHidden(a)
-            }
-            return true
-        }
+        let storedHidden=storedHiddenAccountPermitsVisibleExport(accountManager:root.accountManager,accountId:a)
         let identity=combineLatest(root.activeAccountContexts,root.appLockContext.isPasscodeLocked,HiddenAccountsSession.shared.stateSignal,storedHidden) |> map { accounts,locked,hidden,storedUnhidden in
             return accounts.primary === self.context && !locked && storedUnhidden && hidden.isResolved && !hidden.hiddenAccountIds.contains(a) && !hidden.revealBlocked
         }
@@ -295,7 +285,7 @@ private final class VisibleRoundExportOperation {
                                    context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id:candidate.id.peerId)))
         |> map { safe,fence,message,peer in
             return safe && (fence.revision == nil || fence.committed)
-                && self.candidate.matches(message?._asMessage()) && ExportCandidate.peerAllowsExport(peer?._asPeer())
+                && self.candidate.matches(message) && ExportCandidate.peerAllowsExport(peer)
         }
         return combineLatest(identity,validity,root.applicationBindings.applicationInForeground)
         |> map { identity,validity,foreground in identity && validity && foreground }
