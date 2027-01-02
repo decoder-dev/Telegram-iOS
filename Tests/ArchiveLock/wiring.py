@@ -56,7 +56,10 @@ assert "HiddenAccountsSession.shared.updateOwners(" in shared and ".isPasswordCo
 assert "HiddenAccountsSession.shared.unlockAccounts(ownerAccountId:" in shared, "Opening the owner's Archive opens what it hides"
 assert "state.isLocked(accountId: primary.account.id.int64)" in shared, "A locked hidden account on screen must be left"
 assert "$0.0.int64 == ownerId" in shared, "Leaving a hidden account goes back to its owner"
-assert "WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: visibleAccountContexts" in shared, "Widgets must not see hidden accounts"
+widget_accounts = shared[shared.index("let widgetAccounts ="):shared.index("let enableSpotlight =")]
+assert "accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])" in widget_accounts, "Widgets must observe the live persisted hidden-account policy"
+assert "storedVisibleAccountIdsForExtension(entry: sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings], candidates: candidates)" in widget_accounts, "Widgets must use the strict extension policy, not a lenient decoded default"
+assert "return accounts.filter { visible.contains($0.id.int64) }" in widget_accounts and "activeAccounts: widgetAccounts" in widget_accounts, "Widgets must receive only accounts allowed by current strict policy"
 assert "accounts: combineLatest(enableSpotlight, visibleAccountContexts" in shared, "Spotlight must not index hidden accounts"
 assert "updateHiddenAccountsSettings(accountManager: accountManager, { $0 })" in shared, "Entries of signed-out accounts are dropped"
 
